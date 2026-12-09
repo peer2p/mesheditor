@@ -34,6 +34,7 @@ const TOOLS = [
   { className: 'GaussianSplatEditorTool', file: 'GaussianSplatEditorTool.ejs', id: 'dialog-gaussian-splat' },
   { className: 'MiniCadEditorTool', file: 'MiniCadEditorTool.ejs', id: 'dialog-minicad' },
   { className: 'NodeGraphEditorTool', file: 'NodeGraphEditorTool.ejs', id: 'dialog-node-graph' },
+  { className: 'PhotogrammetryEditorTool', file: 'PhotogrammetryEditorTool.ejs', id: 'dialog-photogrammetry' },
 ];
 
 function getAppMetadata() {

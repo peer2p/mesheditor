@@ -25,6 +25,7 @@ import { HeightmapEditorTool } from './HeightmapEditorTool';
 import { GaussianSplatEditorTool } from './GaussianSplatEditorTool';
 import { MiniCadEditorTool } from './MiniCadEditorTool';
 import { NodeGraphEditorTool } from './NodeGraphEditorTool';
+import { PhotogrammetryEditorTool } from './PhotogrammetryEditorTool';
 import { TOOL_VIEWS, getToolViewTemplate } from './toolViews';
 
 export {
@@ -54,6 +55,7 @@ export {
   GaussianSplatEditorTool,
   MiniCadEditorTool,
   NodeGraphEditorTool,
+  PhotogrammetryEditorTool,
   TOOL_VIEWS,
   getToolViewTemplate,
 };
@@ -88,6 +90,7 @@ export function createBuiltinEditorTools(): ToolInterface[] {
     new HeightmapEditorTool(),
     new GaussianSplatEditorTool(),
     new NodeGraphEditorTool(),
+    new PhotogrammetryEditorTool(),
   ];
 }
 

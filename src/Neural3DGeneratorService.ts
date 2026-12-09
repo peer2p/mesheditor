@@ -171,6 +171,10 @@ export interface Neural3DGenerationRequest {
   backend?: Neural3DBackendId | 'auto';
   prompt: string;
   imageUrl?: string;
+  /** Optional multi-view reference images keyed by canonical view tag (e.g. front, back, left, right, top, bottom) */
+  multiViewImages?: Record<string, string>;
+  /** Optional ordered list of multi-view image URLs/data-URLs */
+  imageUrls?: string[];
   generateTextures?: boolean;
   highResPrint?: boolean;
   octreeResolution?: number;
@@ -205,6 +209,19 @@ export interface Neural3DGenerationResult {
  */
 export class Neural3DGeneratorService {
   /**
+   * Returns an enabled Neural 3D Generator that supports Multi-View Image-to-3D
+   * reconstruction (TRELLIS 2 or Hunyuan3D), or null if none is configured.
+   */
+  public static getMultiViewProvider(
+    providers?: Neural3DProvidersMap | null
+  ): Neural3DProviderConfig | null {
+    if (!providers) return null;
+    if (providers.trellis?.enabled) return providers.trellis;
+    if (providers.hunyuan3d?.enabled) return providers.hunyuan3d;
+    return null;
+  }
+
+  /**
    * Selects the best enabled provider for a given 3D generation request.
    */
   public static selectBestProvider(
@@ -235,8 +252,12 @@ export class Neural3DGeneratorService {
       if (providers.hi3d?.enabled) return providers.hi3d;
     }
 
-    // - If an input reference image is provided -> prefer TRELLIS 2 (best image-to-3D & topology), then Hunyuan3D
-    if (request.imageUrl) {
+    // - If an input reference image (or multi-view set) is provided -> prefer TRELLIS 2 (best image-to-3D & topology), then Hunyuan3D
+    if (
+      request.imageUrl ||
+      (request.imageUrls && request.imageUrls.length > 0) ||
+      (request.multiViewImages && Object.keys(request.multiViewImages).length > 0)
+    ) {
       if (providers.trellis?.enabled) return providers.trellis;
       if (providers.hunyuan3d?.enabled) return providers.hunyuan3d;
     }
@@ -334,11 +355,26 @@ export class Neural3DGeneratorService {
       response_format: 'glb',
     };
 
-    if (request.imageUrl) {
-      payload.image = request.imageUrl;
-      payload.image_url = request.imageUrl;
-      const base64Clean = request.imageUrl.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+    const primaryImage =
+      request.imageUrl ||
+      request.multiViewImages?.front ||
+      request.imageUrls?.[0];
+    if (primaryImage) {
+      payload.image = primaryImage;
+      payload.image_url = primaryImage;
+      const base64Clean = primaryImage.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
       payload.image_base64 = base64Clean;
+    }
+    if (request.multiViewImages && Object.keys(request.multiViewImages).length > 0) {
+      payload.multi_view_images = request.multiViewImages;
+      if (request.multiViewImages.front) payload.front_image_url = request.multiViewImages.front;
+      if (request.multiViewImages.back) payload.back_image_url = request.multiViewImages.back;
+      if (request.multiViewImages.left) payload.left_image_url = request.multiViewImages.left;
+      if (request.multiViewImages.right) payload.right_image_url = request.multiViewImages.right;
+    }
+    if (request.imageUrls && request.imageUrls.length > 0) {
+      payload.image_urls = request.imageUrls;
+      payload.images = request.imageUrls;
     }
     if (typeof request.seed === 'number') {
       payload.seed = request.seed;
@@ -1236,8 +1272,21 @@ export class Neural3DGeneratorService {
       prompt: request.prompt,
       texture: request.generateTextures !== false,
     };
-    if (request.imageUrl) {
-      payload.image_url = request.imageUrl;
+    const primaryImage =
+      request.imageUrl ||
+      request.multiViewImages?.front ||
+      request.imageUrls?.[0];
+    if (primaryImage) {
+      payload.image_url = primaryImage;
+    }
+    if (request.imageUrls && request.imageUrls.length > 0) {
+      payload.image_urls = request.imageUrls;
+    }
+    if (request.multiViewImages) {
+      if (request.multiViewImages.front) payload.front_image_url = request.multiViewImages.front;
+      if (request.multiViewImages.back) payload.back_image_url = request.multiViewImages.back;
+      if (request.multiViewImages.left) payload.left_image_url = request.multiViewImages.left;
+      if (request.multiViewImages.right) payload.right_image_url = request.multiViewImages.right;
     }
     if (typeof request.seed === 'number') {
       payload.seed = request.seed;
@@ -1274,15 +1323,30 @@ export class Neural3DGeneratorService {
       headers['Authorization'] = key.startsWith('Bearer ') || key.startsWith('Token ') ? key : `Bearer ${key}`;
     }
 
+    const primaryImage =
+      request.imageUrl ||
+      request.multiViewImages?.front ||
+      request.imageUrls?.[0];
+    const replicateInput: Record<string, any> = {
+      prompt: request.prompt,
+      image: primaryImage,
+      generate_model: true,
+      texture: request.generateTextures !== false,
+    };
+    if (request.imageUrls && request.imageUrls.length > 0) {
+      replicateInput.images = request.imageUrls;
+    }
+    if (request.multiViewImages) {
+      if (request.multiViewImages.front) replicateInput.front_image = request.multiViewImages.front;
+      if (request.multiViewImages.back) replicateInput.back_image = request.multiViewImages.back;
+      if (request.multiViewImages.left) replicateInput.left_image = request.multiViewImages.left;
+      if (request.multiViewImages.right) replicateInput.right_image = request.multiViewImages.right;
+    }
+
     const payload = {
       version: provider.modelId || provider.id,
       model: provider.modelId || provider.id,
-      input: {
-        prompt: request.prompt,
-        image: request.imageUrl,
-        generate_model: true,
-        texture: request.generateTextures !== false,
-      },
+      input: replicateInput,
     };
 
     const res = await fetchFn(url, {

@@ -281,9 +281,9 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
   });
 
   describe('4. Tool Abstraction, In-App Help Guides & Dialog Wiring', () => {
-    it('provides unified ToolInterface metadata and comprehensive English help text for all 25 editor tools', () => {
+    it('provides unified ToolInterface metadata and comprehensive English help text for all 26 editor tools', () => {
       const editorTools = getBuiltinEditorTools();
-      expect(editorTools.length).toBe(25);
+      expect(editorTools.length).toBe(26);
 
       const requiredTools = [
         'scene_outliner',
@@ -310,6 +310,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
         'texture_painter',
         'heightmap_terrain',
         'gaussian_splatting',
+        'photogrammetry',
       ];
 
       for (const name of requiredTools) {
@@ -457,7 +458,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
 
     it('instantiates all decentralized editor tool classes with self-contained configurations and help guides', () => {
       const tools = createBuiltinEditorTools();
-      expect(tools.length).toBe(25);
+      expect(tools.length).toBe(26);
 
       const heightmapTool = new HeightmapEditorTool();
       expect(heightmapTool.name).toBe('heightmap_terrain');
@@ -679,6 +680,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
           'Heightmap Terrain',
           'Gaussian Splatting',
           'Node Graph (NGE / NME)',
+          'Photogrammetry (Multi-View)',
         ],
         Optimization: ['Compress Model', 'Texture Optimizer'],
         Characters: ['Rigging & Weight Paint'],
