@@ -5,6 +5,7 @@
 [![Babylon.js](https://img.shields.io/badge/Babylon.js-9.29-orange?logo=babylon.js)](https://www.babylonjs.com/)
 [![Tests](https://img.shields.io/badge/Vitest%20Integration%20Tests-232%20Passed-brightgreen)](tests/integration/)
 [![Electron](https://img.shields.io/badge/Electron-45.1-47848F?logo=electron)](https://www.electronjs.org/)
+[![Docker (GHCR)](https://img.shields.io/badge/Docker-ghcr.io%2Fpeer2p%2Fmesheditor-2496ED?logo=docker&logoColor=white)](https://github.com/peer2p/mesheditor/pkgs/container/mesheditor)
 [![Touch & Mobile](https://img.shields.io/badge/Touch%20%26%20Mobile-iPad%20%7C%20iPhone%20%7C%20Android-2ea043)](README.md#touch--mobile-controls)
 [![Published on webcomponents.org](https://img.shields.io/badge/webcomponents.org-published-blue.svg)](https://www.webcomponents.org/element/mesheditor)
 
@@ -13,6 +14,7 @@ A modular 3D model studio and mesh manipulation workbench built with **TypeScrip
 1. **Standalone Web Application (Desktop & Touch/Mobile)** (Full-featured browser 3D studio with responsive UI for iPad, iPhone, Android tablets/phones, and desktop browsers)
 2. **NPM Library & Web Component** (`<mesh-editor>` Custom Element + modular ESM / UMD TypeScript classes)
 3. **Desktop Application** (Cross-platform native macOS `.dmg`, Windows `.exe`, and Linux `.AppImage`/`.deb` via Electron)
+4. **Self-Hosted Docker Container** (Multi-arch `linux/amd64` & `linux/arm64` image on `ghcr.io/peer2p/mesheditor` with Web UI on `:8080`, integrated Local AI & MCP Bridge on `:8787`, and bundled stdio MCP server)
 
 Distributed under the **[Apache License 2.0](LICENSE)**.
 
@@ -44,6 +46,7 @@ Distributed under the **[Apache License 2.0](LICENSE)**.
   - [Programmatic TypeScript Integration](#programmatic-typescript-integration)
 - [Extensibility & Custom Plugin System](#extensibility--custom-plugin-system)
 - [Desktop Application (Electron)](#desktop-application-electron)
+- [Self-Hosted Docker Deployment](#self-hosted-docker-deployment)
 - [Testing Architecture & Test Suites](#testing-architecture--test-suites)
   - [Headless 3D Integration Tests (Vitest + NullEngine)](#headless-3d-integration-tests-vitest--nullengine)
   - [Browser E2E Tests (Playwright)](#browser-e2e-tests-playwright)
@@ -831,6 +834,82 @@ npm run desktop:build:all
 
 ---
 
+## Self-Hosted Docker Deployment
+
+Run Mesh Editor completely self-hosted on your local machine, NAS, homelab, Raspberry Pi, or internal team server using the official multi-architecture Docker image (`linux/amd64` & `linux/arm64`) published to GitHub Container Registry (**GHCR**).
+
+A single lightweight `node:22-alpine` container serves both the production **Web UI** and the integrated **Local AI & MCP Bridge**, while also bundling the runnable stdio **MCP Server** (`scripts/mesheditor-mcp-server.js`).
+
+### Quick Start (`docker run`)
+
+```bash
+docker run -d \
+  --name mesheditor \
+  -p 8080:8080 \
+  -p 8787:8787 \
+  --add-host=host.docker.internal:host-gateway \
+  ghcr.io/peer2p/mesheditor:latest
+```
+
+Then open **http://localhost:8080** in your browser.
+
+### Docker Compose
+
+Use the included [`docker-compose.yml`](docker-compose.yml):
+
+```bash
+# Pull and start in the background
+docker compose up -d
+
+# Or build locally from source
+docker compose up --build -d
+```
+
+### Exposed Ports & Endpoints
+
+| Port | Service | Details |
+| :--- | :--- | :--- |
+| **`8080`** | **Mesh Editor Web UI** | Production static bundle (`dist/`) with Gzip compression, immutable asset caching, `/health` healthcheck endpoint, and automatic same-origin proxying of `/api/*` & `/sdapi/*` to the bridge (works seamlessly behind reverse proxies like Traefik, Caddy, or Nginx). |
+| **`8787`** | **Local AI & MCP Bridge** | Hosts the Live Mesh Editor MCP Relay Hub (`/api/mcp/relay/*`), Babylon.js Node Geometry / Node Material MCP Bridge (`/api/mcp/babylon/*`), and Stable Diffusion WebUI proxy (`/sdapi`). |
+
+### Environment Variables
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `8080` | Internal port for the Mesh Editor Web UI |
+| `HOST` | `0.0.0.0` | Bind address for the Web UI server |
+| `ENABLE_BRIDGE` | `true` | Set to `false` to run the static Web UI only without starting the bridge on port `8787` |
+| `LOCAL_AI_BRIDGE_PORT` | `8787` | Internal port for the Local AI & MCP Bridge |
+| `LOCAL_AI_BRIDGE_HOST` | `0.0.0.0` | Bind address for the bridge server |
+| `SD_WEBUI_URL` | `http://127.0.0.1:7860` | Optional Stable Diffusion WebUI URL (e.g. `http://host.docker.internal:7860` to reach a host GPU server) |
+
+### Connecting External MCP Clients (No Local Node.js Required)
+
+Because `scripts/mesheditor-mcp-server.js` is bundled inside the image, external MCP clients (Antigravity, Claude Desktop, Cursor, VS Code, Claude Code, Codex) can drive your containerized Mesh Editor viewport live via `docker exec -i`:
+
+```json
+{
+  "mcpServers": {
+    "mesheditor": {
+      "command": "docker",
+      "args": ["exec", "-i", "mesheditor", "node", "/app/scripts/mesheditor-mcp-server.js"]
+    }
+  }
+}
+```
+
+> [!NOTE]
+> **AI Providers Inside Docker**: Cloud API providers (OpenAI, Anthropic, Gemini, OpenRouter, Azure) and host-local servers like **Ollama** or **Stable Diffusion WebUI** (via `http://host.docker.internal:11434` / `:7860`) work out of the box. Host-installed local CLI tools (`agy`, `copilot`, `claude`, `codex`, `gemini`) are not installed inside the container image; if you rely on local CLI subscriptions, use the Electron desktop app or run `npm run ai:bridge` directly on the host.
+
+### Building Locally
+
+```bash
+docker build -t mesheditor:local .
+docker run --rm -p 8080:8080 -p 8787:8787 mesheditor:local
+```
+
+---
+
 ## Testing Architecture & Test Suites
 
 Testing a 3D WebGL application requires balancing **fast, deterministic execution** of scene math, vertex buffers, and undo/redo stacks with **real browser verification** of WebGL canvases, DOM menus, and custom elements.
@@ -923,7 +1002,7 @@ npm run test:all
 Automated build and testing pipelines are defined in [`.github/workflows/`](.github/workflows/):
 
 - **CI (`ci.yml`)**: Triggered on push and pull requests to `main`, `master`, and `develop`. Executes `type-check`, runs the Vitest integration test suite, builds the standalone web application (`dist/`) and NPM library (`dist-lib/`), and archives build artifacts.
-- **Release (`release.yml`)**: Triggered by semantic version tags (`v*.*.*`). Builds and packages native installers for **macOS** (`arm64` + `x64`), **Windows** (`.exe`), **Linux** (`.AppImage` + `.deb`), compiles the standalone web bundle (`.zip`) and NPM library package (`.tgz`), computes SHA-256 checksums (`SHA256SUMS.txt`), and drafts a GitHub Release.
+- **Release (`release.yml`)**: Triggered by semantic version tags (`v*.*.*`). Builds and packages native installers for **macOS** (`arm64` + `x64`), **Windows** (`.exe`), **Linux** (`.AppImage` + `.deb`), compiles the standalone web bundle (`.zip`) and NPM library package (`.tgz`), publishes the multi-architecture Docker image (`linux/amd64` + `linux/arm64`) to **GitHub Container Registry** (`ghcr.io/peer2p/mesheditor`), computes SHA-256 checksums (`SHA256SUMS.txt`), and drafts a GitHub Release.
 - **Pages (`pages.yml`)**: Automatically deploys the standalone web application to **GitHub Pages** on commits to `main`/`master`.
 
 ---
