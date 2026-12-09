@@ -73,6 +73,7 @@
       <nav>
         <ul class="nav-links">
           <li><a href="#overview" class="nav-link">Overview</a></li>
+          <li><a href="#deployment-architecture" class="nav-link">Architecture</a></li>
           <li><a href="#formats" class="nav-link">Formats</a></li>
           <li><a href="#ai-copilot" class="nav-link">Human + AI</a></li>
           <li><a href="#llm-integrations" class="nav-link">LLM APIs</a></li>
@@ -395,6 +396,78 @@
         <div class="stat-item">
           <div class="stat-val text-gradient-cyan">Multi-Format</div>
           <div class="stat-label">GLB, GLTF, DAE, OBJ, STL, PLY, Babylon</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+         DEPLOYMENT OPTIONS & AI OPERATING MODES ARCHITECTURE OVERVIEW
+         ========================================================================= -->
+    <section id="deployment-architecture" class="section" style="background: rgba(12, 18, 28, 0.55); border-bottom: 1px solid var(--border-color);">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-tag">Solo Workstation &bull; Team Intranet &bull; Private VPC</span>
+          <h2 class="section-title">Deployment Options &amp; AI Operating Modes at a Glance.</h2>
+          <p class="section-desc">
+            Run Mesh Editor solo on your own machine or roll it out across your studio, intranet, or air-gapped VPC.
+            Combine any deployment target with any AI mode &mdash; from <strong>100% offline manual modeling</strong> to <strong>self-hosted VPC LLMs</strong> and <strong>Live MCP viewport control</strong>.
+          </p>
+        </div>
+
+        <div class="hero-screenshot-wrapper" style="max-width: 1120px; margin: 0 auto 36px;">
+          <div class="hero-screenshot-glow"></div>
+          <div class="hero-screenshot-frame">
+            <div class="hero-window-header">
+              <div class="hero-window-dots">
+                <span class="dot dot-red"></span>
+                <span class="dot dot-yellow"></span>
+                <span class="dot dot-green"></span>
+              </div>
+              <span class="hero-window-title">
+                Mesh Editor &bull; Deployment &amp; AI Operating Modes Architecture
+              </span>
+              <a href="architecture-overview.jpg" target="_blank" rel="noopener noreferrer" class="hero-open-3d-btn" title="Open full-resolution diagram in a new tab">
+                <span>Full Resolution &nearr;</span>
+              </a>
+            </div>
+            <a href="architecture-overview.jpg" target="_blank" rel="noopener noreferrer" style="display: block; background: #0b0e14;">
+              <img
+                src="architecture-overview.jpg"
+                alt="Mesh Editor Architecture Diagram combining Solo and Team/Intranet/VPC Deployment Options with 4 AI Operating Modes: 100% Offline Manual, Built-In BYO-AI Agent, External Live MCP Server, and Hybrid Neural 3D &amp; PBR"
+                loading="lazy"
+                decoding="async"
+                style="width: 100%; height: auto; display: block;"
+              >
+            </a>
+          </div>
+        </div>
+
+        <div class="plugin-section-grid" style="gap: 24px; align-items: stretch;">
+          <div class="feature-card">
+            <h3 class="card-title">Solo &amp; Indie Workstation</h3>
+            <p class="card-desc">
+              Launch instantly in your browser or on iPad/mobile with zero installs, or run the native <strong>Electron Desktop App</strong> (macOS, Windows, Linux) which auto-starts the embedded Local AI &amp; MCP Bridge on <code>localhost:8787</code> for local Ollama/oMLX models, CLI bridges, and Live MCP control from Cursor, Claude Desktop, or Antigravity.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Browser &amp; Touch</span>
+              <span class="card-tag">Desktop App</span>
+              <span class="card-tag">Auto MCP Bridge</span>
+              <span class="card-tag">Local / Cloud BYO-AI</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <h3 class="card-title">Team, Intranet &amp; Private VPC</h3>
+            <p class="card-desc">
+              Deploy via <strong>Docker (amd64 &amp; arm64)</strong>, static intranet hosting behind corporate SSO/auth, or embed <code>&lt;mesh-editor&gt;</code> directly into internal portals via NPM. Keep 100% of 3D geometry client-side with zero external uploads &mdash; run completely air-gapped or connect exclusively to private <strong>vLLM, Ollama, or Azure OpenAI VPC</strong> endpoints.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Docker &amp; Static Self-Host</span>
+              <span class="card-tag">Air-Gapped Ready</span>
+              <span class="card-tag">Private VPC LLMs</span>
+              <span class="card-tag">&lt;mesh-editor&gt; SDK</span>
+            </div>
+          </div>
         </div>
       </div>
     </section>
