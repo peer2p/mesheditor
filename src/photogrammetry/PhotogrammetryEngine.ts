@@ -107,6 +107,8 @@ export interface LocalPhotogrammetryOptions {
   backgroundTolerance?: number;
   /** Optional advanced background mask options (color key, edge-connected, invert) */
   maskOptions?: PhotogrammetryMaskOptions;
+  /** Elliptical cross-section rounding 0..1 (0 = boxy visual hull, 1 = smooth organic ellipse; default 0.65) */
+  organicRounding?: number;
   /** Surface coloring mode: baked UV texture, vertex colors, or none */
   colorMode?: PhotogrammetryColorMode;
   /** Baked texture size in pixels (256, 512, 1024; default 512) */
@@ -942,18 +944,88 @@ function smoothMax(a: number, b: number, k: number): number {
 }
 
 /**
+ * Computes per-row horizontal extent [center, halfWidth] in normalized [-0.5, 0.5] world units
+ * for a set of views sharing the same horizontal axis (e.g. Front/Back for X, Left/Right for Z).
+ */
+function computeAxisHorizontalProfile(
+  views: NormalizedPhotogrammetryView[],
+  flipSignByTag: Record<string, number>,
+  rows: number
+): { center: Float32Array; halfWidth: Float32Array; valid: Uint8Array } {
+  const center = new Float32Array(rows);
+  const halfWidth = new Float32Array(rows);
+  const valid = new Uint8Array(rows);
+
+  if (views.length === 0) return { center, halfWidth, valid };
+
+  for (let ry = 0; ry < rows; ry++) {
+    const vNorm = ry / Math.max(1, rows - 1);
+    let minCoord = Infinity;
+    let maxCoord = -Infinity;
+
+    for (const view of views) {
+      const sign = flipSignByTag[view.tag] ?? 1;
+      const iy = Math.min(view.size - 1, Math.max(0, Math.round(vNorm * (view.size - 1))));
+      const rowOffset = iy * view.size;
+      let rowMinPx = view.size;
+      let rowMaxPx = -1;
+      for (let ix = 0; ix < view.size; ix++) {
+        if (view.mask[rowOffset + ix]) {
+          if (ix < rowMinPx) rowMinPx = ix;
+          if (ix > rowMaxPx) rowMaxPx = ix;
+        }
+      }
+      if (rowMaxPx >= rowMinPx) {
+        const u0 = rowMinPx / Math.max(1, view.size - 1) - 0.5;
+        const u1 = rowMaxPx / Math.max(1, view.size - 1) - 0.5;
+        const c0 = sign * u0;
+        const c1 = sign * u1;
+        const lo = Math.min(c0, c1);
+        const hi = Math.max(c0, c1);
+        if (lo < minCoord) minCoord = lo;
+        if (hi > maxCoord) maxCoord = hi;
+      }
+    }
+
+    if (maxCoord > minCoord) {
+      center[ry] = (minCoord + maxCoord) * 0.5;
+      halfWidth[ry] = Math.max(0.01, (maxCoord - minCoord) * 0.5);
+      valid[ry] = 1;
+    }
+  }
+
+  return { center, halfWidth, valid };
+}
+
+/**
  * Builds a 3D Signed Distance Field by intersecting the 2D silhouette SDFs of all tagged views.
+ * When `organicRounding > 0`, blends in an elliptical cross-section envelope per horizontal slice
+ * so 4-view cardinal silhouettes produce smooth round forms (heads, torsos) instead of boxy 45° corners.
  * Evaluates over [-boundsHalf, +boundsHalf]^3.
  */
 export function build3DVisualHullSDF(
   views: NormalizedPhotogrammetryView[],
   resolution = 56,
-  boundsHalf = 0.55
+  boundsHalf = 0.55,
+  organicRounding = 0.65
 ): Float32Array {
   const n = resolution;
   const sdf3d = new Float32Array(n * n * n);
   const step = (boundsHalf * 2) / (n - 1);
   const smoothK = 0.025;
+  const rounding = Math.max(0, Math.min(1, organicRounding));
+
+  // Precompute per-row X (Front/Back) and Z (Right/Left) horizontal extents for elliptical rounding
+  const fbViews = views.filter((v) => v.tag === 'front' || v.tag === 'back');
+  const lrViews = views.filter((v) => v.tag === 'left' || v.tag === 'right');
+  const useElliptical = rounding > 0.01 && fbViews.length > 0 && lrViews.length > 0;
+  const profileRows = useElliptical ? Math.max(64, views[0]?.size || 96) : 0;
+  const xProfile = useElliptical
+    ? computeAxisHorizontalProfile(fbViews, { front: 1, back: -1 }, profileRows)
+    : null;
+  const zProfile = useElliptical
+    ? computeAxisHorizontalProfile(lrViews, { right: 1, left: -1 }, profileRows)
+    : null;
 
   for (let iz = 0; iz < n; iz++) {
     const z = -boundsHalf + iz * step;
@@ -961,6 +1033,30 @@ export function build3DVisualHullSDF(
     for (let iy = 0; iy < n; iy++) {
       const y = -boundsHalf + iy * step;
       const yzOffset = zOffset + iy * n;
+
+      // Look up horizontal ellipse center & radii for this Y slice
+      let hasEllipse = false;
+      let cx = 0;
+      let rx = 0.5;
+      let cz = 0;
+      let rz = 0.5;
+      if (useElliptical && xProfile && zProfile) {
+        const vNorm = 0.5 - y;
+        if (vNorm >= 0 && vNorm <= 1) {
+          const rowIdx = Math.min(
+            profileRows - 1,
+            Math.max(0, Math.round(vNorm * (profileRows - 1)))
+          );
+          if (xProfile.valid[rowIdx] && zProfile.valid[rowIdx]) {
+            hasEllipse = true;
+            cx = xProfile.center[rowIdx];
+            rx = xProfile.halfWidth[rowIdx];
+            cz = zProfile.center[rowIdx];
+            rz = zProfile.halfWidth[rowIdx];
+          }
+        }
+      }
+
       for (let ix = 0; ix < n; ix++) {
         const x = -boundsHalf + ix * step;
 
@@ -982,6 +1078,18 @@ export function build3DVisualHullSDF(
           const dv = sample2DFloatBilinear(view.sdf, view.size, u, v);
           d = vIdx === 0 ? dv : smoothMax(d, dv, smoothK);
         }
+
+        // Carve boxy 45° corners into a smooth elliptical cross-section when organicRounding > 0
+        if (hasEllipse) {
+          const nx = (x - cx) / rx;
+          const nz = (z - cz) / rz;
+          const ellipDist = (Math.hypot(nx, nz) - 1) * Math.min(rx, rz);
+          const blended = d + (ellipDist - d) * rounding;
+          if (blended > d) {
+            d = blended;
+          }
+        }
+
         sdf3d[yzOffset + ix] = d;
       }
     }
@@ -1625,7 +1733,8 @@ export function reconstructLocalPhotogrammetryData(
     normalizePhotogrammetryView(v, maskOptions, Math.max(96, resolution * 2))
   );
 
-  const sdf3d = build3DVisualHullSDF(normalizedViews, resolution, 0.55);
+  const organicRounding = Math.max(0, Math.min(1, options.organicRounding ?? 0.65));
+  const sdf3d = build3DVisualHullSDF(normalizedViews, resolution, 0.55, organicRounding);
   const { positions, indices } = extractSurfaceNetsMesh(sdf3d, resolution, 0.55);
 
   if (positions.length === 0 || indices.length === 0) {
@@ -1775,4 +1884,151 @@ export function buildLocalPhotogrammetryMesh(
   mesh.material = mat;
   mesh.refreshBoundingInfo();
   return mesh;
+}
+
+/**
+ * Projects multi-view colors (either as a baked 6-tile Box-Atlas PBR texture or Vertex Colors)
+ * onto an existing untextured Babylon.js mesh (e.g. a white_mesh.glb returned by Hunyuan3D
+ * when running with --disable_tex on macOS).
+ */
+export function applyMultiViewColoringToMesh(
+  mesh: Mesh,
+  rawViews: PhotogrammetryRawViewInput[],
+  options: {
+    colorMode: PhotogrammetryColorMode;
+    textureSize?: number;
+    maskOptions?: PhotogrammetryMaskOptions;
+  }
+): void {
+  if (options.colorMode === 'none') return;
+
+  const activeViews = rawViews.filter(
+    (v) =>
+      v.tag !== 'unassigned' ||
+      (typeof v.azimuthDeg === 'number' && Number.isFinite(v.azimuthDeg))
+  );
+  if (activeViews.length === 0) return;
+
+  const rawPos = mesh.getVerticesData(VertexBuffer.PositionKind);
+  const rawInd = mesh.getIndices();
+  if (!rawPos || rawPos.length === 0 || !rawInd || rawInd.length === 0) return;
+
+  const positions = new Float32Array(rawPos);
+  const indices = new Uint32Array(rawInd);
+  const rawNorm = mesh.getVerticesData(VertexBuffer.NormalKind);
+  const normals =
+    rawNorm && rawNorm.length === positions.length
+      ? new Float32Array(rawNorm)
+      : computeSmoothNormals(positions, indices);
+
+  // Normalize vertex coordinates into [-0.42, 0.42] matching NormalizedPhotogrammetryView space
+  let minX = Infinity,
+    minY = Infinity,
+    minZ = Infinity;
+  let maxX = -Infinity,
+    maxY = -Infinity,
+    maxZ = -Infinity;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i];
+    const y = positions[i + 1];
+    const z = positions[i + 2];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  const cz = (minZ + maxZ) * 0.5;
+  const maxSpan = Math.max(1e-4, maxX - minX, maxY - minY, maxZ - minZ);
+  const normScale = 0.84 / maxSpan;
+
+  const normPositions = new Float32Array(positions.length);
+  for (let i = 0; i < positions.length; i += 3) {
+    normPositions[i] = (positions[i] - cx) * normScale;
+    normPositions[i + 1] = (positions[i + 1] - cy) * normScale;
+    normPositions[i + 2] = (positions[i + 2] - cz) * normScale;
+  }
+
+  const normalizedViews = activeViews.map((v) =>
+    normalizePhotogrammetryView(v, options.maskOptions ?? 38, 128)
+  );
+  const scene = mesh.getScene();
+
+  if (options.colorMode === 'vertex_colors') {
+    const vCount = positions.length / 3;
+    const colors = new Float32Array(vCount * 4);
+    for (let i = 0; i < vCount; i++) {
+      const [r, g, b] = sampleMultiViewColor(
+        normPositions[i * 3],
+        normPositions[i * 3 + 1],
+        normPositions[i * 3 + 2],
+        normals[i * 3],
+        normals[i * 3 + 1],
+        normals[i * 3 + 2],
+        normalizedViews
+      );
+      colors[i * 4] = r;
+      colors[i * 4 + 1] = g;
+      colors[i * 4 + 2] = b;
+      colors[i * 4 + 3] = 1.0;
+    }
+    mesh.setVerticesData(VertexBuffer.ColorKind, Array.from(colors), true);
+    mesh.useVertexColors = true;
+    const mat = new PBRMaterial(`${mesh.name}_mv_vcol_mat`, scene);
+    mat.albedoColor = Color3.White();
+    mat.roughness = 0.72;
+    mat.metallic = 0.05;
+    mat.backFaceCulling = false;
+    mesh.material = mat;
+    return;
+  }
+
+  // Baked UV texture mode
+  const textureSize = options.textureSize ?? 512;
+  const baked = buildBoxAtlasAndBakeTexture(
+    normPositions,
+    indices,
+    normals,
+    normalizedViews,
+    textureSize
+  );
+
+  // Map split triangle vertices back to original mesh world coordinates
+  const invScale = 1 / normScale;
+  const worldPositions = new Float32Array(baked.positions.length);
+  for (let i = 0; i < baked.positions.length; i += 3) {
+    worldPositions[i] = baked.positions[i] * invScale + cx;
+    worldPositions[i + 1] = baked.positions[i + 1] * invScale + cy;
+    worldPositions[i + 2] = baked.positions[i + 2] * invScale + cz;
+  }
+
+  const vd = new VertexData();
+  vd.positions = Array.from(worldPositions);
+  vd.indices = Array.from(baked.indices);
+  vd.normals = Array.from(baked.normals);
+  vd.uvs = Array.from(baked.uvs);
+  vd.applyToMesh(mesh, true);
+
+  const tex = RawTexture.CreateRGBATexture(
+    baked.rgba,
+    textureSize,
+    textureSize,
+    scene,
+    true,
+    false,
+    Texture.TRILINEAR_SAMPLINGMODE
+  );
+  tex.name = `${mesh.name}_mv_albedo`;
+
+  const mat = new PBRMaterial(`${mesh.name}_mv_tex_mat`, scene);
+  mat.albedoTexture = tex;
+  mat.albedoColor = Color3.White();
+  mat.roughness = 0.72;
+  mat.metallic = 0.05;
+  mat.backFaceCulling = false;
+  mesh.material = mat;
+  mesh.refreshBoundingInfo();
 }

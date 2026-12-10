@@ -335,4 +335,48 @@ describe('PhotogrammetryEngine & PhotogrammetryEditorTool', () => {
     expect(grid[4]).toMatchObject({ name: 'sprite_05.png', x: 0, y: 64, w: 64, h: 64 });
     expect(() => computeUniformSpriteGridRects(32, 32, 64, 64)).toThrow(/larger than spritesheet/i);
   });
+
+  it('rounds boxy 45-degree corners into circular cross-sections when organicRounding is increased', () => {
+    const views: PhotogrammetryRawViewInput[] = [
+      makeSyntheticCircleView('front', 48, [100, 200, 80], true),
+      makeSyntheticCircleView('back', 48, [100, 200, 80], true),
+      makeSyntheticCircleView('left', 48, [100, 200, 80], true),
+      makeSyntheticCircleView('right', 48, [100, 200, 80], true),
+    ];
+
+    const boxy = reconstructLocalPhotogrammetryData(views, {
+      resolution: 32,
+      organicRounding: 0,
+      smoothingIterations: 0,
+      colorMode: 'none',
+      targetHeight: 1.0,
+    });
+    const organic = reconstructLocalPhotogrammetryData(views, {
+      resolution: 32,
+      organicRounding: 1.0,
+      smoothingIterations: 0,
+      colorMode: 'none',
+      targetHeight: 1.0,
+    });
+
+    // Measure maximum radial distance at mid-height (Y ~ 0.5) near the 45° diagonal (|x| ~ |z|)
+    const maxDiagRadius = (pos: Float32Array) => {
+      let maxR = 0;
+      for (let i = 0; i < pos.length; i += 3) {
+        const x = pos[i];
+        const y = pos[i + 1];
+        const z = pos[i + 2];
+        if (Math.abs(y - 0.5) < 0.1 && Math.abs(Math.abs(x) - Math.abs(z)) < 0.08) {
+          const r = Math.hypot(x, z);
+          if (r > maxR) maxR = r;
+        }
+      }
+      return maxR;
+    };
+
+    const boxyDiag = maxDiagRadius(boxy.positions);
+    const organicDiag = maxDiagRadius(organic.positions);
+    // Boxy 4-view intersection protrudes ~sqrt(2) * 0.5 (~0.707) at 45°; organic rounding carves it down to ~0.5
+    expect(organicDiag).toBeLessThan(boxyDiag - 0.08);
+  });
 });

@@ -9,6 +9,7 @@ import {
 import { AbstractEditorTool } from './AbstractEditorTool';
 import {
   ALL_ASSIGNABLE_PHOTOGRAMMETRY_TAGS,
+  applyMultiViewColoringToMesh,
   autoDetectViewTagFromFilename,
   buildLocalPhotogrammetryMesh,
   computeUniformSpriteGridRects,
@@ -86,6 +87,9 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
   private keyColors: Array<[number, number, number]> = [];
   private spriteAtlasFrames: SpriteFrameRect[] | null = null;
   private spriteAtlasFilename = '';
+  private lastReconstructedMeshName: string | null = null;
+  private busyTimerHandle: ReturnType<typeof setInterval> | null = null;
+  private busyStartTimeMs = 0;
   private boundDialogEl: HTMLElement | null = null;
 
   public onOpen(app: any): void {
@@ -144,10 +148,13 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
     const spriteImageInput = this.getEl<HTMLInputElement>(app, 'photogrammetrySpriteImageInput');
     const clearBtn = this.getEl(app, 'btnPhotogrammetryClear');
     const runBtn = this.getEl(app, 'btnReconstructPhotogrammetry');
+    const aiRefineBtn = this.getEl(app, 'btnRefinePhotogrammetryAI');
     const settingsBtn = this.getEl(app, 'btnPhotogrammetryOpenSettings');
     const colorModeSelect = this.getEl<HTMLSelectElement>(app, 'photogrammetryColorMode');
     const toleranceSlider = this.getEl<HTMLInputElement>(app, 'photogrammetryTolerance');
     const toleranceVal = this.getEl(app, 'photogrammetryToleranceVal');
+    const roundingSlider = this.getEl<HTMLInputElement>(app, 'photogrammetryRounding');
+    const roundingVal = this.getEl(app, 'photogrammetryRoundingVal');
     const showMaskCheckbox = this.getEl<HTMLInputElement>(app, 'photogrammetryShowMask');
     const maskModeSelect = this.getEl<HTMLSelectElement>(app, 'photogrammetryMaskMode');
     const addKeyColorBtn = this.getEl(app, 'btnPhotogrammetryAddKeyColor');
@@ -227,13 +234,14 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
       this.setStatus(app, 'Cleared image list. Upload at least 4 tagged views.');
     });
 
-    settingsBtn?.addEventListener('click', () => {
+    settingsBtn?.addEventListener('click', (e: MouseEvent) => {
+      e.stopPropagation();
+      if (typeof app?.openSettingsModal === 'function') {
+        app.openSettingsModal('ai');
+        return;
+      }
       if (typeof app?.toggleDialog === 'function') {
         app.toggleDialog('dialog-ai-agent', true);
-      }
-      const settingsToggle = this.getEl(app, 'btnToggleAISettings') || this.getEl(app, 'aiSettingsToggleBtn');
-      if (settingsToggle) {
-        settingsToggle.click();
       }
     });
 
@@ -246,6 +254,10 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
       if (this.showMaskPreview) {
         this.renderThumbnailList(app);
       }
+    });
+
+    roundingSlider?.addEventListener('input', () => {
+      if (roundingVal) roundingVal.textContent = `${roundingSlider.value}%`;
     });
 
     showMaskCheckbox?.addEventListener('change', () => {
@@ -291,6 +303,70 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
     runBtn?.addEventListener('click', () => {
       void this.runReconstruction(app);
     });
+
+    aiRefineBtn?.addEventListener('click', () => {
+      void this.runAIAgentRefinement(app);
+    });
+  }
+
+  private isLlmConfigured(app: any): boolean {
+    const cfg = app?.service?.aiAgent?.getConfig?.() || app?.service?.aiAgent?.config;
+    if (!cfg) return false;
+    if (typeof cfg.apiKey === 'string' && cfg.apiKey.trim().length > 0) return true;
+    if (cfg.provider === 'local_cli') return true;
+    if (
+      typeof cfg.endpointUrl === 'string' &&
+      /localhost|127\.0\.0\.1|ollama|lmstudio|vllm/i.test(cfg.endpointUrl)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  private async runAIAgentRefinement(app: any): Promise<void> {
+    if (this.isRunning) return;
+    const missing = this.getMissingRequiredTags();
+    if (missing.length > 0) {
+      this.updateChecklistAndButton(app);
+      return;
+    }
+    if (!this.isLlmConfigured(app) || !app?.aiAgentUI?.runAIAgentPrompt) {
+      const msg = 'Please configure an LLM in AI Agent Settings to use AI refinement.';
+      this.setStatus(app, msg);
+      app?.service?.events?.onToast?.(msg, 'warning');
+      return;
+    }
+
+    const orderedTags: PhotogrammetryViewTag[] = ['front', 'back', 'left', 'right'];
+    const cardinalItems = orderedTags
+      .map((tag) => this.items.find((it) => it.tag === tag))
+      .filter((it): it is PhotogrammetryImageItem => !!it);
+
+    const scene: Scene | undefined = app?.service?.getScene?.() || app?.service?.scene;
+    const existingMesh =
+      this.lastReconstructedMeshName && scene
+        ? scene.getMeshByName(this.lastReconstructedMeshName)
+        : null;
+
+    const targetHeight = Math.max(
+      0.1,
+      Number(this.getEl<HTMLInputElement>(app, 'photogrammetryTargetHeight')?.value || 1.5)
+    );
+    const meshName =
+      this.getEl<HTMLInputElement>(app, 'photogrammetryMeshName')?.value.trim() ||
+      'PhotogrammetryMesh';
+
+    const prompt = existingMesh
+      ? `The 4 attached reference images are orthographic views of the same 3D subject: Reference 1 = Front (N), Reference 2 = Back (S), Reference 3 = Left (W), Reference 4 = Right (E). A rough silhouette mesh "${existingMesh.name}" (height ~${targetHeight}m) already exists in the scene. Please refine its 3D proportions and organic forms (round out any remaining boxy 45° corners on the head/body, sharpen distinct features like ears/limbs/accessories, and preserve the color palette from all 4 views).`
+      : `The 4 attached reference images are orthographic views of the same 3D subject: Reference 1 = Front (N), Reference 2 = Back (S), Reference 3 = Left (W), Reference 4 = Right (E). Build a clean, rounded, well-proportioned 3D model named "${meshName}" (target height ${targetHeight}m, grounded at Y = 0) matching all 4 views using organic SDF/procedural modeling and matching PBR colors/materials.`;
+
+    app.aiAgentUI.aiPendingImages = cardinalItems.map((it) => it.dataUrl);
+    app.aiAgentUI.renderAIAttachments?.();
+    if (typeof app.toggleDialog === 'function') {
+      app.toggleDialog('dialog-ai-agent', true);
+    }
+    this.setStatus(app, 'Handed off 4 tagged views to AI Agent (LLM) for refinement...');
+    await app.aiAgentUI.runAIAgentPrompt(prompt);
   }
 
   private getCurrentMaskOptions(app: any): PhotogrammetryMaskOptions {
@@ -299,6 +375,8 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
     const tolerance = Number(
       this.getEl<HTMLInputElement>(app, 'photogrammetryTolerance')?.value || 38
     );
+    const organicRounding =
+      Number(this.getEl<HTMLInputElement>(app, 'photogrammetryRounding')?.value ?? 65) / 100;
     const edgeConnected =
       this.getEl<HTMLInputElement>(app, 'photogrammetryEdgeConnected')?.checked ?? true;
     const invertMask =
@@ -362,9 +440,7 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
       return;
     }
 
-    this.isRunning = true;
-    this.updateChecklistAndButton(app);
-    this.setStatus(app, `Slicing spritesheet "${file.name}"...`);
+    this.setBusyState(app, true, `Slicing spritesheet "${file.name}"...`);
 
     const objectUrl = URL.createObjectURL(file);
     try {
@@ -503,8 +579,7 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
       app?.service?.events?.onToast?.(`Spritesheet slicing failed: ${msg}`, 'error');
     } finally {
       URL.revokeObjectURL(objectUrl);
-      this.isRunning = false;
-      this.updateChecklistAndButton(app);
+      this.setBusyState(app, false);
     }
   }
 
@@ -663,9 +738,7 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
     const direction = (this.getEl<HTMLSelectElement>(app, 'photogrammetryVideoDir')?.value ||
       'cw') as 'cw' | 'ccw';
 
-    this.isRunning = true;
-    this.updateChecklistAndButton(app);
-    this.setStatus(app, `Loading video "${file.name}"...`);
+    this.setBusyState(app, true, `Loading video "${file.name}"...`);
 
     const objectUrl = URL.createObjectURL(file);
     try {
@@ -766,8 +839,7 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
       app?.service?.events?.onToast?.(`Video extraction failed: ${msg}`, 'error');
     } finally {
       URL.revokeObjectURL(objectUrl);
-      this.isRunning = false;
-      this.updateChecklistAndButton(app);
+      this.setBusyState(app, false);
     }
   }
 
@@ -887,6 +959,15 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
     const runBtn = this.getEl<HTMLButtonElement>(app, 'btnReconstructPhotogrammetry');
     if (runBtn) {
       runBtn.disabled = this.isRunning || missing.length > 0;
+    }
+
+    const aiRefineBtn = this.getEl<HTMLButtonElement>(app, 'btnRefinePhotogrammetryAI');
+    if (aiRefineBtn) {
+      const llmReady = this.isLlmConfigured(app);
+      aiRefineBtn.disabled = this.isRunning || missing.length > 0 || !llmReady;
+      aiRefineBtn.title = llmReady
+        ? 'Send the 4 tagged views (and current mesh) to the configured AI Agent LLM to refine organic proportions and details'
+        : 'Configure an LLM in AI Agent Settings to enable AI Agent refinement';
     }
 
     if (!this.isRunning) {
@@ -1034,6 +1115,42 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
   private setStatus(app: any, message: string): void {
     const badge = this.getEl(app, 'photogrammetryStatusBadge');
     if (badge) badge.textContent = message;
+    if (this.isRunning) {
+      const busyLabel = this.getEl(app, 'photogrammetryBusyLabel');
+      if (busyLabel) busyLabel.textContent = message;
+    }
+  }
+
+  private setBusyState(app: any, busy: boolean, label?: string): void {
+    this.isRunning = busy;
+    const busyBar = this.getEl(app, 'photogrammetryBusyBar');
+    const busyLabel = this.getEl(app, 'photogrammetryBusyLabel');
+    const busyTimer = this.getEl(app, 'photogrammetryBusyTimer');
+    const runLabel = this.getEl(app, 'btnReconstructPhotogrammetryLabel');
+
+    if (this.busyTimerHandle !== null) {
+      clearInterval(this.busyTimerHandle);
+      this.busyTimerHandle = null;
+    }
+
+    if (busy) {
+      this.busyStartTimeMs = Date.now();
+      if (busyBar) busyBar.style.display = 'flex';
+      if (busyLabel) busyLabel.textContent = label || 'Working...';
+      if (busyTimer) busyTimer.textContent = '0s';
+      if (runLabel) runLabel.textContent = 'Working...';
+      if (label) this.setStatus(app, label);
+      this.busyTimerHandle = setInterval(() => {
+        const elapsed = Math.floor((Date.now() - this.busyStartTimeMs) / 1000);
+        const timerEl = this.getEl(app, 'photogrammetryBusyTimer');
+        if (timerEl) timerEl.textContent = `${elapsed}s`;
+      }, 1000);
+    } else {
+      if (busyBar) busyBar.style.display = 'none';
+      if (runLabel) runLabel.textContent = 'Reconstruct 3D Mesh';
+    }
+
+    this.updateChecklistAndButton(app);
   }
 
   private async runReconstruction(app: any): Promise<void> {
@@ -1068,25 +1185,29 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
     const tolerance = Number(
       this.getEl<HTMLInputElement>(app, 'photogrammetryTolerance')?.value || 38
     );
+    const organicRounding =
+      Number(this.getEl<HTMLInputElement>(app, 'photogrammetryRounding')?.value ?? 65) / 100;
 
-    this.isRunning = true;
-    this.updateChecklistAndButton(app);
+    const neuralProvider = this.getConfiguredNeuralMultiViewProvider(app);
+    this.setBusyState(
+      app,
+      true,
+      neuralProvider
+        ? `Delegating multi-view reconstruction to ${neuralProvider.name}...`
+        : 'Running local SDF silhouette reconstruction...'
+    );
 
     try {
-      const neuralProvider = this.getConfiguredNeuralMultiViewProvider(app);
       let createdMesh: Mesh;
 
       if (neuralProvider) {
-        this.setStatus(
-          app,
-          `Delegating multi-view reconstruction to ${neuralProvider.name}...`
-        );
         createdMesh = await this.runExternalNeuralMultiView(
           app,
           scene,
           neuralProvider,
           meshName,
           colorMode,
+          textureSize,
           targetHeight
         );
       } else {
@@ -1113,6 +1234,7 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
           resolution,
           backgroundTolerance: tolerance,
           maskOptions,
+          organicRounding,
           colorMode,
           textureSize,
           targetHeight,
@@ -1120,6 +1242,7 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
         });
       }
 
+      this.lastReconstructedMeshName = createdMesh.name;
       app?.service?.selectNode?.(createdMesh);
       app?.updateOutliner?.();
       app?.updateMeshGUI?.();
@@ -1136,9 +1259,88 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
       this.setStatus(app, `Reconstruction failed: ${msg}`);
       app?.service?.events?.onToast?.(`Photogrammetry failed: ${msg}`, 'error');
     } finally {
-      this.isRunning = false;
-      this.updateChecklistAndButton(app);
+      this.setBusyState(app, false);
     }
+  }
+
+  /**
+   * Prepares a clean 512x512 centered RGBA PNG with transparent background (applying the user's
+   * active mask/color-key settings) so Neural 3D Generators like Hunyuan3D-2mv do not mistake
+   * tiny 64px sprites or paper backgrounds for flat plates.
+   */
+  private prepareNeuralViewRgbaPng(
+    item: PhotogrammetryImageItem,
+    maskOptions: PhotogrammetryMaskOptions
+  ): string {
+    const mask = extractSilhouetteMask(item.rgba, item.width, item.height, maskOptions);
+
+    let minX = item.width;
+    let minY = item.height;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < item.height; y++) {
+      const row = y * item.width;
+      for (let x = 0; x < item.width; x++) {
+        if (mask[row + x]) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (maxX < minX || maxY < minY) {
+      return item.dataUrl;
+    }
+
+    // Build masked source canvas at native resolution
+    const srcCanvas = document.createElement('canvas');
+    srcCanvas.width = item.width;
+    srcCanvas.height = item.height;
+    const srcCtx = srcCanvas.getContext('2d');
+    if (!srcCtx) return item.dataUrl;
+
+    const maskedImg = srcCtx.createImageData(item.width, item.height);
+    for (let i = 0; i < mask.length; i++) {
+      const p = i * 4;
+      if (mask[i]) {
+        maskedImg.data[p] = item.rgba[p];
+        maskedImg.data[p + 1] = item.rgba[p + 1];
+        maskedImg.data[p + 2] = item.rgba[p + 2];
+        maskedImg.data[p + 3] = 255;
+      } else {
+        maskedImg.data[p] = 0;
+        maskedImg.data[p + 1] = 0;
+        maskedImg.data[p + 2] = 0;
+        maskedImg.data[p + 3] = 0;
+      }
+    }
+    srcCtx.putImageData(maskedImg, 0, 0);
+
+    // Center & upscale into 512x512 RGBA PNG with 10% padding
+    const outSize = 512;
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = outSize;
+    outCanvas.height = outSize;
+    const outCtx = outCanvas.getContext('2d');
+    if (!outCtx) return item.dataUrl;
+
+    const cropW = maxX - minX + 1;
+    const cropH = maxY - minY + 1;
+    const maxCrop = Math.max(cropW, cropH);
+    const scale = (outSize * 0.82) / maxCrop;
+    const drawW = Math.round(cropW * scale);
+    const drawH = Math.round(cropH * scale);
+    const drawX = Math.round((outSize - drawW) * 0.5);
+    const drawY = Math.round((outSize - drawH) * 0.5);
+
+    // Preserve crisp edges for small pixel-art sprites
+    outCtx.imageSmoothingEnabled = maxCrop >= 128;
+    outCtx.clearRect(0, 0, outSize, outSize);
+    outCtx.drawImage(srcCanvas, minX, minY, cropW, cropH, drawX, drawY, drawW, drawH);
+
+    return outCanvas.toDataURL('image/png');
   }
 
   private async runExternalNeuralMultiView(
@@ -1147,6 +1349,7 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
     provider: Neural3DProviderConfig,
     meshName: string,
     colorMode: PhotogrammetryColorMode,
+    textureSize: number,
     targetHeight: number
   ): Promise<Mesh> {
     const providers =
@@ -1154,12 +1357,14 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
       app?.service?.aiAgent?.config?.neural3DProviders ||
       createDefaultNeural3DProviders();
 
+    const maskOptions = this.getCurrentMaskOptions(app);
     const assigned = this.items.filter((it) => it.tag !== 'unassigned');
     const multiViewImages: Record<string, string> = {};
     const orderedUrls: string[] = [];
     for (const item of assigned) {
-      multiViewImages[item.tag] = item.dataUrl;
-      orderedUrls.push(item.dataUrl);
+      const preparedPng = this.prepareNeuralViewRgbaPng(item, maskOptions);
+      multiViewImages[item.tag] = preparedPng;
+      orderedUrls.push(preparedPng);
     }
 
     const genResult = await Neural3DGeneratorService.generateMesh(providers, {
@@ -1171,11 +1376,39 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
       multiViewImages,
       imageUrls: orderedUrls,
       generateTextures: colorMode !== 'none',
+      disableRembg: true,
       onStatus: (status) => this.setStatus(app, status),
     });
 
     const mesh = await this.importNeuralResultToMesh(meshName, genResult, scene);
     this.normalizeImportedMeshScaleAndGround(mesh, targetHeight);
+
+    // If the neural backend returned an untextured mesh (e.g. Hunyuan3D on macOS with --disable_tex)
+    // and the user requested Baked UV Texture or Vertex Colors, project our multi-view photos onto it!
+    const matAny = mesh.material as any;
+    const hasTexture = !!(matAny?.albedoTexture || matAny?.diffuseTexture);
+    if (!hasTexture && colorMode !== 'none') {
+      this.setStatus(app, `Projecting multi-view ${colorMode === 'baked_texture' ? 'UV texture' : 'vertex colors'} onto neural mesh...`);
+      const rawViews: PhotogrammetryRawViewInput[] = this.items
+        .filter(
+          (it) =>
+            it.tag !== 'unassigned' ||
+            (typeof it.azimuthDeg === 'number' && Number.isFinite(it.azimuthDeg))
+        )
+        .map((it) => ({
+          tag: it.tag,
+          width: it.width,
+          height: it.height,
+          rgba: it.rgba,
+          azimuthDeg: it.azimuthDeg,
+        }));
+      applyMultiViewColoringToMesh(mesh, rawViews, {
+        colorMode,
+        textureSize,
+        maskOptions,
+      });
+    }
+
     return mesh;
   }
 
@@ -1243,6 +1476,12 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
   }
 
   private normalizeImportedMeshScaleAndGround(mesh: Mesh, targetHeight: number): void {
+    // Align glTF / Hunyuan3D right-handed +Z front to Babylon.js -Z front (180° around Y)
+    // so multi-view texture projection matches the reconstructed geometry orientation.
+    mesh.rotationQuaternion = null;
+    mesh.rotation = new Vector3(0, Math.PI, 0);
+    mesh.bakeCurrentTransformIntoVertices();
+
     mesh.refreshBoundingInfo();
     const bi = mesh.getBoundingInfo().boundingBox;
     const size = bi.maximumWorld.subtract(bi.minimumWorld);

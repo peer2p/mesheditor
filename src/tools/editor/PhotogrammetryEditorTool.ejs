@@ -189,14 +189,36 @@
           </label>
           <input id="photogrammetryTolerance" type="range" min="4" max="140" step="2" value="38" style="width: 150px;" />
         </div>
+        <div class="tool-row" style="margin-top: 6px;">
+          <label class="tool-sublabel" for="photogrammetryRounding" title="0% = sharp boxy corners (crates/buildings), 100% = smooth round elliptical cross-sections (characters/heads)">
+            Organic Rounding: <strong id="photogrammetryRoundingVal">65%</strong>
+          </label>
+          <input id="photogrammetryRounding" type="range" min="0" max="100" step="5" value="65" style="width: 150px;" />
+        </div>
       </div>
     </div>
 
     <!-- Step 4: Execute -->
     <div class="tool-control-group" style="margin-bottom: 4px;">
       <button id="btnReconstructPhotogrammetry" class="tool-btn tool-btn-primary photogrammetry-run-btn" type="button" disabled>
-        <i class="app-icon" data-lucide="box"></i> Reconstruct 3D Mesh
+        <i class="app-icon" data-lucide="box"></i> <span id="btnReconstructPhotogrammetryLabel">Reconstruct 3D Mesh</span>
       </button>
+      <button id="btnRefinePhotogrammetryAI" class="tool-btn photogrammetry-ai-refine-btn" type="button" disabled title="Send the 4 tagged views (and current mesh) to the configured AI Agent LLM to refine organic proportions and details">
+        <i class="app-icon" data-lucide="sparkles"></i> Refine with AI Agent (LLM)
+      </button>
+
+      <!-- Live Busy / Working Indicator (active for both external Neural 3D and local reconstruction) -->
+      <div id="photogrammetryBusyBar" class="photogrammetry-busy-bar" style="display: none;" role="status" aria-live="polite">
+        <div class="photogrammetry-busy-header">
+          <span class="photogrammetry-spinner" aria-hidden="true"></span>
+          <span id="photogrammetryBusyLabel" class="photogrammetry-busy-label">Working...</span>
+          <span id="photogrammetryBusyTimer" class="photogrammetry-busy-timer">0s</span>
+        </div>
+        <div class="photogrammetry-progress-track">
+          <div class="photogrammetry-progress-fill"></div>
+        </div>
+      </div>
+
       <div id="photogrammetryStatusBadge" class="tool-sublabel photogrammetry-status">
         Waiting for 4 tagged views (Front, Back, Left, Right).
       </div>
