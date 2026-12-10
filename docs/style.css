@@ -604,12 +604,18 @@ a:hover {
   flex-shrink: 0;
 }
 
-/* Product Hunt, DevHunt & WebComponents.org Embed Slots inside Channel Cards */
+/* Product Hunt, DevHunt, WebComponents.org & Origin Tech Embed Slots inside Channel Cards */
 .channel-card-ph,
 .channel-card-devhunt,
-.channel-card-webcomponents {
+.channel-card-webcomponents,
+.channel-card-origintech {
   grid-column: span 2;
   grid-row: span 3;
+}
+
+.origintech-embed-card {
+  align-items: center;
+  justify-content: center;
 }
 
 .wco-badge-wrap {
@@ -3514,7 +3520,8 @@ a:hover {
   .channel-card,
   .channel-card-ph,
   .channel-card-devhunt,
-  .channel-card-webcomponents {
+  .channel-card-webcomponents,
+  .channel-card-origintech {
     grid-column: span 1;
   }
   .channel-card:last-child:nth-child(odd) {
@@ -3531,6 +3538,7 @@ a:hover {
   .channel-card-ph,
   .channel-card-devhunt,
   .channel-card-webcomponents,
+  .channel-card-origintech,
   .channel-card:last-child:nth-child(odd) {
     grid-column: auto;
     grid-row: auto;
@@ -3538,7 +3546,8 @@ a:hover {
   }
   .channel-card-ph,
   .channel-card-devhunt,
-  .channel-card-webcomponents {
+  .channel-card-webcomponents,
+  .channel-card-origintech {
     grid-template-rows: auto auto;
   }
   .ph-embed-slot {

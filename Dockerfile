@@ -1,9 +1,13 @@
 # ==============================================================================
-# Stage 1: Build Production Web Application
+# Stage 1: Build Production Web Application (runs natively on build host)
 # ==============================================================================
-FROM node:22-alpine AS builder
+FROM --platform=$BUILDPLATFORM node:22-alpine AS builder
 
 WORKDIR /app
+
+# Skip Electron & Playwright binary downloads during Docker web build
+ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1 \
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 # Install dependencies first for optimal Docker layer caching
 COPY package.json package-lock.json ./
