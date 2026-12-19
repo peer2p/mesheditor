@@ -21,13 +21,39 @@
         </select>
       </div>
 
+      <div class="tool-row" style="margin-top: 6px;">
+        <span class="tool-label">Weight Solver</span>
+        <select id="selectRigWeightMethod" class="tool-select" style="flex: 1;">
+          <option value="geodesic" selected>Geodesic Heat (Smart Contour)</option>
+          <option value="envelope">Euclidean Envelope (Fast)</option>
+        </select>
+      </div>
+
+      <div class="sculpt-options-row" style="margin-top: 6px;">
+        <label class="sculpt-checkbox-label" title="Fit biped skeleton joints automatically to the mesh silhouette and leg/arm contour">
+          <input type="checkbox" id="chkRigContourFit" checked />
+          <span>Contour-Fit Bones</span>
+        </label>
+        <label class="sculpt-checkbox-label" title="Keep rigid accessories (eyes, hats, caps, buttons, hair) stiffly bound to their parent bone">
+          <input type="checkbox" id="chkRigAutoRigid" checked />
+          <span>Auto-Rigid Parts</span>
+        </label>
+      </div>
+
       <div class="sculpt-grid-2" style="margin-top: 6px;">
-        <button type="button" id="btnCreateAutoRig" class="tool-btn tool-btn-primary" title="Generate skeleton hierarchy and bind automatic envelope skin weights">
+        <button type="button" id="btnCreateAutoRig" class="tool-btn tool-btn-primary" title="Generate skeleton hierarchy and bind automatic skin weights">
           <i class="app-icon" data-lucide="wand-2"></i> Auto-Rig Mesh
         </button>
-        <button type="button" id="btnAutoBindWeights" class="tool-btn" title="Recalculate automatic envelope skin weights for all bones">
+        <button type="button" id="btnAutoBindWeights" class="tool-btn" title="Recalculate automatic skin weights for all bones">
           <i class="app-icon" data-lucide="refresh-cw"></i> Reset Weights
         </button>
+      </div>
+
+      <button type="button" id="btnAISmartRig" class="tool-btn btn-block" style="width: 100%; margin-top: 6px;" title="Analyze front &amp; side views with Vision AI to place exact joints and semantic part weights">
+        <i class="app-icon" data-lucide="sparkles"></i> AI Smart Rig (Vision)
+      </button>
+      <div id="rigAIStatusHint" class="tool-sublabel" style="margin-top: 3px; text-align: center; display: none;">
+        Configure an AI provider in Settings to enable AI Smart Rig.
       </div>
 
       <!-- Multi-Part Character Sync Badge -->

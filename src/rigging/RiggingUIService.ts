@@ -13,6 +13,10 @@ export class RiggingUIService {
     };
 
     const selectPreset = this.app.getElement<HTMLSelectElement>('selectRigPreset');
+    const selectWeightMethod = this.app.getElement<HTMLSelectElement>('selectRigWeightMethod');
+    const chkContourFit = this.app.getElement<HTMLInputElement>('chkRigContourFit');
+    const chkAutoRigid = this.app.getElement<HTMLInputElement>('chkRigAutoRigid');
+    const btnAISmartRig = this.app.getElement<HTMLButtonElement>('btnAISmartRig');
     const selectBone = this.app.getElement<HTMLSelectElement>('selectRigActiveBone');
     const sliderRadius = this.app.getElement<HTMLInputElement>('sliderWeightRadius');
     const valRadius = this.app.getElement('weightRadiusVal');
@@ -23,6 +27,25 @@ export class RiggingUIService {
     const sliderPose = this.app.getElement<HTMLInputElement>('sliderRigPoseAngle');
     const valPose = this.app.getElement('rigPoseAngleVal');
 
+    if (selectWeightMethod) {
+      selectWeightMethod.addEventListener('change', () => {
+        this.app.service.weightPaintController.weightMethod =
+          selectWeightMethod.value === 'envelope' ? 'envelope' : 'geodesic';
+      });
+    }
+
+    if (chkContourFit) {
+      chkContourFit.addEventListener('change', () => {
+        this.app.service.weightPaintController.useContourFit = chkContourFit.checked;
+      });
+    }
+
+    if (chkAutoRigid) {
+      chkAutoRigid.addEventListener('change', () => {
+        this.app.service.weightPaintController.autoRigidParts = chkAutoRigid.checked;
+      });
+    }
+
     this.app.getElement('btnCreateAutoRig')?.addEventListener('click', () => {
       const mesh = this.app.service.weightPaintController.getActiveTargetMesh();
       if (!mesh) {
@@ -31,14 +54,72 @@ export class RiggingUIService {
       }
 
       const preset = (selectPreset?.value || 'humanoid') as 'humanoid' | 'chibi' | 'quadruped' | 'spine_chain';
-      const skel = this.app.service.weightPaintController.createAutoRig(mesh, preset);
+      const weightMethod = (selectWeightMethod?.value === 'envelope' ? 'envelope' : 'geodesic') as
+        | 'geodesic'
+        | 'envelope';
+      const useContourFit = chkContourFit ? chkContourFit.checked : true;
+      const autoRigidParts = chkAutoRigid ? chkAutoRigid.checked : true;
+      const skel = this.app.service.weightPaintController.createAutoRig(mesh, preset, {
+        weightMethod,
+        useContourFit,
+        autoRigidParts,
+      });
       this.app.activateExclusive3DTool('rigging_skinning');
+      const solverLabel = weightMethod === 'geodesic' ? 'geodesic heat' : 'envelope';
       this.app.showToast(
-        `Created ${preset} skeleton "${skel.name}" (${skel.bones.length} bones) and bound envelope skin weights!`,
+        `Created ${preset} skeleton "${skel.name}" (${skel.bones.length} bones) with ${solverLabel} skin weights!`,
         'success'
       );
       this.updateRiggingUI();
       this.app.updatePanelButtonStates();
+    });
+
+    btnAISmartRig?.addEventListener('click', async () => {
+      if (!this.app.service.aiAgent?.isAIConfigured()) {
+        this.app.showToast(
+          'Please configure an AI provider in Settings to use AI Smart Rig.',
+          'warning'
+        );
+        this.updateRiggingUI();
+        return;
+      }
+      const mesh = this.app.service.weightPaintController.getActiveTargetMesh();
+      if (!mesh) {
+        this.app.showToast('Please select a 3D mesh to rig.', 'warning');
+        return;
+      }
+
+      const fallbackPreset = (selectPreset?.value || 'humanoid') as
+        | 'humanoid'
+        | 'chibi'
+        | 'quadruped'
+        | 'spine_chain';
+      btnAISmartRig.disabled = true;
+      this.app.setStatus('AI Smart Rig: Analyzing character contour & views...', true);
+      try {
+        const { skeleton, plan } = await this.app.service.weightPaintController.createAISmartRig(
+          mesh,
+          fallbackPreset
+        );
+        if (selectPreset) selectPreset.value = plan.preset;
+        if (selectWeightMethod) selectWeightMethod.value = 'geodesic';
+        this.app.activateExclusive3DTool('rigging_skinning');
+        this.app.showToast(
+          `AI Smart Rig created "${skeleton.name}" (${plan.preset}, ${plan.partRules.length} part rules). ${plan.reasoning}`,
+          'success'
+        );
+        this.updateRiggingUI();
+        this.app.updatePanelButtonStates();
+      } catch (err) {
+        console.error('[RiggingUIService] AI Smart Rig failed:', err);
+        this.app.showToast(
+          `AI Smart Rig failed: ${(err as Error)?.message || String(err)}`,
+          'error'
+        );
+      } finally {
+        this.app.setStatus('Ready', false);
+        this.updateRiggingUI();
+      }
     });
 
     const sliderArmHeight = this.app.getElement<HTMLInputElement>('sliderRigArmHeight');
@@ -251,6 +332,20 @@ export class RiggingUIService {
       } else {
         multiBadge.style.display = 'none';
       }
+    }
+
+    const aiConfigured = Boolean(this.app.service.aiAgent?.isAIConfigured());
+    const btnAISmartRig = this.app.getElement<HTMLButtonElement>('btnAISmartRig');
+    const aiStatusHint = this.app.getElement('rigAIStatusHint');
+    if (btnAISmartRig) {
+      btnAISmartRig.disabled = !aiConfigured;
+      btnAISmartRig.style.opacity = aiConfigured ? '1' : '0.5';
+      btnAISmartRig.title = aiConfigured
+        ? 'Analyze front & side views with Vision AI to place exact joints and semantic part weights'
+        : 'Configure an AI provider in Settings to enable AI Smart Rig';
+    }
+    if (aiStatusHint) {
+      aiStatusHint.style.display = aiConfigured ? 'none' : 'block';
     }
   }
 }

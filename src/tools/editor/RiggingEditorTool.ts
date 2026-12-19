@@ -28,6 +28,9 @@ export class RiggingEditorTool extends AbstractEditorTool {
   <li><strong>Humanoid Rig (20 Bones):</strong> Standard game-engine biped hierarchy (Root, Hips, Spine, Chest, Neck, Head, Left/Right Arms &amp; Legs) automatically fitted to your mesh's bounding volume.</li>
   <li><strong>Quadruped Beast Rig:</strong> Pelvis, Spine, Neck, Head, Tail, and 4 articulated legs.</li>
   <li><strong>Prop / Spine Chain:</strong> 5-bone articulated chain for tails, tentacles, banners, and turrets.</li>
+  <li><strong>Contour-Fit Bones &amp; Geodesic Heat Weights:</strong> Automatically slices the mesh silhouette to detect hip split, shoulder/arm line, and neck narrowing, then diffuses weights along the mesh topology so adjacent limbs never bleed into each other.</li>
+  <li><strong>Auto-Rigid Parts:</strong> Keeps rigid accessories (eyes, caps, hair, emblems, buttons) bound cleanly to their parent bone without unnatural stretching.</li>
+  <li><strong>AI Smart Rig (Vision):</strong> When an AI provider is configured in Settings, analyzes front and side views plus part metadata to estimate exact anatomical landmarks and semantic skinning rules.</li>
 </ul>
 
 <h4><i class="app-icon" data-lucide="brush"></i> Interactive 3D Weight Painting</h4>

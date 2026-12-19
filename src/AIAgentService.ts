@@ -812,6 +812,25 @@ export class AIAgentService {
     };
   }
 
+  /**
+   * Returns true if an AI LLM endpoint is configured and ready to accept requests
+   * (either a cloud provider with an API key or a keyless local/bridge endpoint).
+   */
+  public isAIConfigured(): boolean {
+    const cfg = this.config;
+    if (!cfg || !cfg.baseUrl?.trim() || !cfg.model?.trim()) {
+      return false;
+    }
+    const preset = findMatchingPreset(cfg);
+    if (preset && !preset.requiresKey) {
+      return true;
+    }
+    if (/(localhost|127\.0\.0\.1|0\.0\.0\.0|\/api\/antigravity)/i.test(cfg.baseUrl)) {
+      return true;
+    }
+    return Boolean(cfg.apiKey && cfg.apiKey.trim().length > 0);
+  }
+
   public getNeural3DProviders(): Neural3DProvidersMap {
     return normalizeNeural3DProviders(this.config.neural3DProviders);
   }
@@ -3404,6 +3423,46 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
     messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
     signal?: AbortSignal
   ): Promise<string> {
+    const response = await this.callChatCompletions(messages, false, signal);
+    const content = response?.choices?.[0]?.message?.content;
+    if (typeof content === 'string') {
+      return content;
+    }
+    if (Array.isArray(content)) {
+      return content
+        .map((part: any) => (typeof part === 'string' ? part : part?.text || ''))
+        .join('\n')
+        .trim();
+    }
+    return '';
+  }
+
+  /**
+   * Sends a multimodal (text + images) chat completion request using the active configured
+   * AI endpoint and protocol adapter. Used by vision-assisted tools such as AI Smart Rigging.
+   */
+  public async sendVisionChat(
+    systemPrompt: string,
+    userPrompt: string,
+    imageDataUrls: string[],
+    signal?: AbortSignal
+  ): Promise<string> {
+    if (!this.isAIConfigured()) {
+      throw new Error('No AI provider is configured. Please configure an AI endpoint in Settings.');
+    }
+    const userContent: Array<any> = [{ type: 'text', text: userPrompt }];
+    for (const url of imageDataUrls) {
+      if (url && typeof url === 'string') {
+        userContent.push({
+          type: 'image_url',
+          image_url: { url, detail: 'high' },
+        });
+      }
+    }
+    const messages = [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userContent },
+    ];
     const response = await this.callChatCompletions(messages, false, signal);
     const content = response?.choices?.[0]?.message?.content;
     if (typeof content === 'string') {

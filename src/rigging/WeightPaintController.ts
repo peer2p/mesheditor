@@ -20,9 +20,28 @@ import {
   VertexData,
 } from '@babylonjs/core';
 import { MeshEditorService } from '../MeshEditorService';
+import {
+  AISmartRigLandmarks,
+  analyzeMeshContour,
+  buildContourFittedBipedSpecs,
+  computeGeodesicSkinWeights,
+  isBipedContourPreset,
+  SemanticPartRule,
+  SkinWeightMethod,
+} from './SmartRigSolver';
+import { AISmartRigPlan, analyzeMeshWithAISmartRig } from './AISmartRigService';
 
 export type WeightBrushMode = 'add' | 'subtract' | 'smooth' | 'replace';
 export type AutoRigPreset = 'humanoid' | 'chibi' | 'quadruped' | 'spine_chain';
+
+export interface AutoRigOptions {
+  useContourFit?: boolean;
+  landmarks?: AISmartRigLandmarks;
+  partRules?: SemanticPartRule[];
+  smoothingIterations?: number;
+  weightMethod?: SkinWeightMethod;
+  autoRigidParts?: boolean;
+}
 
 export interface BoneNodeSpec {
   name: string;
@@ -58,6 +77,11 @@ export class WeightPaintController {
   public showHeatmap: boolean = true;
   public showBoneOverlay: boolean = true;
   public activeBoneIndex: number = 0;
+  public weightMethod: SkinWeightMethod = 'geodesic';
+  public useContourFit: boolean = true;
+  public autoRigidParts: boolean = true;
+  public smoothingIterations: number = 10;
+  public activePartRules: SemanticPartRule[] = [];
 
   private isPainting: boolean = false;
   public get isStrokeActive(): boolean {
@@ -268,10 +292,19 @@ export class WeightPaintController {
   }
 
   /**
-   * Generates a complete hierarchical game-ready Skeleton fitted to `mesh`'s bounding box
-   * and binds smooth capsule envelope weights (4 bone influences per vertex).
+   * Generates a complete hierarchical game-ready Skeleton fitted to `mesh`'s contour/bounding box
+   * and binds smooth geodesic or envelope skin weights (4 bone influences per vertex).
    */
-  public createAutoRig(mesh: Mesh, preset: AutoRigPreset = 'humanoid'): Skeleton {
+  public createAutoRig(
+    mesh: Mesh,
+    preset: AutoRigPreset = 'humanoid',
+    options?: AutoRigOptions
+  ): Skeleton {
+    if (options?.weightMethod) this.weightMethod = options.weightMethod;
+    if (options?.autoRigidParts !== undefined) this.autoRigidParts = options.autoRigidParts;
+    if (options?.smoothingIterations !== undefined) this.smoothingIterations = options.smoothingIterations;
+    this.activePartRules = options?.partRules ? [...options.partRules] : [];
+
     const targets = this.getTargetMeshes(mesh);
     const prevTargetStates = targets.map((t) => ({
       mesh: t,
@@ -308,6 +341,10 @@ export class WeightPaintController {
 
     const specs: BoneNodeSpec[] = [];
 
+    const shouldContourFit =
+      isBipedContourPreset(preset) &&
+      (Boolean(options?.landmarks) || (options?.useContourFit ?? this.useContourFit));
+
     const addBone = (
       name: string,
       parentName: string | null,
@@ -327,7 +364,10 @@ export class WeightPaintController {
       });
     };
 
-    if (preset === 'humanoid') {
+    if (shouldContourFit) {
+      const contour = analyzeMeshContour(targets);
+      specs.push(...buildContourFittedBipedSpecs(contour, options?.landmarks));
+    } else if (preset === 'humanoid') {
       // 20-Bone Unreal / Unity Standard Humanoid Skeleton Hierarchy
       addBone('Root', null, 0, 0.0, 0, 0, 0.48, 0);
       addBone('Hips', 'Root', 0, 0.48, 0, 0, 0.56, 0);
@@ -559,6 +599,28 @@ export class WeightPaintController {
   }
 
   /**
+   * Uses the configured Vision AI provider to analyze Front & Side character views,
+   * contour measurements, and mesh parts to estimate precise anatomical joint landmarks
+   * and semantic rigid/soft skinning rules, then binds geodesic heat skin weights.
+   */
+  public async createAISmartRig(
+    mesh: Mesh,
+    fallbackPreset: AutoRigPreset = 'humanoid',
+    signal?: AbortSignal
+  ): Promise<{ skeleton: Skeleton; plan: AISmartRigPlan }> {
+    const plan = await analyzeMeshWithAISmartRig(this.service, mesh, fallbackPreset, signal);
+    const skeleton = this.createAutoRig(mesh, plan.preset, {
+      useContourFit: true,
+      landmarks: plan.landmarks,
+      partRules: plan.partRules,
+      smoothingIterations: plan.smoothingIterations,
+      weightMethod: 'geodesic',
+      autoRigidParts: true,
+    });
+    return { skeleton, plan };
+  }
+
+  /**
    * Computes automatic smooth envelope skin weights (4 influences per vertex, normalized to 1.0)
    * across all target meshes sharing `mesh`'s character skeleton.
    */
@@ -609,8 +671,8 @@ export class WeightPaintController {
   }
 
   /**
-   * Binds skin weights to an individual mesh based on distance from world-space vertices
-   * to bone capsule segments.
+   * Binds skin weights to an individual mesh using either topology-aware geodesic heat diffusion
+   * (with left/right side gating and optional rigid part rules) or fast Euclidean capsule envelopes.
    */
   public bindSingleMeshSkinWeights(mesh: Mesh, skeleton?: Nullable<Skeleton>): void {
     const skel = skeleton || mesh.skeleton;
@@ -621,6 +683,23 @@ export class WeightPaintController {
 
     const specs = this.getBoneSegments(mesh, skel);
     if (specs.length === 0) return;
+
+    if (this.weightMethod === 'geodesic') {
+      const geodesic = computeGeodesicSkinWeights(mesh, specs, {
+        method: 'geodesic',
+        smoothingIterations: this.smoothingIterations,
+        autoRigidParts: this.autoRigidParts,
+        partRules: this.activePartRules,
+      });
+      if (geodesic) {
+        this.setMeshMatrixIndices(mesh, geodesic.indices);
+        mesh.setVerticesData(VertexBuffer.MatricesWeightsKind, geodesic.weights, true);
+        if (this.isActive && this.showHeatmap) {
+          this.updateWeightHeatmap(mesh);
+        }
+        return;
+      }
+    }
 
     mesh.computeWorldMatrix(true);
     const worldMat = mesh.getWorldMatrix();

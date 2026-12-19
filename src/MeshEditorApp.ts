@@ -2056,6 +2056,7 @@ export class MeshEditorApp {
    */
   public refreshAIEndpointBadge(): void {
     this.aiAgentUI.refreshAIEndpointBadge();
+    this.riggingUI?.updateRiggingUI();
   }
 
   public refreshAITokenUsageUI(): void {

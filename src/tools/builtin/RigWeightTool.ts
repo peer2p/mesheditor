@@ -22,8 +22,21 @@ export class RigWeightTool extends AbstractTool {
       },
       preset: {
         type: 'string',
-        enum: ['humanoid', 'quadruped', 'spine_chain'],
+        enum: ['humanoid', 'chibi', 'quadruped', 'spine_chain'],
         description: 'Skeleton hierarchy preset when action is "auto_rig" (default "humanoid").',
+      },
+      weightMethod: {
+        type: 'string',
+        enum: ['geodesic', 'envelope'],
+        description: 'Skin weight solver: "geodesic" (topology-aware heat diffusion, default) or "envelope" (Euclidean distance).',
+      },
+      useContourFit: {
+        type: 'boolean',
+        description: 'Fit biped skeleton joints to the mesh silhouette/contour (default true).',
+      },
+      autoRigidParts: {
+        type: 'boolean',
+        description: 'Keep rigid accessory parts (eyes, caps, buttons, hair) bound rigidly to their parent bone (default true).',
       },
       boneNameOrIndex: {
         anyOf: [{ type: 'string' }, { type: 'integer' }],
@@ -83,12 +96,17 @@ export class RigWeightTool extends AbstractTool {
 
     if (action === 'auto_rig') {
       const preset = (args.preset || 'humanoid') as AutoRigPreset;
-      const skel = ctrl.createAutoRig(mesh, preset);
+      const skel = ctrl.createAutoRig(mesh, preset, {
+        weightMethod: args.weightMethod === 'envelope' ? 'envelope' : 'geodesic',
+        useContourFit: args.useContourFit !== false,
+        autoRigidParts: args.autoRigidParts !== false,
+      });
       const stats = ctrl.analyzeWeights(mesh);
       return JSON.stringify({
         status: 'ok',
         action: 'auto_rig',
         preset,
+        weightMethod: ctrl.weightMethod,
         skeletonName: skel.name,
         ...stats,
       });
