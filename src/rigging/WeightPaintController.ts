@@ -278,6 +278,7 @@ export class WeightPaintController {
       skeleton: t.skeleton,
       rigBoneSpecs: t.metadata?.rigBoneSpecs ? JSON.parse(JSON.stringify(t.metadata.rigBoneSpecs)) : undefined,
       bindPosePositions: Array.isArray(t.metadata?.bindPosePositions) ? [...t.metadata.bindPosePositions] : undefined,
+      bindPoseNormals: Array.isArray(t.metadata?.bindPoseNormals) ? [...t.metadata.bindPoseNormals] : undefined,
       indices: t.getVerticesData(VertexBuffer.MatricesIndicesKind)
         ? Array.from(t.getVerticesData(VertexBuffer.MatricesIndicesKind)!)
         : null,
@@ -463,6 +464,10 @@ export class WeightPaintController {
       if (rawPos) {
         t.metadata.bindPosePositions = Array.from(rawPos);
       }
+      const rawNorm = t.getVerticesData(VertexBuffer.NormalKind);
+      if (rawNorm) {
+        t.metadata.bindPoseNormals = Array.from(rawNorm);
+      }
     }
 
     this.service.runWithoutRecording(() => {
@@ -475,6 +480,7 @@ export class WeightPaintController {
       mesh: t,
       rigBoneSpecs: JSON.parse(JSON.stringify(serializedSpecs)),
       bindPosePositions: Array.isArray(t.metadata?.bindPosePositions) ? [...t.metadata.bindPosePositions] : undefined,
+      bindPoseNormals: Array.isArray(t.metadata?.bindPoseNormals) ? [...t.metadata.bindPoseNormals] : undefined,
       indices: t.getVerticesData(VertexBuffer.MatricesIndicesKind)
         ? Array.from(t.getVerticesData(VertexBuffer.MatricesIndicesKind)!)
         : null,
@@ -497,6 +503,8 @@ export class WeightPaintController {
           else delete st.mesh.metadata.rigBoneSpecs;
           if (st.bindPosePositions !== undefined) st.mesh.metadata.bindPosePositions = [...st.bindPosePositions];
           else delete st.mesh.metadata.bindPosePositions;
+          if (st.bindPoseNormals !== undefined) st.mesh.metadata.bindPoseNormals = [...st.bindPoseNormals];
+          else delete st.mesh.metadata.bindPoseNormals;
           if (st.indices) this.setMeshMatrixIndices(st.mesh, st.indices);
           else st.mesh.removeVerticesData(VertexBuffer.MatricesIndicesKind);
           if (st.weights) st.mesh.setVerticesData(VertexBuffer.MatricesWeightsKind, [...st.weights], true);
@@ -524,6 +532,7 @@ export class WeightPaintController {
           if (!st.mesh.metadata) st.mesh.metadata = {};
           st.mesh.metadata.rigBoneSpecs = JSON.parse(JSON.stringify(st.rigBoneSpecs));
           if (st.bindPosePositions !== undefined) st.mesh.metadata.bindPosePositions = [...st.bindPosePositions];
+          if (st.bindPoseNormals !== undefined) st.mesh.metadata.bindPoseNormals = [...st.bindPoseNormals];
           if (st.indices) this.setMeshMatrixIndices(st.mesh, st.indices);
           if (st.weights) st.mesh.setVerticesData(VertexBuffer.MatricesWeightsKind, [...st.weights], true);
         }
@@ -1194,8 +1203,20 @@ export class WeightPaintController {
     if (!mesh.metadata.bindPosePositions || mesh.metadata.bindPosePositions.length !== rawPos.length) {
       mesh.metadata.bindPosePositions = Array.from(rawPos);
     }
+    const rawNorm = mesh.getVerticesData(VertexBuffer.NormalKind);
+    if (
+      rawNorm &&
+      rawNorm.length === rawPos.length &&
+      (!mesh.metadata.bindPoseNormals || mesh.metadata.bindPoseNormals.length !== rawNorm.length)
+    ) {
+      mesh.metadata.bindPoseNormals = Array.from(rawNorm);
+    }
 
     const bindPos: number[] = mesh.metadata.bindPosePositions;
+    const bindNorm: number[] | undefined =
+      Array.isArray(mesh.metadata.bindPoseNormals) && mesh.metadata.bindPoseNormals.length === bindPos.length
+        ? mesh.metadata.bindPoseNormals
+        : undefined;
     const mIndices = mesh.getVerticesData(VertexBuffer.MatricesIndicesKind);
     const mWeights = mesh.getVerticesData(VertexBuffer.MatricesWeightsKind);
     if (!mIndices || !mWeights) return;
@@ -1227,8 +1248,11 @@ export class WeightPaintController {
 
     const numVerts = Math.floor(bindPos.length / 3);
     const deformed = new Float32Array(bindPos.length);
+    const deformedNorms = bindNorm ? new Float32Array(bindNorm.length) : null;
     const pOrig = new Vector3();
     const pRot = new Vector3();
+    const nOrig = new Vector3();
+    const nRot = new Vector3();
 
     for (let i = 0; i < numVerts; i++) {
       pOrig.set(bindPos[i * 3], bindPos[i * 3 + 1], bindPos[i * 3 + 2]);
@@ -1246,23 +1270,49 @@ export class WeightPaintController {
         deformed[i * 3] = pOrig.x;
         deformed[i * 3 + 1] = pOrig.y;
         deformed[i * 3 + 2] = pOrig.z;
+        if (deformedNorms && bindNorm) {
+          deformedNorms[i * 3] = bindNorm[i * 3];
+          deformedNorms[i * 3 + 1] = bindNorm[i * 3 + 1];
+          deformedNorms[i * 3 + 2] = bindNorm[i * 3 + 2];
+        }
       } else {
+        const w = Math.min(1, affectedWeight);
         const rel = pOrig.subtract(pivot);
         Vector3.TransformCoordinatesToRef(rel, rotMat, pRot);
         pRot.addInPlace(pivot);
-        const blended = Vector3.Lerp(pOrig, pRot, Math.min(1, affectedWeight));
+        const blended = Vector3.Lerp(pOrig, pRot, w);
         deformed[i * 3] = blended.x;
         deformed[i * 3 + 1] = blended.y;
         deformed[i * 3 + 2] = blended.z;
+
+        if (deformedNorms && bindNorm) {
+          nOrig.set(bindNorm[i * 3], bindNorm[i * 3 + 1], bindNorm[i * 3 + 2]);
+          Vector3.TransformNormalToRef(nOrig, rotMat, nRot);
+          const blendedNorm = Vector3.Lerp(nOrig, nRot, w);
+          if (blendedNorm.lengthSquared() > 1e-10) {
+            blendedNorm.normalize();
+          } else {
+            blendedNorm.copyFrom(nOrig);
+          }
+          deformedNorms[i * 3] = blendedNorm.x;
+          deformedNorms[i * 3 + 1] = blendedNorm.y;
+          deformedNorms[i * 3 + 2] = blendedNorm.z;
+        }
       }
     }
 
     mesh.setVerticesData(VertexBuffer.PositionKind, deformed, true);
-    const indices = mesh.getIndices();
-    if (indices) {
-      const norms: number[] = [];
-      VertexData.ComputeNormals(deformed, indices, norms);
-      mesh.setVerticesData(VertexBuffer.NormalKind, norms, true);
+    if (deformedNorms) {
+      mesh.setVerticesData(VertexBuffer.NormalKind, deformedNorms, true);
+    } else {
+      const indices = mesh.getIndices();
+      if (indices) {
+        const norms: number[] = [];
+        VertexData.ComputeNormals(deformed, indices, norms, {
+          useRightHandedSystem: this.shouldUseRightHandedNormals(mesh),
+        });
+        mesh.setVerticesData(VertexBuffer.NormalKind, norms, true);
+      }
     }
     mesh.refreshBoundingInfo();
   }
@@ -1312,16 +1362,29 @@ export class WeightPaintController {
     });
   }
 
+  private shouldUseRightHandedNormals(mesh: Mesh): boolean {
+    const sceneRH = Boolean(mesh.getScene()?.useRightHandedSystem);
+    const negDet = mesh.computeWorldMatrix(true).determinant() < 0;
+    return sceneRH !== negDet;
+  }
+
   private resetSingleMeshBindPose(mesh: Mesh): void {
     const bindPos: number[] | undefined = mesh.metadata?.bindPosePositions;
     if (!bindPos) return;
 
     mesh.setVerticesData(VertexBuffer.PositionKind, bindPos.slice(), true);
-    const indices = mesh.getIndices();
-    if (indices) {
-      const norms: number[] = [];
-      VertexData.ComputeNormals(bindPos, indices, norms);
-      mesh.setVerticesData(VertexBuffer.NormalKind, norms, true);
+    const bindNorm: number[] | undefined = mesh.metadata?.bindPoseNormals;
+    if (Array.isArray(bindNorm) && bindNorm.length === bindPos.length) {
+      mesh.setVerticesData(VertexBuffer.NormalKind, bindNorm.slice(), true);
+    } else {
+      const indices = mesh.getIndices();
+      if (indices) {
+        const norms: number[] = [];
+        VertexData.ComputeNormals(bindPos, indices, norms, {
+          useRightHandedSystem: this.shouldUseRightHandedNormals(mesh),
+        });
+        mesh.setVerticesData(VertexBuffer.NormalKind, norms, true);
+      }
     }
     mesh.refreshBoundingInfo();
   }
@@ -1580,10 +1643,10 @@ export class WeightPaintController {
    * resetting pose tests, and ensuring all bones have linked transform nodes.
    */
   public prepareMeshesForExport(): void {
-    // 1. Reset any active pose bend test to bind pose
+    // 1. Reset any active pose bend test to bind pose (without mutating Undo history)
     for (const mesh of this.scene.meshes) {
       if (mesh instanceof Mesh && mesh.metadata?.bindPosePositions) {
-        this.resetBindPose(mesh);
+        this.resetSingleMeshBindPose(mesh);
       }
     }
 
