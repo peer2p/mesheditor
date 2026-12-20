@@ -32,7 +32,7 @@ import {
 import { AISmartRigPlan, analyzeMeshWithAISmartRig } from './AISmartRigService';
 
 export type WeightBrushMode = 'add' | 'subtract' | 'smooth' | 'replace';
-export type AutoRigPreset = 'humanoid' | 'chibi' | 'quadruped' | 'spine_chain';
+export type AutoRigPreset = 'humanoid' | 'chibi' | 'mixamo_65' | 'quadruped' | 'spine_chain';
 
 export interface AutoRigOptions {
   useContourFit?: boolean;
@@ -342,7 +342,7 @@ export class WeightPaintController {
     const specs: BoneNodeSpec[] = [];
 
     const shouldContourFit =
-      isBipedContourPreset(preset) &&
+      preset === 'humanoid' &&
       (Boolean(options?.landmarks) || (options?.useContourFit ?? this.useContourFit));
 
     const addBone = (
@@ -428,6 +428,81 @@ export class WeightPaintController {
       addBone('UpLeg_R', 'Hips', -0.18, 0.36, 0, -0.19, 0.20, 0);
       addBone('Leg_R', 'UpLeg_R', -0.19, 0.20, 0, -0.19, 0.05, 0);
       addBone('Foot_R', 'Leg_R', -0.19, 0.05, 0, -0.19, 0.01, 0.25);
+    } else if (preset === 'mixamo_65') {
+      // Exact 65-Bone Mixamo Standard Humanoid Rig (1:1 compatible with Mixamo animations & retargeting)
+      // Automatically fits to the mesh contour when Contour-Fit Bones is enabled (supports both realistic & chibi proportions!)
+      const contour = (options?.useContourFit ?? this.useContourFit) ? analyzeMeshContour(targets) : null;
+      const hipsY = contour ? contour.hipRatio : 0.48;
+      const chestY = contour ? contour.chestRatio : 0.71;
+      const neckY = contour ? contour.neckRatio : 0.79;
+      const shoulderY = contour ? contour.shoulderRatio : 0.77;
+      const elbowY = contour ? contour.elbowRatio : 0.75;
+      const wristY = contour ? contour.wristRatio : 0.74;
+      const shoulderX = contour ? contour.shoulderXRatio : 0.22;
+      const elbowX = contour ? contour.elbowXRatio : 0.52;
+      const wristX = contour ? contour.wristXRatio : 0.78;
+      const kneeY = contour ? contour.kneeRatio : 0.26;
+      const ankleY = contour ? contour.ankleRatio : 0.06;
+      const legX = contour ? contour.legXRatio : 0.17;
+      const az = contour ? contour.armZOffset : 0;
+      const hz = contour ? contour.headCenterZ : 0;
+      const spineY = hipsY + (chestY - hipsY) * 0.35;
+      const spine1Y = hipsY + (chestY - hipsY) * 0.7;
+      const headY = neckY + (1.0 - neckY) * 0.28;
+      const handMidX = Math.min(0.92, wristX + (1.0 - wristX) * 0.35);
+
+      // Spine & Head (7 bones)
+      addBone('mixamorig:Hips', null, 0, hipsY, 0, 0, spineY, 0);
+      addBone('mixamorig:Spine', 'mixamorig:Hips', 0, spineY, 0, 0, spine1Y, 0);
+      addBone('mixamorig:Spine1', 'mixamorig:Spine', 0, spine1Y, 0, 0, chestY, 0);
+      addBone('mixamorig:Spine2', 'mixamorig:Spine1', 0, chestY, 0, 0, neckY, hz * 0.5);
+      addBone('mixamorig:Neck', 'mixamorig:Spine2', 0, neckY, hz * 0.5, 0, headY, hz);
+      addBone('mixamorig:Head', 'mixamorig:Neck', 0, headY, hz, 0, 0.96, hz);
+      addBone('mixamorig:HeadTop_End', 'mixamorig:Head', 0, 0.96, hz, 0, 1.0, hz);
+
+      // Arms & Full 5-Finger Hands (2 * (4 arm + 20 finger) = 48 bones)
+      const addMixamoArmAndHand = (side: 'Left' | 'Right', sgn: number) => {
+        const p = `mixamorig:${side}`;
+        addBone(`${p}Shoulder`, 'mixamorig:Spine2', sgn * 0.08, shoulderY, az * 0.5, sgn * shoulderX, shoulderY, az);
+        addBone(`${p}Arm`, `${p}Shoulder`, sgn * shoulderX, shoulderY, az, sgn * elbowX, elbowY, az);
+        addBone(`${p}ForeArm`, `${p}Arm`, sgn * elbowX, elbowY, az, sgn * wristX, wristY, az);
+        addBone(`${p}Hand`, `${p}ForeArm`, sgn * wristX, wristY, az, sgn * handMidX, wristY, az);
+
+        const fSpan = Math.max(0.06, 0.98 - handMidX);
+        const f1 = handMidX;
+        const f2 = handMidX + fSpan * 0.3;
+        const f3 = handMidX + fSpan * 0.6;
+        const f4 = handMidX + fSpan * 0.85;
+        const fTip = Math.min(0.99, handMidX + fSpan);
+
+        const fingers: Array<{ name: string; zOff: number; yOff: number }> = [
+          { name: 'Thumb', zOff: 0.05, yOff: -0.02 },
+          { name: 'Index', zOff: 0.035, yOff: 0.0 },
+          { name: 'Middle', zOff: 0.01, yOff: 0.005 },
+          { name: 'Ring', zOff: -0.015, yOff: 0.0 },
+          { name: 'Pinky', zOff: -0.04, yOff: -0.005 },
+        ];
+        for (const f of fingers) {
+          addBone(`${p}Hand${f.name}1`, `${p}Hand`, sgn * f1, wristY + f.yOff, az + f.zOff, sgn * f2, wristY + f.yOff, az + f.zOff);
+          addBone(`${p}Hand${f.name}2`, `${p}Hand${f.name}1`, sgn * f2, wristY + f.yOff, az + f.zOff, sgn * f3, wristY + f.yOff, az + f.zOff);
+          addBone(`${p}Hand${f.name}3`, `${p}Hand${f.name}2`, sgn * f3, wristY + f.yOff, az + f.zOff, sgn * f4, wristY + f.yOff, az + f.zOff);
+          addBone(`${p}Hand${f.name}4`, `${p}Hand${f.name}3`, sgn * f4, wristY + f.yOff, az + f.zOff, sgn * fTip, wristY + f.yOff, az + f.zOff);
+        }
+      };
+      addMixamoArmAndHand('Left', 1);
+      addMixamoArmAndHand('Right', -1);
+
+      // Legs & Feet (2 * 5 = 10 bones -> total 7 + 48 + 10 = 65 bones)
+      const addMixamoLeg = (side: 'Left' | 'Right', sgn: number) => {
+        const p = `mixamorig:${side}`;
+        addBone(`${p}UpLeg`, 'mixamorig:Hips', sgn * legX, hipsY, 0, sgn * legX, kneeY, 0);
+        addBone(`${p}Leg`, `${p}UpLeg`, sgn * legX, kneeY, 0, sgn * legX, ankleY, 0);
+        addBone(`${p}Foot`, `${p}Leg`, sgn * legX, ankleY, 0, sgn * legX, 0.02, 0.14);
+        addBone(`${p}ToeBase`, `${p}Foot`, sgn * legX, 0.02, 0.14, sgn * legX, 0.01, 0.24);
+        addBone(`${p}Toe_End`, `${p}ToeBase`, sgn * legX, 0.01, 0.24, sgn * legX, 0.01, 0.30);
+      };
+      addMixamoLeg('Left', 1);
+      addMixamoLeg('Right', -1);
     } else if (preset === 'quadruped') {
       addBone('Root', null, 0, 0.0, 0, 0, 0.55, -0.4);
       addBone('Pelvis', 'Root', 0, 0.55, -0.4, 0, 0.58, -0.1);
@@ -467,9 +542,15 @@ export class WeightPaintController {
       const parentBone = spec.parentIndex >= 0 ? createdBones[spec.parentIndex] : null;
       const parentNode =
         spec.parentIndex >= 0 ? createdNodes[spec.parentIndex] : rootParent;
-      const localOffset =
+      const worldDelta =
         spec.parentIndex >= 0
           ? spec.headWorldPos.subtract(specs[spec.parentIndex].headWorldPos)
+          : null;
+      const localOffset =
+        worldDelta !== null
+          ? invParentMat
+            ? Vector3.TransformNormal(worldDelta, invParentMat)
+            : worldDelta
           : invParentMat
           ? Vector3.TransformCoordinates(spec.headWorldPos, invParentMat)
           : spec.headWorldPos.clone();
@@ -1653,9 +1734,12 @@ export class WeightPaintController {
         pIdx >= 0 && specs[pIdx]
           ? specs[pIdx].headWorldPos
           : Vector3.Zero();
+      const worldDelta = pIdx >= 0 ? headPos.subtract(parentHeadPos) : null;
       const localOffset =
-        pIdx >= 0
-          ? headPos.subtract(parentHeadPos)
+        worldDelta !== null
+          ? invParentMat
+            ? Vector3.TransformNormal(worldDelta, invParentMat)
+            : worldDelta
           : invParentMat
           ? Vector3.TransformCoordinates(headPos, invParentMat)
           : headPos.clone();

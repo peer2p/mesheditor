@@ -2,6 +2,8 @@ import { ToolInterface } from '../ToolInterface';
 import { AbstractEditorTool } from './AbstractEditorTool';
 import { AIAgentEditorTool } from './AIAgentEditorTool';
 import { AnimationPlayerEditorTool } from './AnimationPlayerEditorTool';
+import { KeyframeAnimatorEditorTool } from './KeyframeAnimatorEditorTool';
+import { CharacterAnimationEditorTool } from './CharacterAnimationEditorTool';
 import { BakingEditorTool } from './BakingEditorTool';
 import { CreatePrimitiveEditorTool } from './CreatePrimitiveEditorTool';
 import { CSGEditorTool } from './CSGEditorTool';
@@ -31,6 +33,8 @@ export {
   AbstractEditorTool,
   AIAgentEditorTool,
   AnimationPlayerEditorTool,
+  KeyframeAnimatorEditorTool,
+  CharacterAnimationEditorTool,
   BakingEditorTool,
   CreatePrimitiveEditorTool,
   CSGEditorTool,
@@ -78,7 +82,9 @@ export function createBuiltinEditorTools(): ToolInterface[] {
     new BakingEditorTool(),
     new SceneEnvironmentEditorTool(),
     new AnimationPlayerEditorTool(),
+    new KeyframeAnimatorEditorTool(),
     new RiggingEditorTool(),
+    new CharacterAnimationEditorTool(),
     new AITextureEditorTool(),
     new TextMeshEditorTool(),
     new DecalEditorTool(),

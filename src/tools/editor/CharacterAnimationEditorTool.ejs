@@ -1,0 +1,115 @@
+<!-- Character Animation Tool Floating Dialog (Mixamo-Style Library, Tuning, Retargeting & AI) -->
+<div id="dialog-character-animation" class="floating-dialog" style="top: 100px; left: 348px; width: 370px; display: none">
+  <div class="dialog-header">
+    <span class="dialog-title"><i class="app-icon" data-lucide="person-standing"></i> Character Animation</span>
+    <div class="dialog-actions">
+      <button class="dialog-btn btn-help" title="Help &amp; Tool Guide" aria-label="Help"><i class="app-icon" data-lucide="help-circle"></i></button>
+      <button class="dialog-btn btn-min" title="Minimize"><i class="app-icon" data-lucide="minus"></i></button>
+      <button class="dialog-btn btn-close" title="Close"><i class="app-icon" data-lucide="x"></i></button>
+    </div>
+  </div>
+  <div class="dialog-body sculpt-tool-body character-anim-body">
+    <!-- Active Rigged Character Status -->
+    <div class="tool-control-group">
+      <div class="tool-row" style="justify-content: space-between;">
+        <span class="sculpt-section-title"><i class="app-icon" data-lucide="bone"></i> Target Rig</span>
+        <span id="charAnimRigStatus" class="tool-sublabel">No rigged character selected</span>
+      </div>
+    </div>
+
+    <!-- Search & Category Filter -->
+    <div class="tool-control-group">
+      <input id="charAnimSearchInput" type="text" class="tool-input" style="width: 100%;" placeholder="Search motions (Walk, Run, Slash, Wave...)" />
+      <div id="charAnimCategoryTabs" class="char-anim-tabs">
+        <button type="button" class="char-anim-tab active" data-cat="All">All</button>
+        <button type="button" class="char-anim-tab" data-cat="Idle">Idle</button>
+        <button type="button" class="char-anim-tab" data-cat="Locomotion">Move</button>
+        <button type="button" class="char-anim-tab" data-cat="Combat">Combat</button>
+        <button type="button" class="char-anim-tab" data-cat="Emotes">Emotes</button>
+        <button type="button" class="char-anim-tab" data-cat="Creature">Beast</button>
+        <button type="button" class="char-anim-tab" data-cat="Props">Props</button>
+      </div>
+    </div>
+
+    <!-- Visual Motion Clip Grid -->
+    <div class="tool-control-group">
+      <div id="charAnimClipGrid" class="char-anim-grid"></div>
+    </div>
+
+    <!-- Mixamo-Style Live Tuning Sliders -->
+    <div class="tool-control-group char-anim-tuning-box">
+      <div class="tool-row" style="justify-content: space-between; margin-bottom: 4px;">
+        <span class="sculpt-section-title"><i class="app-icon" data-lucide="sliders"></i> Live Motion Tuning</span>
+        <button type="button" id="btnCharAnimResetPose" class="tool-btn" style="padding: 2px 7px; font-size: 10px; height: 22px;" title="Stop preview and reset to bind pose">
+          <i class="app-icon" data-lucide="rotate-ccw"></i> Bind Pose
+        </button>
+      </div>
+
+      <div class="char-anim-slider-row">
+        <label for="charAnimSpeed">Speed</label>
+        <input id="charAnimSpeed" type="range" class="tool-range" min="0.25" max="2.0" step="0.05" value="1.0" />
+        <span id="charAnimSpeedVal">1.00x</span>
+      </div>
+      <div class="char-anim-slider-row">
+        <label for="charAnimIntensity">Intensity</label>
+        <input id="charAnimIntensity" type="range" class="tool-range" min="0.2" max="1.8" step="0.05" value="1.0" />
+        <span id="charAnimIntensityVal">100%</span>
+      </div>
+      <div class="char-anim-slider-row">
+        <label for="charAnimArmSpace">Arm Space</label>
+        <input id="charAnimArmSpace" type="range" class="tool-range" min="-30" max="45" step="1" value="0" />
+        <span id="charAnimArmSpaceVal">0°</span>
+      </div>
+      <div class="char-anim-slider-row">
+        <label for="charAnimPosture">Posture</label>
+        <input id="charAnimPosture" type="range" class="tool-range" min="-25" max="35" step="1" value="0" />
+        <span id="charAnimPostureVal">0°</span>
+      </div>
+
+      <div class="tool-row" style="margin-top: 4px; gap: 12px;">
+        <label class="char-anim-check">
+          <input id="charAnimMirror" type="checkbox" /> Mirror L/R
+        </label>
+        <label class="char-anim-check">
+          <input id="charAnimInPlace" type="checkbox" checked /> In-Place
+        </label>
+      </div>
+
+      <div class="tool-row" style="margin-top: 6px; gap: 6px;">
+        <input id="charAnimClipNameInput" type="text" class="tool-input" style="flex: 1; min-width: 0;" placeholder="Clip name (e.g. Walk)" />
+        <button type="button" id="btnCharAnimAddClip" class="tool-btn tool-btn-primary">
+          <i class="app-icon" data-lucide="plus"></i> Add Clip
+        </button>
+      </div>
+    </div>
+
+    <!-- Applied Clips Stack (Crossfade & Export) -->
+    <div class="tool-control-group">
+      <div class="tool-row" style="justify-content: space-between;">
+        <span class="sculpt-section-title"><i class="app-icon" data-lucide="layers"></i> Applied Clips</span>
+        <span id="charAnimStackCount" class="tool-sublabel">0 clips</span>
+      </div>
+      <div id="charAnimAppliedList" class="char-anim-applied-list"></div>
+    </div>
+
+    <!-- Retarget External Mixamo GLB / BVH / Motion Pack -->
+    <div class="tool-control-group">
+      <div class="sculpt-section-title"><i class="app-icon" data-lucide="upload"></i> Retarget Mixamo / BVH / Pack</div>
+      <input id="charAnimImportFile" type="file" accept=".glb,.gltf,.bvh,.json" style="display: none;" />
+      <button type="button" id="btnCharAnimImport" class="tool-btn" style="width: 100%; justify-content: center;">
+        <i class="app-icon" data-lucide="file-up"></i> Import &amp; Retarget (.glb / .bvh / .anim.json)
+      </button>
+      <div id="charAnimImportStatus" class="tool-sublabel" style="min-height: 14px;"></div>
+    </div>
+
+    <!-- AI Character Motion Generator -->
+    <div class="tool-control-group">
+      <div class="sculpt-section-title"><i class="app-icon" data-lucide="wand-2"></i> AI Motion Generator</div>
+      <textarea id="charAnimAIPrompt" class="tool-input" rows="2" style="width: 100%; resize: vertical; font-size: 12px;" placeholder="e.g. Walk like a tired zombie with arms outstretched"></textarea>
+      <button type="button" id="btnCharAnimAIGenerate" class="tool-btn tool-btn-primary" style="width: 100%; justify-content: center;">
+        <i class="app-icon" data-lucide="sparkles"></i> Generate Character Motion
+      </button>
+      <div id="charAnimAIStatus" class="tool-sublabel" style="min-height: 14px;"></div>
+    </div>
+  </div>
+</div>

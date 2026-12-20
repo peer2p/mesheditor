@@ -244,6 +244,13 @@ export class ModelingPanelUIService {
     }
   }
 
+  private isDialogVisible(dialogId: string): boolean {
+    if (typeof document === 'undefined') return false;
+    const el = document.getElementById(dialogId);
+    if (!el) return false;
+    return el.style.display !== 'none' && !el.classList.contains('minimized');
+  }
+
   public setupAnimations(names: string[], currentGroup: any | null): void {
     if (names.length > 0 && currentGroup) {
       this.app.animParams.clip = currentGroup.name || names[0];
@@ -265,11 +272,14 @@ export class ModelingPanelUIService {
       this.app.animControllers['loop']?.updateDisplay();
       this.app.animControllers['speed']?.updateDisplay();
 
-      // Automatically open the Animation Player dialog
-      this.app.toggleDialog('dialog-anim', true);
-
-      // Automatically play the default clip
-      this.playAnimation();
+      // Only auto-open Animation Player when the user is not actively working in Character Animation or Keyframe Animator
+      const isCharAnimOpen = this.isDialogVisible('dialog-character-animation');
+      const isKeyframeAnimOpen = this.isDialogVisible('dialog-keyframe-animator');
+      if (!isCharAnimOpen && !isKeyframeAnimOpen) {
+        this.app.toggleDialog('dialog-anim', true);
+        // Automatically play the default clip
+        this.playAnimation();
+      }
     } else {
       this.app.animParams.clip = 'No animations';
       if (this.app.animControllers['clip']) {

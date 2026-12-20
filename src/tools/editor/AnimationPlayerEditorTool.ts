@@ -10,7 +10,7 @@ export class AnimationPlayerEditorTool extends AbstractEditorTool {
   public readonly triggerButtonId = 'btnToggleAnimPanel';
   public readonly menuId = 'menuTools';
   public readonly menuLabel = 'Animation Player';
-  public readonly category = 'Generic';
+  public readonly category = 'Animation';
   public readonly icon = 'film';
   public readonly order = 14;
   public readonly defaultOpen = true;

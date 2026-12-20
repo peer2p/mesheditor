@@ -484,7 +484,9 @@
         <%- include('./tools/editor/BakingEditorTool.ejs') %>
         <%- include('./tools/editor/SceneEnvironmentEditorTool.ejs') %>
         <%- include('./tools/editor/AnimationPlayerEditorTool.ejs') %>
+        <%- include('./tools/editor/KeyframeAnimatorEditorTool.ejs') %>
         <%- include('./tools/editor/RiggingEditorTool.ejs') %>
+        <%- include('./tools/editor/CharacterAnimationEditorTool.ejs') %>
         <%- include('./tools/editor/AITextureEditorTool.ejs') %>
         <%- include('./tools/editor/TextMeshEditorTool.ejs') %>
         <%- include('./tools/editor/DecalEditorTool.ejs') %>
@@ -521,6 +523,57 @@
           <span>Focus</span>
         </button>
       </div>
+
+      <!-- Bottom Viewport Keyframe Timeline Dock (shown when Keyframe Animator is open) -->
+      <section id="keyframeTimelineDock" class="kf-timeline-dock" style="display: none;" aria-label="Keyframe Animation Timeline">
+        <div class="kf-dock-toolbar">
+          <div class="kf-dock-group">
+            <button type="button" id="btnKfDockPlay" class="kf-dock-btn" title="Play / Pause">
+              <i class="app-icon" data-lucide="play"></i>
+            </button>
+            <button type="button" id="btnKfDockStop" class="kf-dock-btn" title="Stop &amp; Reset to 0.0s">
+              <i class="app-icon" data-lucide="square"></i>
+            </button>
+            <span id="kfDockTimeReadout" class="kf-dock-time">0.00s / 2.00s</span>
+            <select id="kfDockSpeedSelect" class="tool-select kf-dock-speed" title="Playback speed">
+              <option value="0.25">0.25x</option>
+              <option value="0.5">0.5x</option>
+              <option value="1" selected>1.0x</option>
+              <option value="1.5">1.5x</option>
+              <option value="2">2.0x</option>
+            </select>
+          </div>
+          <div class="kf-dock-group">
+            <button type="button" id="btnKfDockAddKey" class="kf-dock-btn kf-dock-btn-accent" title="Record keyframe for selected mesh(es) at current time">
+              <i class="app-icon" data-lucide="diamond"></i> + Key
+            </button>
+            <button type="button" id="btnKfDockDelKey" class="kf-dock-btn" title="Delete keyframe at current time">
+              <i class="app-icon" data-lucide="trash-2"></i>
+            </button>
+            <button type="button" id="btnKfDockAutoKey" class="kf-dock-btn kf-dock-autokey" title="Auto-Key: automatically record keyframes when moving/rotating/scaling with gizmos">
+              <i class="app-icon" data-lucide="circle-dot"></i> Auto-Key
+            </button>
+          </div>
+          <div class="kf-dock-group">
+            <span id="kfDockClipBadge" class="kf-dock-badge">MeshMotion_1</span>
+            <button type="button" id="btnKfDockClose" class="kf-dock-btn" title="Hide timeline dock">
+              <i class="app-icon" data-lucide="chevron-down"></i>
+            </button>
+          </div>
+        </div>
+        <div class="kf-dock-body">
+          <div class="kf-ruler-bar">
+            <div class="kf-ruler-spacer">Track</div>
+            <div id="kfTimelineRuler" class="kf-ruler-ticks"></div>
+          </div>
+          <div class="kf-tracks-scroll">
+            <div id="kfTimelineTrackArea" class="kf-track-area">
+              <div id="kfTimelinePlayhead" class="kf-playhead" style="left: 0%;"></div>
+              <div id="kfTimelineRows" class="kf-timeline-rows"></div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <!-- Bottom Status Bar -->
       <footer id="bottom-bar">

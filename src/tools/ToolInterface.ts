@@ -20,7 +20,8 @@ export type BuiltinToolCategory =
   | 'Materials'
   | 'Creation'
   | 'Optimization'
-  | 'Characters';
+  | 'Characters'
+  | 'Animation';
 
 /**
  * Tool category identifier (supports built-in categories and custom extension categories).
@@ -46,6 +47,7 @@ export const TOOL_CATEGORIES: readonly ToolCategoryDefinition[] = [
   { id: 'Creation', label: 'Creation', icon: 'shapes', order: 3 },
   { id: 'Optimization', label: 'Optimization', icon: 'zap', order: 4 },
   { id: 'Characters', label: 'Characters', icon: 'user', order: 5 },
+  { id: 'Animation', label: 'Animation', icon: 'film', order: 6 },
 ];
 
 /**

@@ -46,6 +46,8 @@ import { SculptUIService } from './sculpting/SculptUIService';
 import { UVUnwrapUIService } from './uv/UVUnwrapUIService';
 import { BakingUIService } from './baking/BakingUIService';
 import { RiggingUIService } from './rigging/RiggingUIService';
+import { KeyframeAnimatorUIService } from './animation/KeyframeAnimatorUIService';
+import { CharacterAnimationUIService } from './animation/CharacterAnimationUIService';
 import { AITextureUIService } from './textures/AITextureUIService';
 import { TextMeshUIService } from './textMesh/TextMeshUIService';
 import { DecalUIService } from './decals/DecalUIService';
@@ -162,6 +164,8 @@ export class MeshEditorApp {
   public readonly uvUnwrapUI: UVUnwrapUIService = new UVUnwrapUIService(this as unknown as MeshEditorAppHost);
   public readonly bakingUI: BakingUIService = new BakingUIService(this as unknown as MeshEditorAppHost);
   public readonly riggingUI: RiggingUIService = new RiggingUIService(this as unknown as MeshEditorAppHost);
+  public readonly keyframeAnimatorUI: KeyframeAnimatorUIService = new KeyframeAnimatorUIService(this as unknown as MeshEditorAppHost);
+  public readonly characterAnimationUI: CharacterAnimationUIService = new CharacterAnimationUIService(this as unknown as MeshEditorAppHost);
   public readonly aiTextureUI: AITextureUIService = new AITextureUIService(this as unknown as MeshEditorAppHost);
   public readonly textMeshUI: TextMeshUIService = new TextMeshUIService(this as unknown as MeshEditorAppHost);
   public readonly decalUI: DecalUIService = new DecalUIService(this as unknown as MeshEditorAppHost);
@@ -350,6 +354,8 @@ export class MeshEditorApp {
         this.updateUVUnwrapUI();
         this.updateBakingUI();
         this.updateRiggingUI();
+        this.keyframeAnimatorUI?.refreshUI();
+        this.characterAnimationUI?.refreshUI();
         this.updateAITextureUI();
         this.updateTextMeshUI();
         this.updateDecalUI();
@@ -381,6 +387,8 @@ export class MeshEditorApp {
         this.updateUVUnwrapUI();
         this.updateBakingUI();
         this.updateRiggingUI();
+        this.keyframeAnimatorUI?.refreshUI();
+        this.characterAnimationUI?.refreshUI();
         this.updateAITextureUI();
         this.updateTextMeshUI();
         this.updateDecalUI();
@@ -1020,6 +1028,8 @@ export class MeshEditorApp {
     this.initUVUnwrapUI();
     this.initBakingUI();
     this.initRiggingUI();
+    this.keyframeAnimatorUI.init();
+    this.characterAnimationUI.init();
     this.initAITextureUI();
     this.initTextMeshUI();
     this.initDecalUI();

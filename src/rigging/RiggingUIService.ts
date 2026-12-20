@@ -53,7 +53,7 @@ export class RiggingUIService {
         return;
       }
 
-      const preset = (selectPreset?.value || 'humanoid') as 'humanoid' | 'chibi' | 'quadruped' | 'spine_chain';
+      const preset = (selectPreset?.value || 'humanoid') as 'humanoid' | 'chibi' | 'mixamo_65' | 'quadruped' | 'spine_chain';
       const weightMethod = (selectWeightMethod?.value === 'envelope' ? 'envelope' : 'geodesic') as
         | 'geodesic'
         | 'envelope';
@@ -71,6 +71,7 @@ export class RiggingUIService {
         'success'
       );
       this.updateRiggingUI();
+      (this.app as any).characterAnimationUI?.refreshUI();
       this.app.updatePanelButtonStates();
     });
 
@@ -347,5 +348,6 @@ export class RiggingUIService {
     if (aiStatusHint) {
       aiStatusHint.style.display = aiConfigured ? 'none' : 'block';
     }
+    (this.app as any).characterAnimationUI?.refreshUI();
   }
 }

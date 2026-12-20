@@ -22,7 +22,7 @@ export class RigWeightTool extends AbstractTool {
       },
       preset: {
         type: 'string',
-        enum: ['humanoid', 'chibi', 'quadruped', 'spine_chain'],
+        enum: ['humanoid', 'chibi', 'mixamo_65', 'quadruped', 'spine_chain'],
         description: 'Skeleton hierarchy preset when action is "auto_rig" (default "humanoid").',
       },
       weightMethod: {

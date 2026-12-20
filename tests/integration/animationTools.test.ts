@@ -1,0 +1,395 @@
+import fs from 'fs';
+import { describe, it, expect } from 'vitest';
+import {
+  NullEngine,
+  Scene,
+  FreeCamera,
+  SceneLoader,
+  Mesh,
+  MeshBuilder,
+  Skeleton,
+  Bone,
+  TransformNode,
+  Matrix,
+  Vector3,
+  VertexBuffer,
+} from '@babylonjs/core';
+import '@babylonjs/loaders/glTF';
+import { WeightPaintController } from '../../src/rigging/WeightPaintController';
+import { evaluateEasing, getEasingSvgPath, EASING_LIST } from '../../src/animation/EasingFunctions';
+import {
+  evaluateTrackAtTime,
+  KeyframeAnimationService,
+} from '../../src/animation/KeyframeAnimationService';
+import {
+  CharacterAnimationService,
+  DEFAULT_CHARACTER_MOTION_PARAMS,
+  detectSkeletonRigKind,
+  PROCEDURAL_CHARACTER_CLIPS,
+} from '../../src/animation/CharacterAnimationLibrary';
+import {
+  applyMotionPackToSkeleton,
+  buildHeuristicBoneMapping,
+  bvhToMotionPack,
+  exportAnimationGroupToMotionPack,
+  parseBVH,
+  resolveCanonicalBoneKey,
+} from '../../src/animation/AnimationRetargeter';
+import {
+  parseAICharacterMotionResponse,
+  parseAIKeyframeResponse,
+} from '../../src/animation/AIAnimationService';
+
+function createMockService() {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  const service: any = {
+    engine,
+    scene,
+    selectedMesh: null,
+    selectedNodes: [],
+    animationGroups: [],
+    activeAnimationGroup: null,
+    events: {},
+    getSceneMeshes: () => scene.meshes,
+    loadAnimationsFromScene: () => {
+      service.animationGroups = scene.animationGroups.slice();
+    },
+    selectAnimationGroup: (name: string) => {
+      const ag = scene.animationGroups.find((g) => g.name === name) || null;
+      service.activeAnimationGroup = ag;
+      return ag;
+    },
+  };
+  return { engine, scene, service };
+}
+
+function createHumanoidSkeleton(scene: Scene): Skeleton {
+  const skel = new Skeleton('TestHumanoid', 'test_skel', scene);
+  const boneNames = [
+    ['Root', -1],
+    ['Hips', 0],
+    ['Spine', 1],
+    ['Chest', 2],
+    ['Neck', 3],
+    ['Head', 4],
+    ['UpperArm_L', 3],
+    ['ForeArm_L', 6],
+    ['UpperArm_R', 3],
+    ['ForeArm_R', 8],
+    ['UpLeg_L', 1],
+    ['Leg_L', 10],
+    ['Foot_L', 11],
+    ['UpLeg_R', 1],
+    ['Leg_R', 13],
+    ['Foot_R', 14],
+  ] as const;
+
+  const bones: Bone[] = [];
+  const nodes: TransformNode[] = [];
+  for (const [name, parentIdx] of boneNames) {
+    const parentBone = parentIdx >= 0 ? bones[parentIdx] : null;
+    const bone = new Bone(name, skel, parentBone, Matrix.Identity(), Matrix.Identity());
+    const tNode = new TransformNode(name, scene);
+    if (parentIdx >= 0) tNode.parent = nodes[parentIdx];
+    tNode.position.set(0, parentIdx === 1 ? 1.0 : 0.2, 0);
+    bone.linkTransformNode(tNode);
+    bones.push(bone);
+    nodes.push(tNode);
+  }
+  return skel;
+}
+
+describe('Animation Suite (Phases 1-3)', () => {
+  it('evaluates all easing curves and generates SVG paths', () => {
+    for (const meta of EASING_LIST) {
+      const start = evaluateEasing(meta.id, 0);
+      const end = evaluateEasing(meta.id, 1);
+      expect(start).toBeCloseTo(0, 3);
+      expect(end).toBeCloseTo(1, 3);
+      const svg = getEasingSvgPath(meta.id);
+      expect(svg.startsWith('M')).toBe(true);
+      expect(svg).toContain('L');
+    }
+    // BackOut should overshoot > 1 in the middle
+    expect(evaluateEasing('easeOutBack', 0.65)).toBeGreaterThan(1.0);
+  });
+
+  it('creates keyframe presets, evaluates tracks, and bakes Babylon AnimationGroup', () => {
+    const { engine, scene, service } = createMockService();
+    const box = MeshBuilder.CreateBox('Crate', { size: 1 }, scene);
+    service.selectedMesh = box;
+
+    const kfService = new KeyframeAnimationService(service);
+    const clip = kfService.applyMotionPreset('bounce', [box], { duration: 1.5, clipName: 'CrateBounce' });
+
+    expect(clip.name).toBe('CrateBounce');
+    expect(clip.tracks.length).toBe(1);
+    expect(clip.tracks[0].keyframes.length).toBeGreaterThanOrEqual(4);
+
+    const mid = evaluateTrackAtTime(clip.tracks[0], 0.72);
+    expect(mid).not.toBeNull();
+    expect(mid!.position.y).toBeGreaterThan(0.1);
+
+    const ag = scene.animationGroups.find((g) => g.name === 'CrateBounce');
+    expect(ag).toBeDefined();
+    expect(ag!.targetedAnimations.length).toBe(3);
+
+    kfService.dispose();
+    scene.dispose();
+    engine.dispose();
+  });
+
+  it('builds procedural character animations with Mixamo-style parameters and AI pose plans', () => {
+    const { engine, scene, service } = createMockService();
+    const mesh = MeshBuilder.CreateBox('Hero', { size: 1 }, scene);
+    const skel = createHumanoidSkeleton(scene);
+    mesh.skeleton = skel;
+    service.selectedMesh = mesh;
+
+    expect(detectSkeletonRigKind(skel)).toBe('humanoid');
+    expect(PROCEDURAL_CHARACTER_CLIPS.length).toBeGreaterThanOrEqual(15);
+
+    const charSvc = new CharacterAnimationService(service);
+    charSvc.params = {
+      ...DEFAULT_CHARACTER_MOTION_PARAMS,
+      speed: 1.25,
+      intensity: 1.1,
+      armSpace: 15,
+      mirror: true,
+    };
+
+    const walkGroup = charSvc.applyClipToCharacter('walk', 'HeroWalk', mesh);
+    expect(walkGroup.name).toBe('HeroWalk');
+    expect(walkGroup.targetedAnimations.length).toBeGreaterThan(8);
+
+    const aiPlan = parseAICharacterMotionResponse(
+      JSON.stringify({
+        name: 'ZombieWalk',
+        duration: 1.4,
+        loop: true,
+        reasoning: 'Shuffling outstretched arms.',
+        keyframes: [
+          { t: 0, hipsOffset: { y: -0.05 }, bones: { Spine: [20, 0, 0], UpperArm_L: [-70, 0, 0] } },
+          { t: 0.5, hipsOffset: { y: 0.02 }, bones: { Spine: [18, 8, 0], UpperArm_L: [-65, 0, 0] } },
+          { t: 1.0, hipsOffset: { y: -0.05 }, bones: { Spine: [20, 0, 0], UpperArm_L: [-70, 0, 0] } },
+        ],
+      })
+    );
+    const aiGroup = charSvc.buildAICharacterAnimationGroup(skel, aiPlan, charSvc.params);
+    expect(aiGroup.name).toBe('ZombieWalk');
+    expect(aiGroup.targetedAnimations.length).toBeGreaterThanOrEqual(2);
+
+    // Export to compact motion pack JSON
+    const exported = exportAnimationGroupToMotionPack(walkGroup);
+    expect(exported.format).toBe('mesheditor-motion-v1');
+    expect(exported.tracks.length).toBeGreaterThan(5);
+
+    charSvc.dispose();
+    scene.dispose();
+    engine.dispose();
+  });
+
+  it('maps Mixamo/Unreal/BVH bone names and parses & retargets BVH clips', async () => {
+    expect(resolveCanonicalBoneKey('mixamorig:LeftArm')).toBe('UpperArm_L');
+    expect(resolveCanonicalBoneKey('mixamorig:RightUpLeg')).toBe('UpLeg_R');
+    expect(resolveCanonicalBoneKey('pelvis')).toBe('Hips');
+
+    const map = buildHeuristicBoneMapping(
+      ['mixamorig:Hips', 'mixamorig:Spine1', 'mixamorig:LeftArm', 'mixamorig:RightForeArm'],
+      ['Root', 'Hips', 'Spine', 'Chest', 'UpperArm_L', 'ForeArm_R']
+    );
+    expect(map['mixamorig:Hips']).toBe('Hips');
+    expect(map['mixamorig:Spine1']).toBe('Spine');
+    expect(map['mixamorig:LeftArm']).toBe('UpperArm_L');
+    expect(map['mixamorig:RightForeArm']).toBe('ForeArm_R');
+
+    const sampleBVH = `
+HIERARCHY
+ROOT Hips
+{
+  OFFSET 0.0 95.0 0.0
+  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+  JOINT Spine
+  {
+    OFFSET 0.0 15.0 0.0
+    CHANNELS 3 Zrotation Xrotation Yrotation
+    JOINT LeftArm
+    {
+      OFFSET 18.0 25.0 0.0
+      CHANNELS 3 Zrotation Xrotation Yrotation
+      End Site
+      {
+        OFFSET 25.0 0.0 0.0
+      }
+    }
+  }
+}
+MOTION
+Frames: 3
+Frame Time: 0.033333
+0 95 0 0 0 0 0 5 0 0 -10 0
+0 98 5 0 4 0 0 10 0 0 -25 0
+0 95 10 0 0 0 0 5 0 0 -10 0
+`.trim();
+
+    const parsed = parseBVH(sampleBVH);
+    expect(parsed.joints.length).toBe(3);
+    expect(parsed.frameCount).toBe(3);
+
+    const pack = bvhToMotionPack(parsed, 'TestBVH', true);
+    expect(pack.format).toBe('mesheditor-motion-v1');
+    expect(pack.tracks.length).toBe(3);
+
+    const { engine, scene, service } = createMockService();
+    const skel = createHumanoidSkeleton(scene);
+    const res = await applyMotionPackToSkeleton(service, skel, pack);
+    expect(res.mappedBoneCount).toBe(3);
+    expect(res.animationGroup.name).toBe('TestBVH');
+
+    scene.dispose();
+    engine.dispose();
+  });
+
+  it('parses AI Keyframe JSON responses cleanly', () => {
+    const { engine, scene } = createMockService();
+    const lid = MeshBuilder.CreateBox('ChestLid', { size: 1 }, scene);
+    lid.position = new Vector3(0, 1, 0);
+
+    const parsed = parseAIKeyframeResponse(
+      '```json\n{"name":"OpenLid","duration":1.0,"loopMode":"once","tracks":[{"meshName":"ChestLid","keyframes":[{"time":0,"rotationDeg":{"x":0,"y":0,"z":0},"easing":"easeOutBack"},{"time":1,"rotationDeg":{"x":-95,"y":0,"z":0},"easing":"linear"}]}]}\n```',
+      [lid]
+    );
+    expect(parsed.name).toBe('OpenLid');
+    expect(parsed.tracks[0].meshName).toBe('ChestLid');
+    expect(parsed.tracks[0].keyframes[1].rotationDeg.x).toBe(-95);
+
+    scene.dispose();
+    engine.dispose();
+  });
+
+  it('rigs and animates real mario.glb without arm stretching or crossing', async () => {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    new FreeCamera('c', new Vector3(0, 1, -3), scene);
+    const data = new Uint8Array(fs.readFileSync('./docs/models/mario.glb'));
+    const res = await SceneLoader.ImportMeshAsync('', '', data, scene, undefined, '.glb');
+    const cap = res.meshes.find((m) => m.name === 'Cap_Emblem') as Mesh;
+    const gloves = res.meshes.find((m) => m.name === 'Gloves_White') as Mesh;
+    const shirt = res.meshes.find((m) => m.name === 'Shirt_Red') as Mesh;
+
+    const service: any = {
+      engine,
+      scene,
+      selectedMesh: cap,
+      selectedNodes: [cap],
+      animationGroups: [],
+      activeAnimationGroup: null,
+      events: {},
+      recordAction: () => {},
+      runWithoutRecording: (fn: () => void) => fn(),
+      isEditorHelper: () => false,
+      isGizmoMesh: () => false,
+      loadAnimationsFromScene: () => {
+        service.animationGroups = scene.animationGroups.slice();
+      },
+      selectAnimationGroup: (name: string) => {
+        const ag = scene.animationGroups.find((g) => g.name === name) || null;
+        service.activeAnimationGroup = ag;
+        return ag;
+      },
+    };
+    const wpc = new WeightPaintController(service);
+    service.weightPaintController = wpc;
+    const skel = wpc.createAutoRig(cap, 'chibi', {
+      weightMethod: 'geodesic',
+      useContourFit: true,
+      autoRigidParts: true,
+    });
+
+    const charSvc = new CharacterAnimationService(service);
+    charSvc.previewClip('idle', cap);
+    scene.render();
+    const ag = charSvc.previewClip('idle_heroic', cap)!;
+    ag.goToFrame(10);
+    scene.render();
+    skel.prepare(true);
+
+    for (const targetMesh of [shirt, gloves]) {
+      const pos = targetMesh.getVerticesData(VertexBuffer.PositionKind)!;
+      const idx = targetMesh.getVerticesData(VertexBuffer.MatricesIndicesKind)!;
+      const wts = targetMesh.getVerticesData(VertexBuffer.MatricesWeightsKind)!;
+      const mats = skel.getTransformMatrices(targetMesh);
+      const wm = targetMesh.getWorldMatrix();
+
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      const tmpM = new Matrix();
+      const v = new Vector3();
+      const acc = new Vector3();
+      const pOut = new Vector3();
+      const boneCounts: Record<string, number> = {};
+      for (let i = 0; i < pos.length / 3; i++) {
+        v.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+        acc.set(0, 0, 0);
+        const topBone = skel.bones[Math.round(idx[i * 4])]?.name || '?';
+        boneCounts[topBone] = (boneCounts[topBone] || 0) + 1;
+        for (let k = 0; k < 4; k++) {
+          const w = wts[i * 4 + k];
+          if (w <= 0) continue;
+          const bi = Math.round(idx[i * 4 + k]);
+          Matrix.FromArrayToRef(mats, bi * 16, tmpM);
+          Vector3.TransformCoordinatesToRef(v, tmpM, pOut);
+          acc.addInPlace(pOut.scale(w));
+        }
+        Vector3.TransformCoordinatesToRef(acc, wm, pOut);
+        if (pOut.x < minX) minX = pOut.x;
+        if (pOut.x > maxX) maxX = pOut.x;
+        if (pOut.y < minY) minY = pOut.y;
+        if (pOut.y > maxY) maxY = pOut.y;
+        if (pOut.z < minZ) minZ = pOut.z;
+        if (pOut.z > maxZ) maxZ = pOut.z;
+      }
+      expect(maxX - minX).toBeLessThan(1.5);
+      expect(minY).toBeGreaterThan(0.2);
+    }
+
+    charSvc.dispose();
+    wpc.dispose();
+    scene.dispose();
+    engine.dispose();
+  });
+
+  it('creates an exact 65-bone Mixamo standard rig preset and animates it cleanly', () => {
+    const { engine, scene, service } = createMockService();
+    service.recordAction = () => {};
+    service.runWithoutRecording = (fn: () => void) => fn();
+    service.isEditorHelper = () => false;
+    service.isGizmoMesh = () => false;
+
+    const body = MeshBuilder.CreateBox('MixamoHero', { width: 1.4, height: 1.8, depth: 0.4 }, scene);
+    body.position.y = 0.9;
+    service.importedMeshes = [body];
+    service.selectedMesh = body;
+    service.selectedNodes = [body];
+
+    const wpc = new WeightPaintController(service);
+    service.weightPaintController = wpc;
+
+    const skel = wpc.createAutoRig(body, 'mixamo_65', { weightMethod: 'envelope' });
+    expect(skel.bones.length).toBe(65);
+    expect(skel.bones.some((b) => b.name === 'mixamorig:Hips')).toBe(true);
+    expect(skel.bones.some((b) => b.name === 'mixamorig:LeftArm')).toBe(true);
+    expect(skel.bones.some((b) => b.name === 'mixamorig:RightHandIndex3')).toBe(true);
+    expect(skel.bones.some((b) => b.name === 'mixamorig:LeftToe_End')).toBe(true);
+
+    const charSvc = new CharacterAnimationService(service);
+    const ag = charSvc.applyClipToCharacter('walk', 'MixamoWalk', body);
+    expect(ag.name).toBe('MixamoWalk');
+    expect(ag.targetedAnimations.length).toBeGreaterThanOrEqual(10);
+
+    charSvc.dispose();
+    wpc.dispose();
+    scene.dispose();
+    engine.dispose();
+  });
+});

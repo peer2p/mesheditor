@@ -63,6 +63,8 @@ import {
   transformFacetUVs,
 } from './geometry/facetSurfaceUtils';
 import { subdivideCatmullClarkMesh } from './geometry/organicGeometry';
+import { KeyframeAnimationService } from './animation/KeyframeAnimationService';
+import { CharacterAnimationService } from './animation/CharacterAnimationLibrary';
 import { ColladaConverter } from './loaders/ColladaConverter';
 import { createProceduralEnvironmentTexture } from './utils/proceduralEnvironment';
 import { GridMaterial, TerrainMaterial } from '@babylonjs/materials';
@@ -196,6 +198,8 @@ export class MeshEditorService {
   public uvUnwrapController: UVUnwrapController;
   public textureBaker: TextureBaker;
   public weightPaintController: WeightPaintController;
+  public keyframeAnimationService: KeyframeAnimationService;
+  public characterAnimationService: CharacterAnimationService;
   public aiTextureGenerator: AITextureGenerator;
   public get externalImageGenerator() {
     return this.aiTextureGenerator?.externalImageGenerator;
@@ -427,6 +431,8 @@ export class MeshEditorService {
     this.uvUnwrapController = new UVUnwrapController(this);
     this.textureBaker = new TextureBaker(this);
     this.weightPaintController = new WeightPaintController(this);
+    this.keyframeAnimationService = new KeyframeAnimationService(this);
+    this.characterAnimationService = new CharacterAnimationService(this);
     this.aiTextureGenerator = new AITextureGenerator(this);
     this.aiAgent.syncExternalImageGenerator();
     this.textMeshController = new TextMeshController(this);
@@ -702,6 +708,8 @@ export class MeshEditorService {
     this.uvUnwrapController?.dispose();
     this.textureBaker?.dispose();
     this.weightPaintController?.dispose();
+    this.keyframeAnimationService?.dispose();
+    this.characterAnimationService?.dispose();
     this.decalController?.setActive(false);
     this.texturePaintController?.dispose();
     this.textMeshController?.setSurfacePlacementActive(false);

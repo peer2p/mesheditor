@@ -57,7 +57,7 @@ export function parseAISmartRigResponse(rawText: string, fallbackPreset: AutoRig
     throw new Error(`AI returned invalid JSON for Smart Rig plan: ${(err as Error).message}`);
   }
 
-  const validPresets: AutoRigPreset[] = ['humanoid', 'chibi', 'quadruped', 'spine_chain'];
+  const validPresets: AutoRigPreset[] = ['humanoid', 'chibi', 'mixamo_65', 'quadruped', 'spine_chain'];
   const preset: AutoRigPreset = validPresets.includes(parsed?.preset)
     ? parsed.preset
     : fallbackPreset;
