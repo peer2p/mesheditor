@@ -20,6 +20,7 @@ export class KeyframeAnimatorUIService {
   private isTimelineVisible = false;
   private isScrubbing = false;
   private unsubscribeService: (() => void) | null = null;
+  private unsubscribeTick: (() => void) | null = null;
   private isGeneratingAI = false;
 
   constructor(private readonly app: MeshEditorAppHost) {}
@@ -37,6 +38,9 @@ export class KeyframeAnimatorUIService {
     if (kfService) {
       this.unsubscribeService = kfService.onChange(() => {
         this.refreshUI();
+      });
+      this.unsubscribeTick = kfService.onTick(() => {
+        this.refreshTimelinePlayheadOnly();
       });
     }
 
@@ -64,6 +68,8 @@ export class KeyframeAnimatorUIService {
   public dispose(): void {
     this.unsubscribeService?.();
     this.unsubscribeService = null;
+    this.unsubscribeTick?.();
+    this.unsubscribeTick = null;
   }
 
   public setTimelineVisible(visible: boolean): void {

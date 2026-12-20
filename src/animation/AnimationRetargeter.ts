@@ -504,6 +504,7 @@ export async function applyMotionPackToSkeleton(
         Animation.ANIMATIONLOOPMODE_CYCLE
       );
       const keys: Array<{ frame: number; value: Quaternion }> = [];
+      let prevQ: Quaternion | null = null;
       for (let f = 0; f < count; f++) {
         const i = f * 4;
         let q = new Quaternion(
@@ -512,6 +513,7 @@ export async function applyMotionPackToSkeleton(
           track.rotations[i + 2],
           track.rotations[i + 3]
         );
+        let finalQ: Quaternion;
         if (pack.worldSpaceDeltas) {
           let alignedWorldQ = effectiveMirrorX
             ? new Quaternion(q.x, -q.y, -q.z, q.w)
@@ -529,10 +531,16 @@ export async function applyMotionPackToSkeleton(
             alignedWorldQ = tuningOffsetWorldQ.multiply(alignedWorldQ);
           }
           const localDeltaQ = conjugateWorldQuatToParentLocal(alignedWorldQ, parentBasis);
-          keys.push({ frame: f, value: localDeltaQ.multiply(restQ) });
+          finalQ = localDeltaQ.multiply(restQ);
         } else {
-          keys.push({ frame: f, value: restQ.multiply(q) });
+          finalQ = restQ.multiply(q);
         }
+        // Enforce quaternion hemisphere continuity to prevent 1-frame SLERP hitches/flips
+        if (prevQ && Quaternion.Dot(prevQ, finalQ) < 0) {
+          finalQ.scaleInPlace(-1);
+        }
+        prevQ = finalQ;
+        keys.push({ frame: f, value: finalQ });
       }
       rotAnim.setKeys(keys);
       group.addTargetedAnimation(rotAnim, tNode);
@@ -695,12 +703,14 @@ export async function retargetFromGLBFile(
 
     for (const srcGroup of groups) {
       const tracks: MotionPackBoneTrack[] = [];
-      let maxFrames = 2;
       const fps = 30;
-      const from = srcGroup.from || 0;
-      const to = Math.max(from + 1, srcGroup.to || 30);
-      const totalDurationFrames = Math.max(2, Math.round(to - from));
-      maxFrames = Math.min(300, totalDurationFrames);
+      const from = Number.isFinite(srcGroup.from) ? srcGroup.from : 0;
+      const to =
+        Number.isFinite(srcGroup.to) && srcGroup.to > from ? srcGroup.to : from + 30;
+      const srcFps = srcGroup.targetedAnimations[0]?.animation?.framePerSecond || 60;
+      const durationSec = Math.max(0.1, (to - from) / Math.max(1, srcFps));
+      // Sample cleanly at 30 FPS matching exact real-time duration (up to 600 frames = 20s)
+      const maxFrames = Math.max(8, Math.min(600, Math.round(durationSec * fps)));
 
       for (const ta of srcGroup.targetedAnimations) {
         const target = ta.target as any;
@@ -723,6 +733,7 @@ export async function retargetFromGLBFile(
 
           const rotations: number[] = [];
           const mLocal = Matrix.Identity();
+          let prevWorldQ: Quaternion | null = null;
           for (let f = 0; f <= maxFrames; f++) {
             const sampleFrame = from + (f / maxFrames) * (to - from);
             const val = anim.evaluate(sampleFrame) as Quaternion;
@@ -735,6 +746,10 @@ export async function retargetFromGLBFile(
             const mWorld = srcParentBasisT.multiply(mLocal).multiply(srcParentBasis);
             const worldDeltaQ = Quaternion.FromRotationMatrix(mWorld);
             worldDeltaQ.normalize();
+            if (prevWorldQ && Quaternion.Dot(prevWorldQ, worldDeltaQ) < 0) {
+              worldDeltaQ.scaleInPlace(-1);
+            }
+            prevWorldQ = worldDeltaQ;
             rotations.push(
               Number(worldDeltaQ.x.toFixed(5)),
               Number(worldDeltaQ.y.toFixed(5)),

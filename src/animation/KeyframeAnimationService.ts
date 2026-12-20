@@ -242,6 +242,7 @@ export class KeyframeAnimationService {
   private lastTickMs = 0;
   private pingPongDir = 1;
   private onChangeListeners: Array<() => void> = [];
+  private onTickListeners: Array<() => void> = [];
 
   constructor(private readonly service: MeshEditorService) {
     this.ensureDefaultClip();
@@ -253,6 +254,25 @@ export class KeyframeAnimationService {
       const idx = this.onChangeListeners.indexOf(listener);
       if (idx !== -1) this.onChangeListeners.splice(idx, 1);
     };
+  }
+
+  /** Lightweight per-frame playhead listener (avoids DOM rebuilds during playback). */
+  public onTick(listener: () => void): () => void {
+    this.onTickListeners.push(listener);
+    return () => {
+      const idx = this.onTickListeners.indexOf(listener);
+      if (idx !== -1) this.onTickListeners.splice(idx, 1);
+    };
+  }
+
+  private emitTick(): void {
+    for (const fn of this.onTickListeners) {
+      try {
+        fn();
+      } catch {
+        // Ignore listener errors
+      }
+    }
   }
 
   private emitChange(): void {
@@ -770,7 +790,7 @@ export class KeyframeAnimationService {
       }
 
       this.evaluateAtTime(nextTime);
-      this.emitChange();
+      this.emitTick();
     });
 
     this.emitChange();
@@ -904,5 +924,6 @@ export class KeyframeAnimationService {
   public dispose(): void {
     this.pause();
     this.onChangeListeners = [];
+    this.onTickListeners = [];
   }
 }

@@ -1177,6 +1177,7 @@ export class CharacterAnimationService {
       );
 
       const keys: Array<{ frame: number; value: Quaternion }> = [];
+      let prevQ: Quaternion | null = null;
       for (const sf of sampledFrames) {
         const deg = sf.bones[boneName] || [0, 0, 0];
         const worldDeltaQ = Quaternion.RotationYawPitchRoll(
@@ -1185,7 +1186,12 @@ export class CharacterAnimationService {
           deg[2] * DEG_TO_RAD
         );
         const localDeltaQ = conjugateWorldQuatToParentLocal(worldDeltaQ, parentBasis);
-        keys.push({ frame: sf.frame, value: localDeltaQ.multiply(restQ) });
+        const finalQ = localDeltaQ.multiply(restQ);
+        if (prevQ && Quaternion.Dot(prevQ, finalQ) < 0) {
+          finalQ.scaleInPlace(-1);
+        }
+        prevQ = finalQ;
+        keys.push({ frame: sf.frame, value: finalQ });
       }
       rotAnim.setKeys(keys);
       group.addTargetedAnimation(rotAnim, tNode);
