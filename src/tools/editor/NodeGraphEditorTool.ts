@@ -20,7 +20,7 @@ export class NodeGraphEditorTool extends AbstractEditorTool {
   public readonly triggerButtonId = 'btnToggleNodeGraphTool';
   public readonly menuId = 'menuTools';
   public readonly menuLabel = 'Node Graph (NGE / NME)';
-  public readonly category = 'Creation';
+  public readonly category = 'Generators';
   public readonly icon = 'workflow';
   public readonly order = 20;
   public readonly isExclusive3DTool = false;

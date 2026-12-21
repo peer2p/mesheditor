@@ -19,6 +19,7 @@ export class HelpModalService {
   private hasInitializedHelpAssistant = false;
   private activeHelpTopic: HelpTopicId = 'welcome';
   private activeTourIndex = -1;
+  private tourOpenedModal: 'settings' | 'export' | null = null;
   private lastEscapeClosedAt = 0;
   private tourRepositionHandler: (() => void) | null = null;
   private tourKeydownHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -1019,6 +1020,8 @@ export class HelpModalService {
       spotlight.style.display = 'none';
     }
 
+    this.closeTourOpenedModals();
+
     if (this.tourRepositionHandler) {
       window.removeEventListener('resize', this.tourRepositionHandler);
       this.tourRepositionHandler = null;
@@ -1054,6 +1057,8 @@ export class HelpModalService {
 
     const popover = this.app.getElement('helpTourPopover') || document.getElementById('helpTourPopover');
     if (!popover) return;
+
+    this.prepareTourStep(step);
 
     const iconEl = popover.querySelector('#helpTourStepIcon');
     const badgeEl = popover.querySelector('#helpTourStepBadge');
@@ -1098,6 +1103,85 @@ export class HelpModalService {
 
     this.app.refreshIcons(popover);
     this.positionTourStep();
+    this.ensureTourPopoverOnTop();
+  }
+
+  private closeTourOpenedModals(): void {
+    if (this.tourOpenedModal === 'settings') {
+      this.app.closeSettingsModal();
+    } else if (this.tourOpenedModal === 'export') {
+      this.app.closeExportDialog();
+    }
+    this.tourOpenedModal = null;
+  }
+
+  private ensureTourPopoverOnTop(): void {
+    const popover = this.app.getElement('helpTourPopover') || document.getElementById('helpTourPopover');
+    if (!popover) return;
+
+    if (typeof (popover as any).showPopover === 'function') {
+      try {
+        if (!popover.matches(':popover-open')) {
+          (popover as any).showPopover();
+        }
+      } catch {
+        popover.classList.add('is-open');
+        popover.setAttribute('open', '');
+      }
+    } else {
+      popover.classList.add('is-open');
+      popover.setAttribute('open', '');
+    }
+  }
+
+  private prepareTourStep(step: (typeof HELP_TOUR_STEPS)[number]): void {
+    this.app.closeAllDropdowns();
+    const prep = step.prepare;
+
+    if (prep?.openSettingsTab) {
+      if (this.tourOpenedModal === 'export') {
+        this.app.closeExportDialog();
+      }
+      this.app.openSettingsModal(prep.openSettingsTab, { nonModal: true });
+      this.tourOpenedModal = 'settings';
+    } else if (prep?.openExportDialog) {
+      if (this.tourOpenedModal === 'settings') {
+        this.app.closeSettingsModal();
+      }
+      this.app.openExportDialog();
+      this.tourOpenedModal = 'export';
+    } else {
+      this.closeTourOpenedModals();
+    }
+
+    if (prep?.activateDialogId) {
+      if (this.app.isStackpanelDrawerCollapsed) {
+        this.app.toggleStackpanelDrawer(false);
+      }
+      this.app.toggleDialog(prep.activateDialogId, true);
+      const dialog = this.app.getElement(prep.activateDialogId);
+      if (dialog) {
+        this.app.toggleDialogMinimize(dialog, false);
+        this.app.bringDialogToFront(dialog);
+        this.app.renderDockToolbar();
+      }
+    }
+
+    if (prep?.selectDockCategory) {
+      if (this.app.isStackpanelDrawerCollapsed) {
+        this.app.toggleStackpanelDrawer(false);
+      }
+      const catSel = `.dock-category-tab[data-category="${CSS.escape ? CSS.escape(prep.selectDockCategory) : prep.selectDockCategory}"]`;
+      const tab =
+        (this.app.rootContainer?.querySelector(catSel) as HTMLButtonElement | null) ||
+        (document.querySelector(catSel) as HTMLButtonElement | null);
+      tab?.click();
+    }
+
+    if (prep?.scrollTargetIntoView) {
+      const target = this.resolveTourTarget(step.targetSelector, step.fallbackSelector);
+      target?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+    }
   }
 
   private resolveTourTarget(selector: string, fallbackSelector?: string): HTMLElement | null {

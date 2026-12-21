@@ -314,13 +314,13 @@ test.describe('Mesh Editor E2E Tests', () => {
     await expect(menuTools).toBeVisible();
     await expect(materialsTrigger).toBeFocused();
 
-    // Clicking a tool inside Creation submenu toggles its dialog while keeping Tools menu open
-    await page.locator('#btnToolCategory-Creation').click();
-    const creationSubmenu = page.locator('#menuToolsSubmenu-Creation');
-    await expect(creationSubmenu).toBeVisible();
+    // Clicking a tool inside Generators submenu toggles its dialog while keeping Tools menu open
+    await page.locator('#btnToolCategory-Generators').click();
+    const generatorsSubmenu = page.locator('#menuToolsSubmenu-Generators');
+    await expect(generatorsSubmenu).toBeVisible();
     await page.locator('#btnToggleHeightmapTool').click();
     await expect(menuTools).toBeVisible();
-    await expect(creationSubmenu).toBeVisible();
+    await expect(generatorsSubmenu).toBeVisible();
     await expect(page.locator('#dialog-heightmap')).toBeVisible();
 
     // Close menu before narrow viewport layout assertion

@@ -12,7 +12,7 @@ export class MiniCadEditorTool extends AbstractEditorTool {
   public readonly triggerButtonId = 'btnToggleMiniCad';
   public readonly menuId = 'menuTools';
   public readonly menuLabel = 'MiniCAD Studio';
-  public readonly category = 'Creation';
+  public readonly category = 'Generators';
   public readonly icon = 'ruler';
   public readonly order = 3;
   public readonly isExclusive3DTool = true;

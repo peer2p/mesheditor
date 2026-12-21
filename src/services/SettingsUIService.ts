@@ -690,6 +690,7 @@ export class SettingsUIService {
   }
 
   public openSettingsModal(tab?: 'editing' | 'ai', options?: {
+      nonModal?: boolean;
       endpointFeedback?: {
         message: string;
         type?: 'info' | 'success' | 'warning' | 'error';
@@ -721,6 +722,32 @@ export class SettingsUIService {
     const settingsModal = this.app.getElement<HTMLDialogElement>('settingsModal');
     if (!settingsModal) return;
 
+    const useNonModal = Boolean(options?.nonModal);
+    settingsModal.classList.toggle('tour-non-modal', useNonModal);
+
+    if (useNonModal) {
+      // Non-modal show() keeps sibling guided-tour controls interactive (not inert)
+      if (settingsModal.open && typeof settingsModal.matches === 'function' && settingsModal.matches(':modal')) {
+        try {
+          settingsModal.close();
+        } catch {
+          settingsModal.removeAttribute('open');
+        }
+      }
+      if (typeof settingsModal.show === 'function') {
+        try {
+          if (!settingsModal.open) {
+            settingsModal.show();
+          }
+        } catch {
+          settingsModal.setAttribute('open', '');
+        }
+      } else {
+        settingsModal.setAttribute('open', '');
+      }
+      return;
+    }
+
     if (typeof settingsModal.showModal === 'function') {
       try {
         if (!settingsModal.open) {
@@ -737,6 +764,7 @@ export class SettingsUIService {
   public closeSettingsModal(): void {
     const settingsModal = this.app.getElement<HTMLDialogElement>('settingsModal');
     if (!settingsModal) return;
+    settingsModal.classList.remove('tour-non-modal');
 
     if (typeof settingsModal.close === 'function') {
       try {
@@ -808,7 +836,7 @@ export class SettingsUIService {
           pressedOutside = isOutside(e);
         });
         settingsModal.addEventListener('pointerup', (e) => {
-          if (pressedOutside && isOutside(e)) {
+          if (!settingsModal.classList.contains('tour-non-modal') && pressedOutside && isOutside(e)) {
             this.closeSettingsModal();
           }
         });

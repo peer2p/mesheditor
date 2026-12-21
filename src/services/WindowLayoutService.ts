@@ -1,14 +1,210 @@
+import { TOOL_CATEGORIES } from '../tools';
 import type { ToolInterface } from '../tools';
 import type { AppLayoutMode as LayoutMode, MeshEditorAppHost } from './MeshEditorAppHost';
+
+export type DockButtonStyle = 'labeled' | 'round';
+
+const DOCK_CATEGORIZED_STORAGE_KEY = 'mesheditor_dock_categorized';
+const DOCK_BUTTON_STYLE_STORAGE_KEY = 'mesheditor_dock_button_style';
+const LEGACY_DOCK_VIEW_MODE_STORAGE_KEY = 'mesheditor_dock_view_mode';
+const DOCK_CATEGORY_ORDER: readonly string[] = [
+  'Creation',
+  'Generators',
+  'Materials',
+  'Animation',
+  'Characters',
+  'Optimization',
+  'Generic',
+];
 
 export class WindowLayoutService {
   private currentDraggedStackpanelDialog: HTMLElement | null = null;
   private justFinishedStackpanelDrag: boolean = false;
   private currentDraggedDockDialogId: string | null = null;
   private justFinishedDockDrag: boolean = false;
+  private dockCategorized: boolean = true;
+  private dockButtonStyle: DockButtonStyle = 'labeled';
+  private activeDockCategory: string | null = null;
+  private lastActiveDockDialogId: string = '';
+  private hoveredDockDialogId: string | null = null;
   public onFullscreenChangeHandler: (() => void) | null = null;
 
-  constructor(private readonly app: MeshEditorAppHost) {}
+  constructor(private readonly app: MeshEditorAppHost) {
+    this.dockCategorized = this.loadDockCategorized();
+    this.dockButtonStyle = this.loadDockButtonStyle();
+  }
+
+  private loadDockCategorized(): boolean {
+    try {
+      const saved = localStorage.getItem(DOCK_CATEGORIZED_STORAGE_KEY);
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    } catch {
+      // Ignore storage access errors in restricted contexts
+    }
+    return true;
+  }
+
+  private loadDockButtonStyle(): DockButtonStyle {
+    try {
+      const saved = localStorage.getItem(DOCK_BUTTON_STYLE_STORAGE_KEY);
+      if (saved === 'round' || saved === 'labeled') {
+        return saved;
+      }
+      const legacy = localStorage.getItem(LEGACY_DOCK_VIEW_MODE_STORAGE_KEY);
+      if (legacy === 'icons') return 'round';
+      if (legacy === 'categories') return 'labeled';
+    } catch {
+      // Ignore storage access errors in restricted contexts
+    }
+    return 'labeled';
+  }
+
+  public isDockCategorized(): boolean {
+    return this.dockCategorized;
+  }
+
+  public setDockCategorized(categorized: boolean, save: boolean = true): void {
+    this.dockCategorized = Boolean(categorized);
+    this.hoveredDockDialogId = null;
+    if (save) {
+      try {
+        localStorage.setItem(DOCK_CATEGORIZED_STORAGE_KEY, String(this.dockCategorized));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    this.app.tooltipManager?.hideAll(0);
+    this.updateDockMenuStates();
+    this.renderDockToolbar();
+  }
+
+  public toggleDockCategorized(): void {
+    this.setDockCategorized(!this.dockCategorized);
+  }
+
+  public getDockButtonStyle(): DockButtonStyle {
+    return this.dockButtonStyle;
+  }
+
+  public setDockButtonStyle(style: DockButtonStyle, save: boolean = true): void {
+    if (style !== 'labeled' && style !== 'round') return;
+    this.dockButtonStyle = style;
+    this.hoveredDockDialogId = null;
+    if (save) {
+      try {
+        localStorage.setItem(DOCK_BUTTON_STYLE_STORAGE_KEY, style);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    this.app.tooltipManager?.hideAll(0);
+    this.updateDockMenuStates();
+    this.renderDockToolbar();
+  }
+
+  public updateDockMenuStates(): void {
+    const btnCat = this.app.getElement('btnDockCategorized');
+    const btnLabeled = this.app.getElement('btnDockLabeledButtons');
+    const btnRound = this.app.getElement('btnDockRoundButtons');
+
+    if (btnCat) {
+      btnCat.classList.toggle('active', this.dockCategorized);
+      btnCat.setAttribute('aria-pressed', String(this.dockCategorized));
+    }
+    if (btnLabeled) {
+      const isLabeled = this.dockButtonStyle === 'labeled';
+      btnLabeled.classList.toggle('active', isLabeled);
+      btnLabeled.setAttribute('aria-pressed', String(isLabeled));
+    }
+    if (btnRound) {
+      const isRound = this.dockButtonStyle === 'round';
+      btnRound.classList.toggle('active', isRound);
+      btnRound.setAttribute('aria-pressed', String(isRound));
+    }
+  }
+
+  public setActiveDockCategory(category: string): void {
+    if (!category || this.activeDockCategory === category) return;
+    this.activeDockCategory = category;
+    this.renderDockToolbar();
+    const dockBar = this.app.getElement('dockToolBar') || document.getElementById('dockToolBar');
+    const selectedTab = dockBar?.querySelector<HTMLButtonElement>(
+      `.dock-category-tab[data-category="${CSS.escape ? CSS.escape(category) : category}"]`
+    );
+    selectedTab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
+
+  private getDialogCategory(dialog: HTMLElement): string {
+    const tool = this.app.getToolByDialogId(dialog.id);
+    return tool?.category ? String(tool.category) : 'Generic';
+  }
+
+  private getCategoryLabel(categoryId: string): string {
+    const def = TOOL_CATEGORIES.find((c) => c.id === categoryId);
+    return def?.label || categoryId;
+  }
+
+  private getCategoryIcon(categoryId: string): string {
+    const def = TOOL_CATEGORIES.find((c) => c.id === categoryId);
+    return def?.icon || 'folder';
+  }
+
+  private getOrderedDockCategories(
+    openDialogs: HTMLElement[]
+  ): Array<{ id: string; label: string; icon: string; count: number }> {
+    const counts = new Map<string, number>();
+    for (const dialog of openDialogs) {
+      const cat = this.getDialogCategory(dialog);
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+
+    const orderedIds: string[] = [];
+    for (const catId of DOCK_CATEGORY_ORDER) {
+      if (counts.has(catId)) orderedIds.push(catId);
+    }
+    const customIds = Array.from(counts.keys())
+      .filter((id) => !DOCK_CATEGORY_ORDER.includes(id))
+      .sort((a, b) => a.localeCompare(b));
+    orderedIds.push(...customIds);
+
+    return orderedIds.map((id) => ({
+      id,
+      label: this.getCategoryLabel(id),
+      icon: this.getCategoryIcon(id),
+      count: counts.get(id) || 0,
+    }));
+  }
+
+  private updateDockHoverInfo(
+    dockBar: HTMLElement,
+    targetDialogId: string | null,
+    openDialogs: HTMLElement[],
+    activeId: string
+  ): void {
+    const hoverInfo = dockBar.querySelector<HTMLElement>('.dock-hover-info');
+    if (!hoverInfo) return;
+
+    const resolvedId = targetDialogId || activeId || openDialogs[0]?.id || '';
+    const dialog = openDialogs.find((d) => d.id === resolvedId) || openDialogs[0] || null;
+    if (!dialog) return;
+
+    const tool = this.app.getToolByDialogId(dialog.id);
+    const categoryId = this.getDialogCategory(dialog);
+    const categoryLabel = this.getCategoryLabel(categoryId);
+    const label =
+      tool?.menuLabel ||
+      dialog.querySelector('.dialog-title')?.textContent?.trim() ||
+      dialog.id;
+
+    hoverInfo.dataset.toolCategory = categoryId;
+    hoverInfo.classList.toggle('is-hovering', Boolean(targetDialogId && targetDialogId !== activeId));
+
+    const catEl = hoverInfo.querySelector<HTMLElement>('.dock-hover-category');
+    const labelEl = hoverInfo.querySelector<HTMLElement>('.dock-hover-label');
+    if (catEl) catEl.textContent = categoryLabel;
+    if (labelEl) labelEl.textContent = label;
+  }
 
   public dispose(): void {
     if (this.onFullscreenChangeHandler && typeof document !== 'undefined') {
@@ -197,25 +393,142 @@ export class WindowLayoutService {
         dockBar.innerHTML = '';
         dockBar.dataset.renderedKey = '';
       }
+      this.activeDockCategory = null;
+      this.lastActiveDockDialogId = '';
+      this.hoveredDockDialogId = null;
       return;
     }
 
     const activeDialog = openDialogs.find((d) => !d.classList.contains('minimized')) || null;
     const activeId = activeDialog?.id || '';
+    const activeDialogCategory = activeDialog ? this.getDialogCategory(activeDialog) : null;
 
-    const key = openDialogs.map((d) => d.id).join('|');
+    const categories = this.getOrderedDockCategories(openDialogs);
+    const validCategoryIds = new Set(categories.map((c) => c.id));
+
+    // Sync active category tab when the active tool changes or the current tab becomes empty
+    if (activeId && activeId !== this.lastActiveDockDialogId && activeDialogCategory) {
+      this.activeDockCategory = activeDialogCategory;
+    }
+    this.lastActiveDockDialogId = activeId;
+
+    if (!this.activeDockCategory || !validCategoryIds.has(this.activeDockCategory)) {
+      this.activeDockCategory =
+        (activeDialogCategory && validCategoryIds.has(activeDialogCategory) ? activeDialogCategory : null) ||
+        categories[0]?.id ||
+        'Generic';
+    }
+
+    const isCategorized = this.dockCategorized;
+    const isRound = this.dockButtonStyle === 'round';
+    dockBar.classList.toggle('is-categorized', isCategorized);
+    dockBar.classList.toggle('is-uncategorized', !isCategorized);
+    dockBar.classList.toggle('view-labeled', !isRound);
+    dockBar.classList.toggle('view-round', isRound);
+    dockSlot?.classList.toggle('is-categorized', isCategorized);
+    dockSlot?.classList.toggle('view-labeled', !isRound);
+    dockSlot?.classList.toggle('view-round', isRound);
+    this.updateDockMenuStates();
+
+    const key = `${openDialogs.map((d) => d.id).join('|')}::${categories.map((c) => `${c.id}:${c.count}`).join(',')}`;
     if (dockBar.dataset.renderedKey === key) {
-      const buttons = dockBar.querySelectorAll<HTMLButtonElement>('.dock-tool-btn');
-      buttons.forEach((btn) => {
-        const isActive = btn.dataset.dialogId === activeId;
-        btn.classList.toggle('active', isActive);
-        btn.setAttribute('aria-selected', String(isActive));
-      });
+      this.syncDockToolbarState(dockBar, openDialogs, activeId, activeDialogCategory);
       return;
     }
 
     dockBar.innerHTML = '';
     const fragment = document.createDocumentFragment();
+
+    // 1. Header bar: Icon-only Category Tabs (shown when Categorized Dock is enabled)
+    const header = document.createElement('div');
+    header.className = 'dock-toolbar-header';
+
+    const categoryTabs = document.createElement('div');
+    categoryTabs.className = 'dock-category-tabs';
+    categoryTabs.setAttribute('role', 'tablist');
+    categoryTabs.setAttribute('focusgroup', 'tablist nomemory');
+    categoryTabs.setAttribute('aria-label', 'Tool categories');
+
+    const supportsFocusGroup = typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype;
+
+    for (const cat of categories) {
+      const isSelected = cat.id === this.activeDockCategory;
+      const hasActiveTool = cat.id === activeDialogCategory;
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = 'dock-category-tab';
+      tab.dataset.category = cat.id;
+      tab.dataset.toolCategory = cat.id;
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', String(isSelected));
+      tab.setAttribute('aria-label', cat.label);
+      tab.setAttribute('title', cat.label);
+      if (isSelected) {
+        tab.setAttribute('focusgroupstart', '');
+      }
+      if (!supportsFocusGroup) {
+        tab.tabIndex = isSelected ? 0 : -1;
+      }
+      tab.classList.toggle('has-active-tool', hasActiveTool);
+      tab.innerHTML = `<i class="app-icon" data-lucide="${cat.icon}"></i>`;
+      tab.addEventListener('click', () => {
+        this.setActiveDockCategory(cat.id);
+      });
+      categoryTabs.appendChild(tab);
+    }
+
+    // Horizontal wheel scroll convenience for desktop mouse users
+    categoryTabs.addEventListener(
+      'wheel',
+      (e: WheelEvent) => {
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && categoryTabs.scrollWidth > categoryTabs.clientWidth) {
+          e.preventDefault();
+          categoryTabs.scrollLeft += e.deltaY;
+        }
+      },
+      { passive: false }
+    );
+
+    // Roving-tabindex keyboard navigation fallback when native focusgroup is unsupported
+    if (!supportsFocusGroup) {
+      categoryTabs.addEventListener('keydown', (e: KeyboardEvent) => {
+        const tabs = Array.from(categoryTabs.querySelectorAll<HTMLButtonElement>('.dock-category-tab'));
+        if (tabs.length === 0) return;
+        const currentIndex = tabs.indexOf(document.activeElement as HTMLButtonElement);
+        if (currentIndex === -1) return;
+
+        let nextIndex = -1;
+        if (e.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') nextIndex = 0;
+        else if (e.key === 'End') nextIndex = tabs.length - 1;
+
+        if (nextIndex !== -1) {
+          e.preventDefault();
+          const nextTab = tabs[nextIndex];
+          nextTab.focus();
+          const nextCat = nextTab.dataset.category;
+          if (nextCat) this.setActiveDockCategory(nextCat);
+        }
+      });
+    }
+
+    const hoverInfo = document.createElement('div');
+    hoverInfo.className = 'dock-hover-info';
+    hoverInfo.setAttribute('aria-live', 'polite');
+    hoverInfo.innerHTML =
+      '<span class="dock-hover-category"></span>' +
+      '<span class="dock-hover-sep" aria-hidden="true">&middot;</span>' +
+      '<span class="dock-hover-label"></span>';
+
+    header.appendChild(categoryTabs);
+    fragment.appendChild(header);
+
+    // 2. Tools container (2-col labeled chips in categories mode; round category-tinted icon grid in icons mode)
+    const toolsGrid = document.createElement('div');
+    toolsGrid.className = 'dock-tools-grid';
+    toolsGrid.setAttribute('role', 'tablist');
+    toolsGrid.setAttribute('aria-label', 'Active Tools');
 
     for (const dialog of openDialogs) {
       const tool = this.app.getToolByDialogId(dialog.id);
@@ -227,25 +540,45 @@ export class WindowLayoutService {
         tool?.icon ||
         dialog.querySelector('.dialog-title [data-lucide]')?.getAttribute('data-lucide') ||
         'wrench';
+      const categoryId = this.getDialogCategory(dialog);
       const isActive = dialog.id === activeId;
 
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = isActive ? 'dock-tool-btn active' : 'dock-tool-btn';
       btn.dataset.dialogId = dialog.id;
+      btn.dataset.toolCategory = categoryId;
       btn.setAttribute('role', 'tab');
       btn.setAttribute('aria-selected', String(isActive));
       btn.setAttribute('aria-controls', dialog.id);
       btn.setAttribute('aria-label', label);
-      btn.setAttribute('title', label);
-      btn.setAttribute('data-tippy-placement', 'top');
       btn.draggable = true;
-      btn.innerHTML = `<i class="app-icon" data-lucide="${iconName}"></i>`;
+      btn.hidden = isCategorized && categoryId !== this.activeDockCategory;
+      btn.innerHTML = `<i class="app-icon" data-lucide="${iconName}"></i><span class="dock-tool-label">${label}</span>`;
 
       btn.addEventListener('click', () => {
         if (this.justFinishedDockDrag) return;
         this.activateDockTool(dialog.id);
       });
+
+      const showHoverInfo = () => {
+        if (this.dockButtonStyle !== 'round') return;
+        this.hoveredDockDialogId = dialog.id;
+        this.updateDockHoverInfo(dockBar, dialog.id, openDialogs, this.lastActiveDockDialogId);
+      };
+
+      const clearHoverInfo = () => {
+        if (this.dockButtonStyle !== 'round') return;
+        if (this.hoveredDockDialogId === dialog.id) {
+          this.hoveredDockDialogId = null;
+          this.updateDockHoverInfo(dockBar, null, openDialogs, this.lastActiveDockDialogId);
+        }
+      };
+
+      btn.addEventListener('mouseenter', showHoverInfo);
+      btn.addEventListener('focus', showHoverInfo);
+      btn.addEventListener('mouseleave', clearHoverInfo);
+      btn.addEventListener('blur', clearHoverInfo);
 
       btn.addEventListener('dragstart', (e: DragEvent) => {
         const isDock = this.app.layoutMode === 'dock' || document.body.classList.contains('layout-dock');
@@ -279,12 +612,44 @@ export class WindowLayoutService {
         }, 150);
       });
 
-      fragment.appendChild(btn);
+      toolsGrid.appendChild(btn);
     }
 
+    fragment.appendChild(hoverInfo);
+    fragment.appendChild(toolsGrid);
     dockBar.appendChild(fragment);
     dockBar.dataset.renderedKey = key;
-    this.app.refreshIcons();
+    this.updateDockHoverInfo(dockBar, this.hoveredDockDialogId, openDialogs, activeId);
+    this.app.refreshIcons(dockBar);
+  }
+
+  private syncDockToolbarState(
+    dockBar: HTMLElement,
+    openDialogs: HTMLElement[],
+    activeId: string,
+    activeDialogCategory: string | null
+  ): void {
+    const isCategorized = this.dockCategorized;
+    const supportsFocusGroup = typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype;
+
+    dockBar.querySelectorAll<HTMLButtonElement>('.dock-category-tab').forEach((tab) => {
+      const isSelected = tab.dataset.category === this.activeDockCategory;
+      tab.setAttribute('aria-selected', String(isSelected));
+      tab.toggleAttribute('focusgroupstart', isSelected);
+      tab.classList.toggle('has-active-tool', tab.dataset.category === activeDialogCategory);
+      if (!supportsFocusGroup) {
+        tab.tabIndex = isSelected ? 0 : -1;
+      }
+    });
+
+    dockBar.querySelectorAll<HTMLButtonElement>('.dock-tool-btn').forEach((btn) => {
+      const isActive = btn.dataset.dialogId === activeId;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-selected', String(isActive));
+      btn.hidden = isCategorized && btn.dataset.toolCategory !== this.activeDockCategory;
+    });
+
+    this.updateDockHoverInfo(dockBar, this.hoveredDockDialogId, openDialogs, activeId);
   }
 
   public clearDockDragIndicators(): void {
@@ -452,9 +817,8 @@ export class WindowLayoutService {
       this.setStackpanelDrawerCollapsed(false);
     }
 
-    this.toggleDialogMinimize(dialog, false);
     this.bringDialogToFront(dialog);
-    this.renderDockToolbar();
+    this.toggleDialogMinimize(dialog, false);
   }
 
   public toggleStackpanelDrawer(forceCollapsed?: boolean): void {
@@ -472,7 +836,10 @@ export class WindowLayoutService {
       }
     }
     this.updateStackpanelDrawerUI();
-    this.app.refreshIcons();
+    const toggleBtn = this.app.getElement('btnStackpanelDrawerToggle') || document.getElementById('btnStackpanelDrawerToggle');
+    if (toggleBtn) {
+      this.app.refreshIcons(toggleBtn);
+    }
   }
 
   public updateStackpanelDrawerUI(): void {
@@ -926,7 +1293,12 @@ export class WindowLayoutService {
     }
     const btnMin = dialog.querySelector('.btn-min') as HTMLElement | null;
     if (btnMin) {
-      btnMin.innerHTML = `<i class="app-icon" data-lucide="${minimized ? 'plus' : 'minus'}"></i>`;
+      const targetIcon = minimized ? 'plus' : 'minus';
+      if (btnMin.dataset.iconName !== targetIcon || !btnMin.querySelector('svg')) {
+        btnMin.dataset.iconName = targetIcon;
+        btnMin.innerHTML = `<i class="app-icon" data-lucide="${targetIcon}"></i>`;
+        this.app.refreshIcons(btnMin);
+      }
       btnMin.title = minimized ? 'Expand' : 'Minimize';
       if (minimized) {
         btnMin.blur();
@@ -965,7 +1337,7 @@ export class WindowLayoutService {
       tool?.onMinimize?.(this.app);
     } else {
       if (this.app.layoutMode === 'stackpanel' || this.app.layoutMode === 'dock') {
-        this.accordionMinimizeOthers(dialog);
+        this.accordionMinimizeOthers(dialog, true);
         if (this.app.isStackpanelDrawerCollapsed && dialog.closest('.stackpanel-sidebar')) {
           this.setStackpanelDrawerCollapsed(false);
         }
@@ -980,12 +1352,11 @@ export class WindowLayoutService {
       }
     }
 
-    this.app.refreshIcons();
     this.app.updatePanelButtonStates();
     this.saveDialogLayout();
   }
 
-  public accordionMinimizeOthers(activeDialog: HTMLElement): void {
+  public accordionMinimizeOthers(activeDialog: HTMLElement, skipSideEffects: boolean = false): void {
     const isSidebarPanel = activeDialog.closest('.stackpanel-sidebar') !== null;
     for (const id of this.app.dialogIds) {
       const other = this.app.getElement(id);
@@ -999,8 +1370,9 @@ export class WindowLayoutService {
         }
       }
     }
-    this.app.refreshIcons();
-    this.saveDialogLayout();
+    if (!skipSideEffects) {
+      this.saveDialogLayout();
+    }
   }
 
   public toggleDialog(id: string, forceOpen?: boolean): void {
@@ -1038,14 +1410,9 @@ export class WindowLayoutService {
 
     if (willOpen) {
       this.bringDialogToFront(dialog);
-      dialog.classList.remove('minimized');
-      const btnMin = dialog.querySelector('.btn-min') as HTMLElement | null;
-      if (btnMin) {
-        btnMin.innerHTML = '<i class="app-icon" data-lucide="minus"></i>';
-        btnMin.title = 'Minimize';
-      }
+      this.applyDialogMinimizedState(dialog, false);
       if (this.app.layoutMode === 'stackpanel' || this.app.layoutMode === 'dock') {
-        this.accordionMinimizeOthers(dialog);
+        this.accordionMinimizeOthers(dialog, true);
         if (this.app.isStackpanelDrawerCollapsed && dialog.closest('.stackpanel-sidebar')) {
           this.setStackpanelDrawerCollapsed(false);
         }
@@ -1076,7 +1443,6 @@ export class WindowLayoutService {
       }
     }
 
-    this.app.refreshIcons();
     this.app.updatePanelButtonStates();
     this.saveDialogLayout();
   }

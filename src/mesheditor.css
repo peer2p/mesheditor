@@ -1067,16 +1067,12 @@ body.layout-dock .stackpanel-sidebar .floating-dialog.active-focus,
   outline: none !important;
 }
 
-/* Dock Mode: Round Icon Bar & Single Active Panel */
+/* Dock Mode: Categorized Tabs + Compact Icon Bar & Single Active Panel */
 .dock-toolbar-slot {
   display: none;
   flex-shrink: 0;
   width: 100%;
-  max-height: 194px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb, rgba(255, 255, 255, 0.42)) var(--scrollbar-track, transparent);
+  overflow: visible;
   pointer-events: none;
 }
 
@@ -1121,11 +1117,11 @@ body.layout-dock .dock-toolbar-slot.is-empty,
   position: relative;
   width: 100%;
   flex-shrink: 0;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
-  padding: 10px;
+  padding: 8px 10px 10px;
   pointer-events: auto;
+  contain: layout style;
   background: color-mix(in srgb, var(--bg-dark) 88%, transparent);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -1144,12 +1140,165 @@ body.layout-dock .dock-toolbar.is-empty,
   display: none;
 }
 
+/* Dock Header: Icon-only Category Tabs (shown when Categorized Dock is enabled) */
+.dock-toolbar-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 75%, transparent);
+  min-height: 28px;
+}
+
+.dock-toolbar.is-uncategorized .dock-toolbar-header {
+  display: none;
+}
+
+.dock-category-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+}
+
+.dock-category-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.dock-category-tab {
+  position: relative;
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.dock-category-tab .app-icon {
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+}
+
+.dock-category-tab:hover,
+.dock-category-tab:focus-visible {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+}
+
+.dock-category-tab:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 55%, transparent);
+}
+
+.dock-category-tab[aria-selected='true'] {
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 16%, var(--bg-surface));
+}
+
+.dock-category-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 0;
+  border-block-end: 2px solid var(--accent-color);
+  border-radius: 2px;
+}
+
+.dock-category-tab.has-active-tool:not([aria-selected='true'])::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-color);
+  pointer-events: none;
+}
+
+.dock-hover-info {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.2;
+  overflow: hidden;
+  padding: 0 2px;
+}
+
+.dock-toolbar.view-round .dock-hover-info {
+  display: flex;
+}
+
+.dock-hover-category {
+  color: var(--accent-color);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.dock-hover-sep {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.dock-hover-label {
+  color: var(--text-primary);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dock-hover-info.is-hovering .dock-hover-label {
+  color: #ffffff;
+}
+
+/* Tools Container: Labeled Chips Grid vs Round Icon Buttons */
+.dock-tools-grid {
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb, rgba(255, 255, 255, 0.36)) transparent;
+}
+
+.dock-toolbar.view-labeled .dock-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  max-height: 168px;
+  padding: 2px 2px 2px 0;
+}
+
+.dock-toolbar.view-round .dock-tools-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-height: 196px;
+  padding: 6px 4px 8px;
+}
+
 .dock-tool-btn {
   position: relative;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1172,23 +1321,97 @@ body.layout-dock .dock-toolbar.is-empty,
     color 0.2s ease;
 }
 
-.dock-tool-btn .app-icon {
+.dock-tool-btn[hidden] {
+  display: none !important;
+}
+
+/* Labeled Button Style: 2-column chips */
+.dock-toolbar.view-labeled .dock-tool-btn {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  justify-content: flex-start;
+  gap: 7px;
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+  border-color: var(--border-color);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+.dock-toolbar.view-labeled .dock-tool-btn .app-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  pointer-events: none;
+  color: var(--accent-color);
+}
+
+.dock-toolbar.view-labeled .dock-tool-label {
+  display: block;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  pointer-events: none;
+}
+
+.dock-toolbar.view-labeled .dock-tool-btn:hover,
+.dock-toolbar.view-labeled .dock-tool-btn:focus-visible {
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--accent-color) 58%, transparent);
+  background: color-mix(in srgb, var(--accent-color) 14%, var(--bg-surface));
+  transform: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+
+.dock-toolbar.view-labeled .dock-tool-btn.active {
+  color: #ffffff;
+  border-color: color-mix(in srgb, var(--accent-hover) 85%, transparent);
+  background: linear-gradient(135deg, var(--accent-hover) 0%, var(--accent-active) 100%);
+  transform: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 2px 10px color-mix(in srgb, var(--accent-active) 45%, transparent);
+}
+
+.dock-toolbar.view-labeled .dock-tool-btn.active .app-icon {
+  color: #ffffff;
+}
+
+/* Round Icon Button Style: Compact circular buttons using unified accent color */
+.dock-toolbar.view-round .dock-tool-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border-color: var(--border-color);
+}
+
+.dock-toolbar.view-round .dock-tool-label {
+  display: none;
+}
+
+.dock-toolbar.view-round .dock-tool-btn .app-icon {
   width: 17px;
   height: 17px;
   pointer-events: none;
   transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.dock-tool-btn:hover,
-.dock-tool-btn:focus-visible {
+.dock-toolbar.view-round .dock-tool-btn:hover,
+.dock-toolbar.view-round .dock-tool-btn:focus-visible {
   color: var(--text-primary);
-  border-color: color-mix(in srgb, var(--accent-color) 60%, transparent);
+  border-color: color-mix(in srgb, var(--accent-color) 65%, transparent);
   background: radial-gradient(circle at 30% 24%, color-mix(in srgb, var(--accent-color) 28%, var(--bg-surface)), var(--bg-surface) 75%);
   transform: translateY(-2px) scale(1.07);
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--text-primary) 24%, transparent),
     0 6px 14px rgba(0, 0, 0, 0.28),
-    0 0 12px color-mix(in srgb, var(--accent-color) 24%, transparent);
+    0 0 12px color-mix(in srgb, var(--accent-color) 26%, transparent);
 }
 
 .dock-tool-btn:focus-visible {
@@ -1198,10 +1421,10 @@ body.layout-dock .dock-toolbar.is-empty,
 }
 
 .dock-tool-btn:active {
-  transform: scale(0.94);
+  transform: scale(0.96);
 }
 
-.dock-tool-btn.active {
+.dock-toolbar.view-round .dock-tool-btn.active {
   color: #ffffff;
   border-color: color-mix(in srgb, var(--accent-hover) 85%, transparent);
   background: radial-gradient(circle at 30% 24%, var(--accent-hover) 0%, var(--accent-active) 68%, color-mix(in srgb, var(--accent-active) 78%, #000000) 100%);
@@ -1212,8 +1435,22 @@ body.layout-dock .dock-toolbar.is-empty,
     0 5px 15px color-mix(in srgb, var(--accent-active) 55%, transparent);
 }
 
-.dock-tool-btn.active:hover {
+.dock-toolbar.view-round .dock-tool-btn.active:hover {
   transform: translateY(-2px) scale(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-tool-btn,
+  .dock-tool-btn .app-icon,
+  .dock-category-tab {
+    transition: none;
+  }
+
+  .dock-toolbar.view-round .dock-tool-btn:hover,
+  .dock-toolbar.view-round .dock-tool-btn.active,
+  .dock-toolbar.view-round .dock-tool-btn.active:hover {
+    transform: none;
+  }
 }
 
 .dock-tool-btn[draggable='true'] {
@@ -1554,13 +1791,17 @@ body.layout-dock #dialog-outliner .dialog-body,
   color: #fff;
 }
 
-/* Dat.GUI Overrides for child-friendly & modern aesthetic */
+/* Dat.GUI Overrides for sleek, unified dark editor aesthetic */
 .dialog-body .dg.main,
 .dialog-body .dg,
 .dialog-body .dg ul {
   width: 100% !important;
   margin-right: 0 !important;
   background: transparent !important;
+}
+
+.dialog-body .dg.main > ul {
+  padding: 3px 0 4px !important;
 }
 
 .dialog-body .dg {
@@ -1573,60 +1814,160 @@ body.layout-dock #dialog-outliner .dialog-body,
   display: none !important;
 }
 
+/* Remove all legacy dat.GUI colored left borders and folder indents */
+.dialog-body .dg li.folder,
+.dialog-body .dg .cr,
+.dialog-body .dg .cr.boolean,
+.dialog-body .dg .cr.number,
+.dialog-body .dg .cr.string,
+.dialog-body .dg .cr.color,
+.dialog-body .dg .cr.function {
+  border-left: none !important;
+}
+
+.dialog-body .dg li.folder {
+  padding: 0 !important;
+  margin-top: 2px !important;
+}
+
 .dialog-body .dg li:not(.folder) {
   background: transparent !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
-  height: 32px !important;
-  line-height: 32px !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 40%, transparent) !important;
+  height: 28px !important;
+  line-height: 28px !important;
   padding: 0 10px !important;
+  box-sizing: border-box !important;
+  transition: background-color 0.12s ease !important;
+}
+
+.dialog-body .dg li:not(.folder):last-child {
+  border-bottom: none !important;
+}
+
+.dialog-body .dg .cr:not(.function):hover {
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent) !important;
+}
+
+.dialog-body .dg .cr > div {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  width: 100% !important;
+  height: 100% !important;
 }
 
 .dialog-body .dg li.title {
-  background: rgba(255, 255, 255, 0.06) !important;
-  color: var(--accent-text, var(--accent-text-derived)) !important;
+  position: relative !important;
+  margin-left: 0 !important;
+  background-color: color-mix(in srgb, var(--text-primary) 4%, transparent) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b949e' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: 8px center !important;
+  background-size: 11px 11px !important;
+  color: var(--text-secondary) !important;
   font-weight: 600 !important;
-  font-size: 12px !important;
-  padding-left: 12px !important;
-  height: 28px !important;
-  line-height: 28px !important;
-  border-bottom: 1px solid var(--border-color) !important;
+  font-size: 10.5px !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.45px !important;
+  padding: 0 10px 0 24px !important;
+  height: 26px !important;
+  line-height: 26px !important;
+  border-top: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent) !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent) !important;
+  transition: background-color 0.15s ease, color 0.15s ease !important;
 }
 
-.dialog-body .dg .property-name {
-  font-size: 12px !important;
-  font-weight: 500 !important;
+.dialog-body .dg li.title:hover {
+  background-color: color-mix(in srgb, var(--text-primary) 7%, transparent) !important;
   color: var(--text-primary) !important;
 }
 
+.dialog-body .dg .closed li.title {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b949e' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E") !important;
+  border-bottom-color: transparent !important;
+}
+
+.dialog-body .dg .property-name {
+  float: none !important;
+  clear: none !important;
+  flex: 0 0 42% !important;
+  width: 42% !important;
+  min-width: 0 !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  line-height: 1.2 !important;
+  color: var(--text-secondary) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
 .dialog-body .dg .c {
-  line-height: 32px !important;
+  float: none !important;
+  flex: 1 1 58% !important;
+  width: 58% !important;
+  min-width: 0 !important;
+  height: 100% !important;
+  line-height: normal !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+
+.dialog-body .dg .c input[type='checkbox'] {
+  margin: 0 !important;
+  float: none !important;
 }
 
 .dialog-body .dg .cr:not(.color) input[type='text'],
 .dialog-body .dg select {
-  background: var(--bg-well) !important;
+  float: none !important;
+  margin: 0 !important;
+  width: 100% !important;
+  background: var(--bg-input) !important;
   border: 1px solid var(--border-color) !important;
-  border-radius: 4px !important;
+  border-radius: 5px !important;
   color: var(--text-primary) !important;
-  font-size: 12px !important;
-  padding: 4px 6px !important;
-  height: 24px !important;
+  font-size: 11px !important;
+  line-height: 1.2 !important;
+  padding: 2px 7px !important;
+  height: 22px !important;
+  box-sizing: border-box !important;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease !important;
+}
+
+.dialog-body .dg .cr.number input[type='text'] {
+  font-variant-numeric: tabular-nums !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-size: 10.5px !important;
+}
+
+.dialog-body .dg .cr:not(.color) input[type='text']:hover {
+  background: var(--bg-surface) !important;
+  border-color: color-mix(in srgb, var(--text-primary) 26%, transparent) !important;
 }
 
 .dialog-body .dg .cr.color input[type='text'] {
+  float: none !important;
+  margin: 0 !important;
+  width: 100% !important;
   border: 1px solid var(--border-color) !important;
-  border-radius: 4px !important;
-  font-size: 12px !important;
+  border-radius: 5px !important;
+  font-size: 10.5px !important;
   font-weight: 600 !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  text-align: center !important;
   padding: 2px 6px !important;
-  height: 24px !important;
-  margin-top: 4px !important;
+  height: 22px !important;
+  box-sizing: border-box !important;
   cursor: pointer !important;
 }
 
 .dialog-body .dg input[type='text']:focus,
 .dialog-body .dg select:focus {
   border-color: var(--accent-color) !important;
+  background: var(--bg-dark) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 22%, transparent) !important;
   outline: none !important;
 }
 
@@ -1659,7 +2000,7 @@ body.layout-dock #dialog-outliner .dialog-body,
 
 .dialog-body .dg .cr.color .selector {
   position: absolute !important;
-  top: 28px !important;
+  top: 26px !important;
   left: 0 !important;
   margin-left: 0 !important;
   margin-top: 0 !important;
@@ -1731,30 +2072,121 @@ body.layout-dock #dialog-outliner .dialog-body,
   pointer-events: none !important;
 }
 
+/* Sleek Slider Track with Comfortable Hit Target (Slider ~60% left, Input ~40% right) */
+.dialog-body .dg .has-slider .c {
+  gap: 6px !important;
+}
+
+.dialog-body .dg .has-slider .c > div:not(.slider) {
+  order: 2 !important;
+  flex: 4 1 0% !important;
+  min-width: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+}
+
+.dialog-body .dg .has-slider input[type='text'] {
+  flex: 1 1 auto !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  text-align: right !important;
+  padding: 2px 5px !important;
+}
+
 .dialog-body .dg .slider {
-  background: rgba(255, 255, 255, 0.1) !important;
-  height: 18px !important;
-  border-radius: 9px !important;
-  margin-top: 7px !important;
+  position: relative !important;
+  order: 1 !important;
+  float: none !important;
+  flex: 6 1 0% !important;
+  width: auto !important;
+  min-width: 0 !important;
+  height: 22px !important;
+  margin: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  cursor: ew-resize !important;
+  overflow: visible !important;
+}
+
+.dialog-body .dg .slider::before {
+  content: '' !important;
+  position: absolute !important;
+  left: 0 !important;
+  right: 0 !important;
+  top: 50% !important;
+  height: 5px !important;
+  transform: translateY(-50%) !important;
+  border-radius: 999px !important;
+  background: color-mix(in srgb, var(--text-primary) 12%, var(--bg-well)) !important;
+  border: 1px solid color-mix(in srgb, var(--border-color) 85%, transparent) !important;
+  pointer-events: none !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease !important;
+}
+
+.dialog-body .dg .slider:hover::before {
+  background: color-mix(in srgb, var(--text-primary) 18%, var(--bg-well)) !important;
+  border-color: color-mix(in srgb, var(--accent-color) 45%, transparent) !important;
 }
 
 .dialog-body .dg .slider-fg {
+  position: absolute !important;
+  left: 0 !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  height: 5px !important;
+  margin: 0 !important;
   background: var(--accent-color) !important;
-  border-radius: 9px !important;
+  border-radius: 999px !important;
+  pointer-events: none !important;
+  transition: background-color 0.12s ease !important;
 }
 
+.dialog-body .dg .slider:hover .slider-fg {
+  background: var(--accent-hover) !important;
+}
+
+/* Unified Button Style for dat.GUI Action Rows */
 .dialog-body .dg .cr.function {
-  border-left: 3px solid var(--accent-color) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: calc(100% - 20px) !important;
+  height: 26px !important;
+  line-height: 26px !important;
+  margin: 4px 10px !important;
+  padding: 0 10px !important;
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-color) !important;
+  border-radius: 5px !important;
+  cursor: pointer !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease !important;
 }
 
 .dialog-body .dg .cr.function:hover {
-  background: color-mix(in srgb, var(--accent-color) 15%, transparent) !important;
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-surface)) !important;
+  border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color)) !important;
+}
+
+.dialog-body .dg .cr.function:active {
+  transform: translateY(1px) !important;
+}
+
+.dialog-body .dg .cr.function > div {
+  justify-content: center !important;
 }
 
 .dialog-body .dg .cr.function .property-name {
+  flex: 1 1 auto !important;
   width: 100% !important;
   text-align: center !important;
-  font-weight: 600 !important;
+  font-weight: 500 !important;
+  font-size: 11px !important;
+  color: var(--text-primary) !important;
+}
+
+.dialog-body .dg .cr.function .c {
+  display: none !important;
 }
 
 /* dat.GUI Call to Action (CTA) Button Styling (Spawn at Origin & Pick & Place in 3D) */
@@ -1764,23 +2196,21 @@ body.layout-dock #dialog-outliner .dialog-body,
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  width: calc(100% - 16px) !important;
-  height: 34px !important;
-  line-height: 34px !important;
-  margin: 6px 8px !important;
+  width: calc(100% - 20px) !important;
+  height: 28px !important;
+  line-height: 28px !important;
+  margin: 4px 10px !important;
   padding: 0 12px !important;
   box-sizing: border-box !important;
   background: var(--accent-active) !important;
   color: #ffffff !important;
-  border: 1px solid var(--border-color) !important;
-  border-left: 1px solid var(--border-color) !important;
-  border-bottom: 1px solid var(--border-color) !important;
+  border: 1px solid color-mix(in srgb, var(--accent-color) 65%, transparent) !important;
   border-radius: 6px !important;
   font-weight: 600 !important;
-  font-size: 12px !important;
+  font-size: 11px !important;
   cursor: pointer !important;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3) !important;
-  transition: all 0.15s ease-in-out !important;
+  box-shadow: none !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease !important;
   text-shadow: none !important;
   user-select: none !important;
 }
@@ -1789,8 +2219,7 @@ body.layout-dock #dialog-outliner .dialog-body,
 .dialog-body .dg li.tool-btn.tool-btn-primary:hover,
 .dialog-body .dg .cr.function.tool-btn-primary:hover {
   background: color-mix(in srgb, var(--accent-active) 86%, #000000) !important;
-  border-color: rgba(255, 255, 255, 0.35) !important;
-  box-shadow: 0 0 12px color-mix(in srgb, var(--accent-active) 50%, transparent) !important;
+  border-color: color-mix(in srgb, var(--accent-hover) 80%, transparent) !important;
 }
 
 .dialog-body .dg li.tool-btn-primary:active,
@@ -1798,7 +2227,6 @@ body.layout-dock #dialog-outliner .dialog-body,
 .dialog-body .dg .cr.function.tool-btn-primary:active {
   background: color-mix(in srgb, var(--accent-active) 76%, #000000) !important;
   transform: translateY(1px) !important;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4) !important;
 }
 
 .dialog-body .dg li.tool-btn-primary > div,
@@ -1810,7 +2238,7 @@ body.layout-dock #dialog-outliner .dialog-body,
   text-align: center !important;
   color: #ffffff !important;
   font-weight: 600 !important;
-  font-size: 12px !important;
+  font-size: 11px !important;
   cursor: pointer !important;
   float: none !important;
 }
@@ -1825,9 +2253,9 @@ body.layout-dock #dialog-outliner .dialog-body,
   flex-direction: row !important;
   width: 100% !important;
   gap: 6px !important;
-  padding: 6px 10px !important;
+  padding: 5px 10px !important;
   box-sizing: border-box !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 40%, transparent) !important;
   list-style: none !important;
 }
 
@@ -1835,19 +2263,18 @@ body.layout-dock #dialog-outliner .dialog-body,
 .anim-btn-group .cr.function {
   flex: 1 1 0 !important;
   width: auto !important;
-  height: 32px !important;
-  line-height: 32px !important;
+  height: 26px !important;
+  line-height: 26px !important;
   margin: 0 !important;
-  padding: 0 !important;
-  border-left: none !important;
+  padding: 0 6px !important;
   border: 1px solid var(--border-color) !important;
-  border-radius: 6px !important;
-  background: rgba(255, 255, 255, 0.05) !important;
+  border-radius: 5px !important;
+  background: var(--bg-surface) !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
   cursor: pointer !important;
-  transition: all 0.15s ease !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease !important;
 }
 
 .anim-btn-group .cr.function:hover {
@@ -1863,12 +2290,28 @@ body.layout-dock #dialog-outliner .dialog-body,
   width: 100% !important;
   text-align: center !important;
   font-weight: 600 !important;
-  font-size: 12px !important;
-  line-height: 30px !important;
+  font-size: 11px !important;
+  line-height: 24px !important;
 }
 
 .anim-btn-group .cr.function div {
   width: 100% !important;
+}
+
+/* Collapsed folders must cleanly hide all child rows including function buttons */
+.dialog-body .dg .closed li:not(.title),
+.dialog-body .dg .closed li.cr.function,
+.dialog-body .dg .closed li.tool-btn-primary,
+.dialog-body .dg .closed ul li,
+.dialog-body .dg .closed ul li > * {
+  height: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 /* Outliner Tree Styles */
@@ -8501,6 +8944,13 @@ dialog#settingsModal[open] {
   animation: popIn 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
 
+dialog#settingsModal.tour-non-modal[open] {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  z-index: 2500;
+}
+
 dialog#settingsModal:modal {
   overscroll-behavior: contain;
 }
@@ -9631,6 +10081,15 @@ dialog#aiImagePreviewModal[open]:where(:not([data-closing]))::backdrop {
   pointer-events: none;
 }
 
+[data-tippy-root][popover] {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  overflow: visible;
+  inset: 0 auto auto 0;
+}
+
 .tippy-box {
   position: relative;
   background-color: var(--bg-dark);
@@ -10562,12 +11021,20 @@ dialog#helpModal.help-assistant-dialog::backdrop {
   transition: left 0.25s ease, top 0.25s ease, width 0.25s ease, height 0.25s ease;
 }
 
+.help-tour-spotlight[popover] {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
+  inset: auto;
+}
+
 dialog#helpTourPopover.help-tour-popover {
   position: fixed;
   inset: auto;
   margin: 0;
   padding: 0;
-  width: min(360px, calc(100vw - 24px));
+  width: min(390px, calc(100vw - 24px));
   background: linear-gradient(180deg, var(--bg-dark) 0%, var(--bg-primary) 100%);
   color: var(--text-primary);
   border: 1px solid color-mix(in srgb, var(--accent-color) 42%, transparent);
@@ -10677,13 +11144,15 @@ dialog#helpTourPopover.help-tour-popover:is(:popover-open, .\:popover-open, .is-
 
 .help-tour-dots {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  max-width: 185px;
 }
 
 .help-tour-dot {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   padding: 0;
   border: none;
   border-radius: 999px;
@@ -12341,3 +12810,90 @@ dialog#helpTourPopover.help-tour-popover:is(:popover-open, .\:popover-open, .is-
   text-align: left;
   padding: 0;
 }
+
+/* ============================================================================
+   Viewport Orientation Gizmo (Blender-style XYZ Axis Widget)
+   ============================================================================ */
+.viewport-orientation-gizmo {
+  position: absolute;
+  top: 64px;
+  left: 12px;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 14px;
+  contain: layout style paint;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  pointer-events: auto;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.viewport-orientation-gizmo:hover,
+.viewport-orientation-gizmo.is-dragging-position,
+.viewport-orientation-gizmo.is-orbiting {
+  background: color-mix(in srgb, var(--bg-dark, #0d1117) 48%, transparent);
+}
+
+.viewport-orientation-gizmo.is-dragging-position {
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4), 0 0 0 1px color-mix(in srgb, var(--accent-color, #3b82f6) 55%, transparent);
+}
+
+.viewport-gizmo-drag-handle {
+  width: 40px;
+  height: 14px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  opacity: 0.5;
+  background: color-mix(in srgb, var(--bg-surface, #161b22) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-color, rgba(255, 255, 255, 0.14)) 85%, transparent);
+  transition: opacity 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
+  touch-action: none;
+}
+
+.viewport-orientation-gizmo:hover .viewport-gizmo-drag-handle,
+.viewport-orientation-gizmo.is-dragging-position .viewport-gizmo-drag-handle {
+  opacity: 0.95;
+}
+
+.viewport-gizmo-drag-handle:hover {
+  background: color-mix(in srgb, var(--bg-surface, #161b22) 95%, transparent);
+  border-color: color-mix(in srgb, var(--accent-color, #3b82f6) 55%, transparent);
+}
+
+.viewport-orientation-gizmo.is-dragging-position .viewport-gizmo-drag-handle {
+  cursor: grabbing;
+}
+
+.viewport-gizmo-grip-dots {
+  display: grid;
+  grid-template-columns: repeat(3, 3px);
+  grid-template-rows: repeat(2, 3px);
+  gap: 2px 3px;
+}
+
+.viewport-gizmo-grip-dots span {
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: 50%;
+  background: var(--text-secondary, #8b949e);
+}
+
+.viewport-gizmo-canvas {
+  display: block;
+  border-radius: 50%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.viewport-orientation-gizmo.is-orbiting .viewport-gizmo-canvas {
+  cursor: grabbing;
+}
+

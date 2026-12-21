@@ -78,11 +78,11 @@ describe('Dock Layout Mode & Tippy.js Global Tooltips Integration Tests', () => 
     expect(dockButtons.length).toBe(openSidebarDialogs.length);
     expect(dockButtons.length).toBeGreaterThanOrEqual(3);
 
-    // Every button has an icon and tool label tooltip metadata
+    // Every button has an icon and accessible label without redundant hover tooltips
     for (const btn of dockButtons) {
       expect(btn.getAttribute('role')).toBe('tab');
       expect(btn.getAttribute('aria-label')).toBeTruthy();
-      expect(btn.getAttribute('title')).toBe(btn.getAttribute('aria-label'));
+      expect(btn.hasAttribute('title')).toBe(false);
       expect(btn.querySelector('.app-icon, svg')).not.toBeNull();
     }
 
@@ -309,31 +309,31 @@ describe('Dock Layout Mode & Tippy.js Global Tooltips Integration Tests', () => 
   it('keeps Tools menu and active category submenu open when toggling tools', () => {
     const btnTools = container.querySelector('#btnDropdownTools') as HTMLButtonElement;
     const menuTools = container.querySelector('#menuTools') as HTMLElement;
-    const creationTrigger = menuTools.querySelector('#btnToolCategory-Creation') as HTMLButtonElement;
-    const creationSubmenu = menuTools.querySelector('#menuToolsSubmenu-Creation') as HTMLElement;
-    const heightmapBtn = creationSubmenu.querySelector('#btnToggleHeightmapTool') as HTMLButtonElement;
-    const voxelBtn = creationSubmenu.querySelector('#btnToggleVoxelPainter') as HTMLButtonElement;
+    const generatorsTrigger = menuTools.querySelector('#btnToolCategory-Generators') as HTMLButtonElement;
+    const generatorsSubmenu = menuTools.querySelector('#menuToolsSubmenu-Generators') as HTMLElement;
+    const heightmapBtn = generatorsSubmenu.querySelector('#btnToggleHeightmapTool') as HTMLButtonElement;
+    const voxelBtn = generatorsSubmenu.querySelector('#btnToggleVoxelPainter') as HTMLButtonElement;
 
     btnTools.click();
     expect(menuTools.getAttribute('data-popover-open')).toBe('true');
 
-    creationTrigger.click();
-    expect(creationSubmenu.getAttribute('data-popover-open')).toBe('true');
+    generatorsTrigger.click();
+    expect(generatorsSubmenu.getAttribute('data-popover-open')).toBe('true');
 
-    // All tools start enabled by default; toggling disables them while keeping Tools menu and Creation submenu open
+    // All tools start enabled by default; toggling disables them while keeping Tools menu and Generators submenu open
     expect((container.querySelector('#dialog-heightmap') as HTMLElement).style.display).not.toBe('none');
     expect((container.querySelector('#dialog-voxel-painter') as HTMLElement).style.display).not.toBe('none');
 
-    // Toggle first tool — both Tools menu and Creation submenu stay open
+    // Toggle first tool — both Tools menu and Generators submenu stay open
     heightmapBtn.click();
     expect(menuTools.getAttribute('data-popover-open')).toBe('true');
-    expect(creationSubmenu.getAttribute('data-popover-open')).toBe('true');
+    expect(generatorsSubmenu.getAttribute('data-popover-open')).toBe('true');
     expect((container.querySelector('#dialog-heightmap') as HTMLElement).style.display).toBe('none');
 
     // Toggle second tool immediately without reopening the menu
     voxelBtn.click();
     expect(menuTools.getAttribute('data-popover-open')).toBe('true');
-    expect(creationSubmenu.getAttribute('data-popover-open')).toBe('true');
+    expect(generatorsSubmenu.getAttribute('data-popover-open')).toBe('true');
     expect((container.querySelector('#dialog-voxel-painter') as HTMLElement).style.display).toBe('none');
   });
 
@@ -370,5 +370,85 @@ describe('Dock Layout Mode & Tippy.js Global Tooltips Integration Tests', () => 
       manager.dispose();
       sandbox.remove();
     }
+  });
+
+  it('defaults Dock to Categorized Dock with Labeled Dock Buttons and supports View menu toggles for Uncategorized and Round Dock Buttons', () => {
+    app.setLayoutMode('dock');
+
+    const dockBar = container.querySelector('#dockToolBar') as HTMLElement;
+    const btnCategorized = container.querySelector('#btnDockCategorized') as HTMLButtonElement;
+    const btnLabeled = container.querySelector('#btnDockLabeledButtons') as HTMLButtonElement;
+    const btnRound = container.querySelector('#btnDockRoundButtons') as HTMLButtonElement;
+
+    expect(btnCategorized).not.toBeNull();
+    expect(btnLabeled).not.toBeNull();
+    expect(btnRound).not.toBeNull();
+    // Dock panel itself has no inline view-toggle buttons anymore
+    expect(dockBar.querySelector('.dock-view-toggle')).toBeNull();
+
+    // Default state: Categorized Dock + Labeled Dock Buttons
+    expect(dockBar.classList.contains('is-categorized')).toBe(true);
+    expect(dockBar.classList.contains('view-labeled')).toBe(true);
+    expect(btnCategorized.classList.contains('active')).toBe(true);
+    expect(btnLabeled.classList.contains('active')).toBe(true);
+    expect(btnRound.classList.contains('active')).toBe(false);
+
+    const catTabs = Array.from(dockBar.querySelectorAll<HTMLButtonElement>('.dock-category-tab'));
+    expect(catTabs.length).toBeGreaterThanOrEqual(5);
+    expect(catTabs[0].dataset.category).toBe('Creation');
+    expect(catTabs[1].dataset.category).toBe('Generators');
+    expect(catTabs.every((t) => Boolean(t.getAttribute('aria-label')) && Boolean(t.querySelector('.app-icon, svg')))).toBe(true);
+
+    // Switch category tab to Materials
+    const materialsTab = dockBar.querySelector<HTMLButtonElement>('.dock-category-tab[data-category="Materials"]')!;
+    materialsTab.click();
+    expect(materialsTab.getAttribute('aria-selected')).toBe('true');
+
+    const visibleLabeled = Array.from(dockBar.querySelectorAll<HTMLButtonElement>('.dock-tool-btn')).filter((b) => !b.hidden);
+    expect(visibleLabeled.length).toBeGreaterThan(0);
+    expect(visibleLabeled.every((b) => b.dataset.toolCategory === 'Materials')).toBe(true);
+
+    // Switch to Round Dock Buttons via View menu (still categorized)
+    btnRound.click();
+    expect(dockBar.classList.contains('view-round')).toBe(true);
+    expect(dockBar.classList.contains('view-labeled')).toBe(false);
+    expect(btnRound.classList.contains('active')).toBe(true);
+    expect(btnLabeled.classList.contains('active')).toBe(false);
+    expect(localStorage.getItem('mesheditor_dock_button_style')).toBe('round');
+
+    const visibleRoundCategorized = Array.from(dockBar.querySelectorAll<HTMLButtonElement>('.dock-tool-btn')).filter(
+      (b) => !b.hidden
+    );
+    expect(visibleRoundCategorized.length).toBeGreaterThan(0);
+    expect(visibleRoundCategorized.every((b) => b.dataset.toolCategory === 'Materials')).toBe(true);
+    // Round buttons in Categorized Dock mode suppress tooltips (hover info strip shows the label instead)
+    expect(visibleRoundCategorized.every((b) => !b.hasAttribute('title') && !b.hasAttribute('data-tippy-content'))).toBe(true);
+
+    // Hovering a round icon updates the instant hover info strip
+    const materialBtn = dockBar.querySelector<HTMLButtonElement>('.dock-tool-btn[data-dialog-id="dialog-material"]')!;
+    const hoverCategory = dockBar.querySelector<HTMLElement>('.dock-hover-category')!;
+    const hoverLabel = dockBar.querySelector<HTMLElement>('.dock-hover-label')!;
+    materialBtn.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+    expect(hoverCategory.textContent).toBe('Materials');
+    expect(hoverLabel.textContent).toBe(materialBtn.getAttribute('aria-label'));
+    materialBtn.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+
+    // Toggle Categorized Dock OFF via View menu -> classic uncategorized dock with all tools visible
+    btnCategorized.click();
+    expect(dockBar.classList.contains('is-uncategorized')).toBe(true);
+    expect(dockBar.classList.contains('is-categorized')).toBe(false);
+    expect(btnCategorized.classList.contains('active')).toBe(false);
+    expect(localStorage.getItem('mesheditor_dock_categorized')).toBe('false');
+
+    const allButtonsUncategorized = Array.from(dockBar.querySelectorAll<HTMLButtonElement>('.dock-tool-btn'));
+    expect(allButtonsUncategorized.every((b) => !b.hidden)).toBe(true);
+
+    // Switch back to Labeled Dock Buttons + Categorized Dock ON
+    btnLabeled.click();
+    btnCategorized.click();
+    expect(dockBar.classList.contains('view-labeled')).toBe(true);
+    expect(dockBar.classList.contains('is-categorized')).toBe(true);
+    expect(localStorage.getItem('mesheditor_dock_button_style')).toBe('labeled');
+    expect(localStorage.getItem('mesheditor_dock_categorized')).toBe('true');
   });
 });

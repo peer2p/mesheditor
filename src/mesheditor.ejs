@@ -67,7 +67,7 @@
         <!-- Actions Menu -->
         <div class="dropdown-wrapper" id="dropdownActions">
           <button class="tool-btn dropdown-toggle" id="btnDropdownActions" title="Actions Menu">
-            <span class="btn-icon"><i class="app-icon" data-lucide="sparkles"></i></span>
+            <span class="btn-icon"><i class="app-icon" data-lucide="zap"></i></span>
             <span class="btn-label">Actions</span>
             <span class="dropdown-arrow"><i class="app-icon arrow-icon" data-lucide="chevron-down"></i></span>
           </button>
@@ -199,11 +199,29 @@
               <span class="btn-icon"><i class="app-icon" data-lucide="panel-right"></i></span>
               <span class="btn-label">Stack</span>
             </button>
-            <button class="dropdown-item active" id="btnLayoutDock" title="Dock layout: compact round icon bar above a single active tool panel">
+            <button class="dropdown-item active" id="btnLayoutDock" title="Dock layout: tool bar above a single active tool panel">
               <span class="btn-icon"><i class="app-icon" data-lucide="dock"></i></span>
               <span class="btn-label">Dock</span>
             </button>
             <div class="dropdown-divider"></div>
+            <div class="dropdown-header-label">Dock Navigation</div>
+            <button class="dropdown-item active" id="btnDockCategorized" title="Group dock tools by category tabs">
+              <span class="btn-icon"><i class="app-icon" data-lucide="folder"></i></span>
+              <span class="btn-label">Categorized Dock</span>
+            </button>
+            <button class="dropdown-item active" id="btnDockLabeledButtons" title="Show labeled tool buttons in the dock">
+              <span class="btn-icon"><i class="app-icon" data-lucide="layout-list"></i></span>
+              <span class="btn-label">Labeled Dock Buttons</span>
+            </button>
+            <button class="dropdown-item" id="btnDockRoundButtons" title="Show compact round icon buttons in the dock">
+              <span class="btn-icon"><i class="app-icon" data-lucide="grip"></i></span>
+              <span class="btn-label">Round Dock Buttons</span>
+            </button>
+            <div class="dropdown-divider"></div>
+            <button class="dropdown-item active" id="btnToggleOrientationGizmo" title="Toggle 3D viewport orientation gizmo">
+              <span class="btn-icon"><i class="app-icon" data-lucide="compass"></i></span>
+              <span class="btn-label">Orientation Gizmo</span>
+            </button>
             <button class="dropdown-item" id="btnToggleFullscreen" title="Enter fullscreen mode">
               <span class="btn-icon"><i class="app-icon" data-lucide="maximize"></i></span>
               <span class="btn-label">Fullscreen</span>
@@ -466,7 +484,7 @@
       <!-- Right Sidebar Host (wraps Dock icon bar + Stackpanel dialog container) -->
       <div id="rightSidebarHost" class="right-sidebar-host">
         <div id="dockToolBarSlot" class="dock-toolbar-slot">
-          <div id="dockToolBar" class="dock-toolbar" role="tablist" aria-label="Active Tools Dock"></div>
+          <div id="dockToolBar" class="dock-toolbar is-categorized view-labeled" role="region" aria-label="Active Tools Dock"></div>
         </div>
         <!-- Floating HTML Dialog Containers for dat.GUI (wrapped for Stackpanel & Dock modes) -->
         <div id="stackpanelRightSidebar" class="stackpanel-sidebar">

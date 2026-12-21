@@ -74,6 +74,14 @@ export interface HelpTopicDefinition {
   sections: HelpSectionBlock[];
 }
 
+export interface HelpTourStepPrepare {
+  openSettingsTab?: 'editing' | 'ai';
+  openExportDialog?: boolean;
+  activateDialogId?: string;
+  selectDockCategory?: string;
+  scrollTargetIntoView?: boolean;
+}
+
 export interface HelpTourStep {
   id: string;
   title: string;
@@ -85,6 +93,7 @@ export interface HelpTourStep {
   description: string;
   tip: string;
   action?: HelpActionButton;
+  prepare?: HelpTourStepPrepare;
 }
 
 export const HELP_ASSISTANT_STORAGE_KEY = 'mesheditor_help_assistant_seen';
@@ -92,75 +101,325 @@ export const HELP_ASSISTANT_STORAGE_KEY = 'mesheditor_help_assistant_seen';
 export const HELP_TOUR_STEPS: HelpTourStep[] = [
   {
     id: 'canvas',
-    title: 'Your 3D Workspace (The Stage)',
-    badge: '1 of 6 • Viewport',
+    title: 'Welcome to Your 3D Workspace',
+    badge: '1 of 23 • Viewport',
     icon: 'box',
     targetSelector: '#renderCanvas',
     placement: 'center',
     description:
-      'This large area is your 3D stage. Hold Right-Click and drag to spin around your model, scroll the wheel to zoom in or out, and use W A S D keys to fly closer.',
-    tip: 'On a phone or tablet, drag with 1 finger to look around and pinch with 2 fingers to zoom.',
+      'This is your interactive 3D stage. Hold Right-Click and drag to orbit around your scene, scroll the wheel to zoom, and use W A S D keys to fly smoothly through the viewport.',
+    tip: 'On touch devices, drag with 1 finger to orbit and pinch with 2 fingers to zoom.',
   },
   {
-    id: 'toolbar-menus',
-    title: 'File, Actions, Tools & View',
-    badge: '2 of 6 • Top Menu',
-    icon: 'folder-open',
+    id: 'menu-file',
+    title: 'File Menu',
+    badge: '2 of 23 • Top Bar',
+    icon: 'folder',
     targetSelector: '#dropdownFile',
     fallbackSelector: '#top-toolbar',
     placement: 'bottom',
     description:
-      'Open or drag-and-drop 3D files from File, combine or split objects in Actions, pick specialized workshops under Tools, and switch panel layouts under View.',
-    tip: 'You can also drag any .glb, .obj, .stl, or .dae file straight from your desktop onto the 3D window!',
+      'Start a New Scene, Open or Import 3D files (GLB, glTF, OBJ, STL, PLY, FBX, DAE, .babylon, Gaussian Splats), Save your full .babylon project, or open the Export 3D Model dialog.',
+    tip: 'You can also drag and drop 3D files or reference textures directly onto the viewport.',
   },
   {
-    id: 'gizmos',
-    title: 'Move, Rotate, Resize & Bounds',
-    badge: '3 of 6 • Transform Arrows',
+    id: 'menu-actions',
+    title: 'Actions Menu',
+    badge: '3 of 23 • Top Bar',
+    icon: 'zap',
+    targetSelector: '#dropdownActions',
+    fallbackSelector: '#top-toolbar',
+    placement: 'bottom',
+    description:
+      'Quick scene and mesh commands: Focus Selection (F), Center Pivot, Separate Loose Parts, Merge Meshes, Optimize Mesh & Textures, Group/Ungroup, Copy/Paste/Duplicate/Delete, Ground Grid, Auto-Rotate, and Capture Screenshot.',
+    tip: 'Press F anytime to frame the selected mesh, or Del to delete it.',
+  },
+  {
+    id: 'menu-tools',
+    title: 'Tools Menu',
+    badge: '4 of 23 • Top Bar',
+    icon: 'wrench',
+    targetSelector: '#dropdownTools',
+    fallbackSelector: '#top-toolbar',
+    placement: 'bottom',
+    description:
+      'Enable or hide any of the 27 specialized 3D studios, organized into Generic, Materials, Creation, Generators, Characters, and Animation submenus.',
+    tip: 'You can toggle multiple tools in a row—the Tools menu stays open until you click outside or press Esc.',
+  },
+  {
+    id: 'menu-view',
+    title: 'View Menu & Tool Layouts',
+    badge: '5 of 23 • Top Bar',
+    icon: 'eye',
+    targetSelector: '#dropdownView',
+    fallbackSelector: '#top-toolbar',
+    placement: 'bottom',
+    description:
+      'Choose how your tool panels are displayed: Float (free windows), Stack (vertical sidebar), or Dock (single active panel). Under Dock Navigation, toggle Categorized Dock vs. uncategorized drag-and-drop order, and switch between Labeled Dock Buttons and Round Dock Buttons.',
+    tip: 'Uncategorized Dock lets you drag tool buttons into your own custom order—or drag a button out of the dock to disable it.',
+  },
+  {
+    id: 'undo-gizmos',
+    title: 'Undo, Redo & 3D Transform Gizmos',
+    badge: '6 of 23 • Top Bar',
     icon: 'move',
     targetSelector: '.gizmo-group',
+    fallbackSelector: '.history-group',
     placement: 'bottom',
     description:
-      'Click any 3D object to show colored handles. Use these four buttons (or press M, E, R, B) to slide objects, turn them, stretch them, or resize by their outer box.',
-    tip: 'Hold Cmd (Mac) or Ctrl (Windows/Linux) while dragging to snap neatly to grid steps or 5° angles.',
+      'Step backward or forward with Undo/Redo (Cmd/Ctrl+Z), and switch 3D handles between Move (M), Rotate (E), Scale (R), and Bounding Box (B) when an object is selected.',
+    tip: 'Hold Cmd (Mac) or Ctrl (Windows/Linux) while dragging a gizmo to snap cleanly to grid steps or angles.',
   },
   {
-    id: 'tools-menu',
-    title: 'All 3D Workshops Live Here',
-    badge: '4 of 6 • Tools Menu',
-    icon: 'wrench',
-    targetSelector: '#btnDropdownTools',
+    id: 'scene-name',
+    title: 'Scene Name (Save & Export Filename)',
+    badge: '7 of 23 • Top Bar',
+    icon: 'file-box',
+    targetSelector: '#toolbarDocTitle',
+    fallbackSelector: '#btnSceneNameDisplay',
     placement: 'bottom',
     description:
-      'Instead of crowding your screen, specialized studios—like Create Mesh, Voxel Painter, Sculpting, AI Mesh Agent, and Compress Model—are neatly organized inside Tools.',
-    tip: 'Every floating tool dialog also has its own "?" button in its title bar for quick tool-specific tips.',
+      'Click the scene name to rename your project inline. This name is automatically used as the default filename whenever you save a .babylon project, export a 3D model, or capture a screenshot.',
+    tip: 'A glowing dot next to the name reminds you when there are unsaved changes in your scene.',
   },
   {
-    id: 'panels-outliner',
-    title: 'Scene Layers & Active Tool Panels',
-    badge: '5 of 6 • Sidebars',
+    id: 'outliner',
+    title: 'Scene Objects (Outliner)',
+    badge: '8 of 23 • Left Sidebar',
     icon: 'list-tree',
     targetSelector: '#dialog-outliner',
-    fallbackSelector: '#rightSidebarHost',
+    fallbackSelector: '#renderCanvas',
     placement: 'right',
     description:
-      'Scene Objects on the left works just like layers in a photo editor—click any item to select, hide, or group it. Your open tool panels dock cleanly on the right side.',
-    tip: 'Lost an object off-screen? Select it in Scene Objects and press F to zoom straight to it.',
+      'Scene Objects lists every mesh, group, and rig in your scene like layers. Filter by name, click to select, toggle visibility, frame an object, or delete items cleanly.',
+    tip: 'Hold Shift or Cmd/Ctrl to multi-select meshes for grouping, merging, or selective export.',
   },
   {
-    id: 'ai-and-help',
-    title: 'Optional AI Assistant & Settings',
-    badge: '6 of 6 • Help & AI',
-    icon: 'bot',
-    targetSelector: '#btnSettings',
-    fallbackSelector: '#btnHelp',
+    id: 'settings-editing',
+    title: 'Settings: Editing Tab',
+    badge: '9 of 23 • Settings',
+    icon: 'sliders-horizontal',
+    targetSelector: '#settingsTabBtnEditing',
+    fallbackSelector: '#settingsModal',
     placement: 'bottom',
     description:
-      'Click the gear icon anytime to adjust grid snapping or connect an AI provider (free local models or cloud APIs like Claude, Gemini, or OpenAI). Click "?" anytime to reopen this Help Assistant.',
-    tip: 'You do not need AI to use Mesh Editor—every modeling, painting, converting, and compression tool works 100% locally in your browser.',
+      'The Editing tab lets you customize your Ground Grid, Navigation & Snapping (grid size, angle snap, camera fly speed), Selection & Highlight Colors, Default Scene Background, and UI Theme.',
+    tip: 'You can open Settings anytime from the gear icon in the top-right corner.',
+    prepare: {
+      openSettingsTab: 'editing',
+    },
+  },
+  {
+    id: 'settings-ai-provider',
+    title: 'Settings: AI Tab & LLM Provider',
+    badge: '10 of 23 • AI Settings',
+    icon: 'cpu',
+    targetSelector: '#aiProviderPresetSelect',
+    fallbackSelector: '#settingsTabBtnAI',
+    placement: 'right',
+    description:
+      'Switch to the AI tab to connect an LLM provider. Pick a preset for local runtimes (Ollama, LM Studio, oMLX) or cloud APIs (Gemini, Claude, OpenAI, OpenRouter), then configure your endpoint URL, API key, model, and temperature.',
+    tip: 'Local endpoints need no API key—use the Test button right beside the endpoint to verify your connection.',
+    prepare: {
+      openSettingsTab: 'ai',
+      scrollTargetIntoView: true,
+    },
+  },
+  {
+    id: 'settings-ai-pipelines',
+    title: 'AI Pipelines, Prompt Suffix & Budgets',
+    badge: '11 of 23 • AI Settings',
+    icon: 'wand-2',
+    targetSelector: '#aiPipelineCards',
+    fallbackSelector: '#aiPromptSuffixInput',
+    placement: 'right',
+    description:
+      'Choose a 3D Pipeline preset (Script-First, Neural-First, or Hybrid), enable Agent Skills, set a Global Prompt Suffix to enforce a consistent art style across prompts, and tune Mesh Generation Budgets (max polygons, max iterations, auto textures, visual critique, and Z-fighting checks).',
+    tip: 'A short Global Prompt Suffix like "clean stylized low-poly game asset" keeps all generated props cohesive.',
+    prepare: {
+      openSettingsTab: 'ai',
+      scrollTargetIntoView: true,
+    },
+  },
+  {
+    id: 'settings-ai-external',
+    title: 'External Neural 3D & Image Generators',
+    badge: '12 of 23 • AI Settings',
+    icon: 'boxes',
+    targetSelector: '#aiNeural3DProvidersList',
+    fallbackSelector: '#aiImageGenEnabled',
+    placement: 'right',
+    description:
+      'Optionally connect External Neural 3D Generators (TRELLIS, Hunyuan3D, Hi3D) for direct image/text-to-3D mesh synthesis, plus an External Image Generator for AI-created PBR textures.',
+    tip: 'External generators are 100% optional—Mesh Editor works great with an LLM alone or completely offline without AI.',
+    prepare: {
+      openSettingsTab: 'ai',
+      scrollTargetIntoView: true,
+    },
+  },
+  {
+    id: 'ai-mesh-agent',
+    title: 'AI Mesh Agent',
+    badge: '13 of 23 • AI Studio',
+    icon: 'bot',
+    targetSelector: '#dialog-ai-agent',
+    fallbackSelector: '#rightSidebarHost',
+    placement: 'left',
+    description:
+      'Once your AI provider is configured in Settings, use AI Mesh Agent to build scenes from text prompts, attach reference images, or select an existing mesh and ask the AI to refine, re-proportion, or texture it.',
+    tip: 'Use Up/Down arrow keys in the prompt box to recall previous prompts, or paste reference images with Cmd/Ctrl+V.',
+    prepare: {
+      activateDialogId: 'dialog-ai-agent',
+    },
+  },
+  {
+    id: 'create-mesh',
+    title: 'Create Mesh (Build Manually)',
+    badge: '14 of 23 • First Mesh',
+    icon: 'box',
+    targetSelector: '#dialog-create-primitive',
+    fallbackSelector: '#rightSidebarHost',
+    placement: 'left',
+    description:
+      'Want to build your first 3D model yourself without AI? Create Mesh lets you spawn boxes, spheres, cylinders, cones, toruses, planes, and custom primitives with exact dimensions and subdivisions.',
+    tip: 'Combine simple primitives with Move/Rotate/Scale gizmos and CSG booleans to block out complex assets in minutes.',
+    prepare: {
+      activateDialogId: 'dialog-create-primitive',
+    },
+  },
+  {
+    id: 'cat-creation',
+    title: 'Category: Creation',
+    badge: '15 of 23 • Tool Categories',
+    icon: 'shapes',
+    targetSelector: '.dock-category-tab[data-category="Creation"]',
+    fallbackSelector: '#dockToolBar',
+    placement: 'left',
+    description:
+      'Creation holds your core 3D modeling tools: AI Mesh Agent, Create Mesh, Facet & Vertex Editor, Figure Sculpt & Retopo, Constructive Solid Geometry (CSG), and Gaussian Splatting.',
+    tip: 'Click any icon in the category strip at the top of the dock to browse that category without losing your open panel.',
+    prepare: {
+      selectDockCategory: 'Creation',
+    },
+  },
+  {
+    id: 'cat-generators',
+    title: 'Category: Generators',
+    badge: '16 of 23 • Tool Categories',
+    icon: 'hammer',
+    targetSelector: '.dock-category-tab[data-category="Generators"]',
+    fallbackSelector: '#dockToolBar',
+    placement: 'left',
+    description:
+      'Generators groups specialized geometry builders and capture tools: Voxel Painter, Heightmap Terrain, Path Extrusion, Node Graph (NGE / NME), MiniCAD Studio, 3D Text, and Photogrammetry (Multi-View).',
+    tip: 'Try Voxel Painter for stylized block art, Path Extrusion for pipes/arches, or Heightmap Terrain for landscapes.',
+    prepare: {
+      selectDockCategory: 'Generators',
+    },
+  },
+  {
+    id: 'cat-materials',
+    title: 'Category: Materials',
+    badge: '17 of 23 • Tool Categories',
+    icon: 'palette',
+    targetSelector: '.dock-category-tab[data-category="Materials"]',
+    fallbackSelector: '#dockToolBar',
+    placement: 'left',
+    description:
+      'Materials covers surface lookdev and texturing: Material & Texture, UV Unwrap & Texel Density, Normal & AO Baker, 3D Texture Painter, Decal Painter, AI Texture Generator, and AI Shader Studio.',
+    tip: 'Run UV Unwrap before 3D Texture Painting or Normal/AO Baking for crisp, distortion-free textures.',
+    prepare: {
+      selectDockCategory: 'Materials',
+    },
+  },
+  {
+    id: 'cat-animation',
+    title: 'Category: Animation',
+    badge: '18 of 23 • Tool Categories',
+    icon: 'film',
+    targetSelector: '.dock-category-tab[data-category="Animation"]',
+    fallbackSelector: '#dockToolBar',
+    placement: 'left',
+    description:
+      'Animation includes Animation Player (preview & inspect imported clips) and Keyframe Animator (timeline scrubbing, easing curves, 1-click motion presets, AI prompt-to-motion, and GLB clip baking).',
+    tip: 'Bake your Keyframe Animator clip before exporting to GLB so animations play in any 3D engine.',
+    prepare: {
+      selectDockCategory: 'Animation',
+    },
+  },
+  {
+    id: 'cat-characters',
+    title: 'Category: Characters',
+    badge: '19 of 23 • Tool Categories',
+    icon: 'user',
+    targetSelector: '.dock-category-tab[data-category="Characters"]',
+    fallbackSelector: '#dockToolBar',
+    placement: 'left',
+    description:
+      'Characters brings together Rigging & Weight Paint (build skeletons and refine skin weights) and Character Animation (apply and tune walk, idle, and action clips on rigged characters).',
+    tip: 'Rig your character mesh first, then switch directly to Character Animation to test poses and loops.',
+    prepare: {
+      selectDockCategory: 'Characters',
+    },
+  },
+  {
+    id: 'cat-generic',
+    title: 'Category: Scene & Properties',
+    badge: '20 of 23 • Tool Categories',
+    icon: 'layers',
+    targetSelector: '.dock-category-tab[data-category="Generic"]',
+    fallbackSelector: '#dockToolBar',
+    placement: 'left',
+    description:
+      'Generic contains Mesh Properties (exact numeric position, rotation, scale, pivot, and triangle stats) and Scene & Environment (lighting, skybox, shadows, and ambient reflections).',
+    tip: 'Use Mesh Properties whenever you need exact numeric dimensions or want to inspect polygon counts.',
+    prepare: {
+      selectDockCategory: 'Generic',
+    },
+  },
+  {
+    id: 'tool-help-button',
+    title: 'Built-In Help on Every Tool (?)',
+    badge: '21 of 23 • Tool Guides',
+    icon: 'help-circle',
+    targetSelector: '#dialog-create-primitive .dialog-btn.btn-help',
+    fallbackSelector: '.dialog-btn.btn-help',
+    placement: 'left',
+    description:
+      'Every single tool dialog has its own "?" help button right in its title bar. Click it anytime for a focused guide explaining that tool’s controls, mouse shortcuts, and workflow tips.',
+    tip: 'You never have to guess how a specialized tool works—its built-in manual is always one click away.',
+    prepare: {
+      activateDialogId: 'dialog-create-primitive',
+    },
+  },
+  {
+    id: 'export-dialog',
+    title: 'Export 3D Model Dialog',
+    badge: '22 of 23 • Export',
+    icon: 'download',
+    targetSelector: '#exportModal .export-modal-content',
+    fallbackSelector: '#exportModal',
+    placement: 'right',
+    description:
+      'Export your work in one place: Filename (pre-filled from your Scene Name), Format (GLB recommended all-in-one binary, glTF JSON+bin, OBJ universal geometry, or STL for 3D printing), Scope (entire scene or selected objects only), and Optimization & Compression (weld/clean geometry, Draco compression, polygon decimation, and WebP texture optimization).',
+    tip: 'For web and game engines, GLB + Draco Balanced + WebP 1024px often shrinks file size by 70–90% with virtually identical visuals.',
+    prepare: {
+      openExportDialog: true,
+    },
+  },
+  {
+    id: 'happy-modelling',
+    title: 'Happy Modelling!',
+    badge: '23 of 23 • Ready to Create',
+    icon: 'sparkles',
+    targetSelector: '#renderCanvas',
+    placement: 'center',
+    description:
+      'You are all set! Model choice hints if you use AI: Cloud reasoning/coding LLMs (like Gemini Pro, Claude Sonnet, or GPT-4o/o3) deliver the cleanest multi-part 3D geometry. For free local AI (Ollama/LM Studio), prefer coding-focused 14B+ models (e.g. Qwen 2.5 Coder) with 32K+ context. Pair Script-First LLMs for hard-surface/architecture with External Neural 3D (TRELLIS/Hunyuan3D) for organic characters and sculptures.',
+    tip: 'Click "?" in the top bar anytime to reopen the Help Assistant or replay this tour. Happy Modelling!',
     action: {
       action: 'open-ai-settings',
-      label: 'Open AI Settings',
+      label: 'Configure AI Settings',
       icon: 'settings',
       variant: 'secondary',
     },

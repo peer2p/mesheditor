@@ -96,6 +96,17 @@ export const AI_QUICK_PROMPTS: AIQuickPrompt[] = [
     image: 'promptImages/mario_tpose.png',
   },
   {
+    id: 'rigged_sports_captain',
+    title: 'Rigged Sports Captain',
+    technique: 'character_rigged',
+    tag: 'Rigged',
+    category: 'Characters & Creatures',
+    description: 'Stylized athletic captain in T-pose with armored jersey, cleats & full humanoid rig',
+    prompt:
+      'Create this stylized cartoon sports captain character in a clean T-pose matching the reference image—featuring swept-back auburn hair, an expressive confident grin, dark teal jersey with a white chess rook chest emblem, mint-green hexagonal shoulder pads, yellow captain armband ("C"), fingerless gloves, shin guards, and athletic cleats—and include a full humanoid rig with clean skin weights ready for animation.',
+    image: 'promptImages/sports_captain_tpose.jpg',
+  },
+  {
     id: 'baby_dragon',
     title: 'Cute Baby Dragon',
     technique: 'creature',

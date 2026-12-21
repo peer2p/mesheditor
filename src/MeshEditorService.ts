@@ -10494,6 +10494,10 @@ export class MeshEditorService {
     return next;
   }
 
+  public getOrbitPivotTarget(): Vector3 {
+    return this.resolveViewportRotationTarget();
+  }
+
   private resolveViewportRotationTarget(): Vector3 {
     const collectTargetMeshes = (): AbstractMesh[] => {
       const result: AbstractMesh[] = [];

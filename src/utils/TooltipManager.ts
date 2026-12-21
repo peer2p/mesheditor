@@ -130,7 +130,11 @@ export class TooltipManager {
 
         instance.setContent(content);
       },
+      onMount: (instance: Instance) => {
+        this.promotePopperToTopLayer(instance);
+      },
       onHidden: (instance: Instance) => {
+        this.demotePopperFromTopLayer(instance);
         const ref = instance.reference as HTMLElement;
         if (ref && this.stashedElements.has(ref)) {
           // Restore native title if pointer is no longer over the element
@@ -142,6 +146,44 @@ export class TooltipManager {
         }
       },
     });
+  }
+
+  private promotePopperToTopLayer(instance: Instance): void {
+    if (typeof HTMLElement === 'undefined' || !Object.hasOwn(HTMLElement.prototype, 'popover')) return;
+    const ref = instance.reference as HTMLElement | null;
+    if (!ref || typeof ref.closest !== 'function' || !ref.closest('[popover], dialog[open]')) return;
+
+    const popper = instance.popper as HTMLElement & {
+      showPopover?: () => void;
+      hidePopover?: () => void;
+    };
+    if (!popper || !popper.isConnected) return;
+
+    try {
+      popper.setAttribute('popover', 'manual');
+      if (typeof popper.matches === 'function' && popper.matches(':popover-open')) {
+        popper.hidePopover?.();
+      }
+      popper.showPopover?.();
+    } catch {
+      // Ignore environments without full native Popover API support
+    }
+  }
+
+  private demotePopperFromTopLayer(instance: Instance): void {
+    const popper = instance.popper as HTMLElement & {
+      hidePopover?: () => void;
+    };
+    if (!popper || !popper.hasAttribute('popover')) return;
+
+    try {
+      if (typeof popper.matches === 'function' && popper.matches(':popover-open')) {
+        popper.hidePopover?.();
+      }
+    } catch {
+      // Ignore
+    }
+    popper.removeAttribute('popover');
   }
 
   private shouldManageElement(el: HTMLElement): boolean {

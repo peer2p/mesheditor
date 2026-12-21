@@ -56,6 +56,7 @@ import { GaussianSplatUIService } from './splatting/GaussianSplatUIService';
 import { VoxelPainterUIService } from './voxel/VoxelPainterUIService';
 import { PathExtrusionUIService } from './pathExtrusion/PathExtrusionUIService';
 import { MiniCadUIService } from './minicad/MiniCadUIService';
+import { ViewportOrientationGizmo } from './components/ViewportOrientationGizmo';
 
 export { DEFAULT_MESH_EDITOR_SETTINGS, MeshEditorSettings, MeshEditorUITheme, SETTINGS_STORAGE_KEY };
 
@@ -118,6 +119,7 @@ export class MeshEditorApp {
   public rootContainer: HTMLElement;
   public canvas: HTMLCanvasElement;
   public service: MeshEditorService;
+  public orientationGizmo: ViewportOrientationGizmo | null = null;
   public pluginManager: PluginManager;
   public adapter: MeshEditorPlatformAdapter;
 
@@ -514,6 +516,7 @@ export class MeshEditorApp {
         ? rawSavedLayout
         : 'dock');
     this.setLayoutMode(savedLayoutMode, false);
+    this.initOrientationGizmo();
     this.refreshIcons();
 
     // Initialize global Tippy.js tooltips across the editor root container
@@ -657,6 +660,8 @@ export class MeshEditorApp {
     }
     this.toolsMenu.dispose();
     this.helpModals.dispose();
+    this.orientationGizmo?.dispose();
+    this.orientationGizmo = null;
     this.tooltipManager?.dispose();
     this.tooltipManager = null;
     this.aiAgentUI.dispose();
@@ -871,6 +876,17 @@ export class MeshEditorApp {
       this.setLayoutMode('dock');
     });
 
+    // Dock Navigation options (Categorized Dock, Labeled Dock Buttons, Round Dock Buttons)
+    this.getElement('btnDockCategorized')?.addEventListener('click', () => {
+      this.windowLayout.toggleDockCategorized();
+    });
+    this.getElement('btnDockLabeledButtons')?.addEventListener('click', () => {
+      this.windowLayout.setDockButtonStyle('labeled');
+    });
+    this.getElement('btnDockRoundButtons')?.addEventListener('click', () => {
+      this.windowLayout.setDockButtonStyle('round');
+    });
+
     // Stackpanel Drawer Toggle
     try {
       this.isStackpanelDrawerCollapsed = localStorage.getItem('mesheditor_stackpanel_drawer_collapsed') === 'true';
@@ -879,6 +895,11 @@ export class MeshEditorApp {
     }
     this.getElement('btnStackpanelDrawerToggle')?.addEventListener('click', () => {
       this.toggleStackpanelDrawer();
+    });
+
+    // Viewport Orientation Gizmo toggle
+    this.getElement('btnToggleOrientationGizmo')?.addEventListener('click', () => {
+      this.toggleOrientationGizmo();
     });
 
     // Fullscreen toggle
@@ -1168,6 +1189,44 @@ export class MeshEditorApp {
 
   public setLayoutMode(mode: LayoutMode, save: boolean = true): void {
     this.windowLayout.setLayoutMode(mode, save);
+    this.orientationGizmo?.updatePosition();
+  }
+
+  private initOrientationGizmo(): void {
+    if (!this.rootContainer || !this.service?.scene) return;
+    this.orientationGizmo = new ViewportOrientationGizmo({
+      container: this.rootContainer,
+      scene: this.service.scene,
+      getCamera: () => this.service.camera,
+      getOrbitTarget: () => this.service.getOrbitPivotTarget(),
+      getDockPanelElement: () =>
+        this.getElement<HTMLElement>('rightSidebarHost') ||
+        this.getElement<HTMLElement>('stackpanelRightSidebar'),
+      getTopToolbarElement: () => this.getElement<HTMLElement>('top-toolbar'),
+      onVisibilityChanged: () => this.updateOrientationGizmoMenuState(),
+    });
+    this.updateOrientationGizmoMenuState();
+  }
+
+  public toggleOrientationGizmo(): boolean {
+    if (!this.orientationGizmo) return false;
+    const visible = this.orientationGizmo.toggleVisible();
+    this.updateOrientationGizmoMenuState();
+    return visible;
+  }
+
+  public setOrientationGizmoVisible(visible: boolean, save: boolean = true): void {
+    if (!this.orientationGizmo) return;
+    this.orientationGizmo.setVisible(visible, save);
+    this.updateOrientationGizmoMenuState();
+  }
+
+  private updateOrientationGizmoMenuState(): void {
+    const btn = this.getElement('btnToggleOrientationGizmo');
+    if (!btn || !this.orientationGizmo) return;
+    const isVisible = this.orientationGizmo.isVisible();
+    btn.classList.toggle('active', isVisible);
+    btn.setAttribute('aria-pressed', String(isVisible));
   }
 
   /**
@@ -1204,6 +1263,7 @@ export class MeshEditorApp {
    */
   public toggleStackpanelDrawer(forceCollapsed?: boolean): void {
     this.windowLayout.toggleStackpanelDrawer(forceCollapsed);
+    this.orientationGizmo?.updatePosition();
   }
 
   /**
@@ -1211,6 +1271,7 @@ export class MeshEditorApp {
    */
   public setStackpanelDrawerCollapsed(collapsed: boolean, save: boolean = true): void {
     this.windowLayout.setStackpanelDrawerCollapsed(collapsed, save);
+    this.orientationGizmo?.updatePosition();
   }
 
   private updateStackpanelDrawerUI(): void {
@@ -1413,6 +1474,7 @@ export class MeshEditorApp {
    * and showing inline endpoint feedback (e.g. when auto-opened after a request error).
    */
   public openSettingsModal(tab?: 'editing' | 'ai', options?: {
+      nonModal?: boolean;
       endpointFeedback?: {
         message: string;
         type?: 'info' | 'success' | 'warning' | 'error';

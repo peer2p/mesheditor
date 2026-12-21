@@ -61,7 +61,7 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
   public readonly triggerButtonId = 'btnTogglePhotogrammetryTool';
   public readonly menuId = 'menuTools';
   public readonly menuLabel = 'Photogrammetry (Multi-View)';
-  public readonly category = 'Creation';
+  public readonly category = 'Generators';
   public readonly icon = 'camera';
   public readonly order = 21;
   public readonly isExclusive3DTool = false;

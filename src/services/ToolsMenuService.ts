@@ -892,7 +892,6 @@ export class ToolsMenuService {
       catBtn.setAttribute('aria-expanded', 'false');
       catBtn.setAttribute('commandfor', submenuId);
       catBtn.setAttribute('command', 'toggle-popover');
-      catBtn.title = `${catLabel} tools`;
       catBtn.innerHTML = `
         <span class="btn-icon"><i class="app-icon" data-lucide="${catIcon}"></i></span>
         <span class="btn-label">${catLabel}</span>

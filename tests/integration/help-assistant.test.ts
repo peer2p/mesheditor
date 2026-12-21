@@ -208,6 +208,58 @@ describe('Help Assistant & Guided Tour Integration Tests', () => {
     expect(app.isHelpModalOpen()).toBe(true);
   });
 
+  it('automatically opens Settings tabs, activates AI Mesh Agent / Create Mesh, switches Dock categories, opens Export modal, and cleans up on finish', () => {
+    app = new MeshEditorApp({
+      container,
+      engine,
+      autoShowHelpOnFirstVisit: false,
+    });
+
+    const settingsEditingIdx = HELP_TOUR_STEPS.findIndex((s) => s.id === 'settings-editing');
+    const settingsAiIdx = HELP_TOUR_STEPS.findIndex((s) => s.id === 'settings-ai-provider');
+    const aiAgentIdx = HELP_TOUR_STEPS.findIndex((s) => s.id === 'ai-mesh-agent');
+    const createMeshIdx = HELP_TOUR_STEPS.findIndex((s) => s.id === 'create-mesh');
+    const generatorsIdx = HELP_TOUR_STEPS.findIndex((s) => s.id === 'cat-generators');
+    const exportIdx = HELP_TOUR_STEPS.findIndex((s) => s.id === 'export-dialog');
+    const happyIdx = HELP_TOUR_STEPS.findIndex((s) => s.id === 'happy-modelling');
+
+    expect(settingsEditingIdx).toBeGreaterThan(0);
+    expect(exportIdx).toBeGreaterThan(generatorsIdx);
+    expect(happyIdx).toBe(HELP_TOUR_STEPS.length - 1);
+
+    app.startGuidedTour(settingsEditingIdx);
+    const popover = container.querySelector('#helpTourPopover') as HTMLElement;
+    const goToStep = (idx: number) => {
+      (popover.querySelector(`[data-tour-step="${idx}"]`) as HTMLButtonElement).click();
+    };
+    const settingsModal = container.querySelector('#settingsModal') as HTMLElement;
+    const editingTab = container.querySelector('#settingsTabBtnEditing') as HTMLElement;
+    const aiTab = container.querySelector('#settingsTabBtnAI') as HTMLElement;
+    expect(settingsModal.hasAttribute('open') || settingsModal.classList.contains('active')).toBe(true);
+    expect(editingTab.getAttribute('aria-selected')).toBe('true');
+
+    goToStep(settingsAiIdx);
+    expect(aiTab.getAttribute('aria-selected')).toBe('true');
+
+    goToStep(aiAgentIdx);
+    expect((container.querySelector('#dialog-ai-agent') as HTMLElement).classList.contains('minimized')).toBe(false);
+
+    goToStep(createMeshIdx);
+    expect((container.querySelector('#dialog-create-primitive') as HTMLElement).classList.contains('minimized')).toBe(false);
+
+    goToStep(generatorsIdx);
+    const genTab = container.querySelector('.dock-category-tab[data-category="Generators"]') as HTMLElement;
+    expect(genTab.getAttribute('aria-selected')).toBe('true');
+
+    goToStep(exportIdx);
+    const exportModal = container.querySelector('#exportModal') as HTMLElement;
+    expect(exportModal.classList.contains('active')).toBe(true);
+
+    goToStep(happyIdx);
+    expect(exportModal.classList.contains('active')).toBe(false);
+    expect((container.querySelector('#helpTourStepTitle') as HTMLElement).textContent).toContain('Happy Modelling');
+  });
+
   it('allows toggling first-visit auto-start back on via footer checkbox', () => {
     app = new MeshEditorApp({
       container,

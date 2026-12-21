@@ -5,6 +5,7 @@ import type { MeshEditorAppHost } from './MeshEditorAppHost';
 export class SceneOutlinerService {
   public searchFilter: string = '';
   public collapsedNodeIds: Set<string> = new Set<string>();
+  private lastScrolledSelectionKey: string = '';
 
   constructor(private readonly app: MeshEditorAppHost) {}
 
@@ -15,8 +16,10 @@ export class SceneOutlinerService {
 
   public updateOutliner(): void {
     if (!this.app.outlinerTreeContainer) return;
-    const prevScrollTop = this.app.outlinerTreeContainer.scrollTop;
-    this.app.outlinerTreeContainer.innerHTML = '';
+    const container = this.app.outlinerTreeContainer as HTMLElement;
+    const scrollContainer = (container.closest('.dialog-body') as HTMLElement | null) || container;
+    const prevScrollTop = scrollContainer.scrollTop;
+    container.innerHTML = '';
 
     const filter = this.searchFilter.toLowerCase().trim();
 
@@ -89,6 +92,24 @@ export class SceneOutlinerService {
       return;
     }
 
+    // Determine primary selected node and auto-expand its ancestors when selection changes
+    const primarySelected: Node | null =
+      (this.app.service.selectedMesh as Node | null) ||
+      (this.app.service.selectedNodes[0] as Node | undefined) ||
+      null;
+    const selectionKey = primarySelected ? String(primarySelected.uniqueId) : '';
+    const selectionChanged = Boolean(selectionKey && selectionKey !== this.lastScrolledSelectionKey);
+
+    if (selectionChanged && primarySelected) {
+      let ancestor = getLogicalParent(primarySelected);
+      const visitedAncestors = new Set<Node>();
+      while (ancestor && !visitedAncestors.has(ancestor)) {
+        visitedAncestors.add(ancestor);
+        this.collapsedNodeIds.delete(ancestor.uniqueId.toString());
+        ancestor = getLogicalParent(ancestor);
+      }
+    }
+
     // Determine root nodes (nodes whose logical parent is not another valid candidate node)
     const rootNodes: Node[] = [];
     for (const n of candidateNodes) {
@@ -126,6 +147,7 @@ export class SceneOutlinerService {
 
       const row = document.createElement('div');
       row.className = `outliner-item ${isSelected ? 'selected' : ''} ${isGroup ? 'outliner-item-group' : ''}`;
+      row.dataset.nodeId = node.uniqueId.toString();
       row.style.paddingLeft = `${6 + depth * 14}px`;
 
       const left = document.createElement('div');
@@ -376,7 +398,30 @@ export class SceneOutlinerService {
       renderNode(root, 0, this.app.outlinerTreeContainer);
     }
 
-    this.app.refreshIcons();
-    this.app.outlinerTreeContainer.scrollTop = prevScrollTop;
+    this.app.refreshIcons(container);
+    scrollContainer.scrollTop = prevScrollTop;
+
+    this.lastScrolledSelectionKey = selectionKey;
+
+    if (selectionChanged && selectionKey) {
+      const selectedRow =
+        (container.querySelector(`.outliner-item[data-node-id="${selectionKey}"]`) as HTMLElement | null) ||
+        (container.querySelector('.outliner-item.selected') as HTMLElement | null);
+
+      if (selectedRow) {
+        const scrollRect = scrollContainer.getBoundingClientRect();
+        const rowRect = selectedRow.getBoundingClientRect();
+        const hasLayout = scrollRect.height > 0 && rowRect.height > 0;
+
+        if (hasLayout) {
+          const pad = 6;
+          if (rowRect.top < scrollRect.top + pad) {
+            scrollContainer.scrollTop += rowRect.top - (scrollRect.top + pad);
+          } else if (rowRect.bottom > scrollRect.bottom - pad) {
+            scrollContainer.scrollTop += rowRect.bottom - (scrollRect.bottom - pad);
+          }
+        }
+      }
+    }
   }
 }

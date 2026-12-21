@@ -26,6 +26,7 @@ export * from './ai/LLMProviderAdapter';
 export * from './AIAgentService';
 export * from './MeshEditorService';
 export * from './MeshEditorApp';
+export * from './components/ViewportOrientationGizmo';
 export * from './web-component';
 
 // Automatically register <mesh-editor> Web Component in browser environments
