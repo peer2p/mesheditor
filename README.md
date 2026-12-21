@@ -270,7 +270,7 @@ Access all modeling, material, character, and optimization tools from the **Tool
 - **Animation**: **Keyframe Animator** (docked bottom timeline, multi-mesh position/rotation/scale tracks, 10 easing curves, 8 one-click motion presets, AI prompt-to-keyframe) and **Animation Player** for multi-clip GLB playback & export.
 - **Optimization & Export**: QEM Polygon Decimation, WebP Texture Optimization, Draco Compression, and export to `.glb`, `.gltf`, `.obj`, and `.stl`.
 
-Explore the full feature showcase at **[Studio & Formats](https://peer2p.github.io/mesheditor/features.html)**.
+Explore the full feature showcase at **[Features & Formats](https://peer2p.github.io/mesheditor/features.html)**.
 
 ---
 

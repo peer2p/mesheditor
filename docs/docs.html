@@ -34,7 +34,7 @@
       <nav aria-label="Primary navigation">
         <ul class="nav-links">
           <li><a href="index.html" class="nav-link">Overview</a></li>
-          <li><a href="features.html" class="nav-link">Studio &amp; Formats</a></li>
+          <li><a href="features.html" class="nav-link">Features &amp; Formats</a></li>
           <li><a href="ai-mcp.html" class="nav-link">AI &amp; MCP</a></li>
           <li><a href="deploy.html" class="nav-link">Deploy</a></li>
           <li><a href="docs.html" class="nav-link active" aria-current="page">Docs</a></li>
@@ -499,6 +499,45 @@ editor.<span class="code-fn">setAIConfig</span>({ model: <span class="code-str">
 
 <span class="code-cm">// Remove host overrides and fall back to user/default settings</span>
 editor.<span class="code-fn">clearAIConfigOverrides</span>();</code></pre>
+            </div>
+
+            <h3 id="programmatic-ai-config">Streamlined Settings UX &amp; Programmatic AI Config</h3>
+            <p>
+              In <strong>Settings &rarr; AI</strong>, Mesh Editor keeps configuration focused and predictable &mdash; and exposes the same settings programmatically via <code>editor.service.aiAgent.saveConfig()</code>:
+            </p>
+            <ul class="adapter-list" style="margin-bottom: 18px;">
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>1-Click Pipeline Cards:</strong> Choose <em>Script-First</em>, <em>Core Tools</em>, <em>Neural 3D</em>, or <em>Full Studio</em> as your default, and override anytime in the Agent panel.</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>Contextual Controls Only:</strong> Extra fields (Prompt Caching, <code>num_ctx</code>, Reasoning Effort, API Version) appear only for the protocol that uses them.</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>Unified Local AI &amp; MCP Bridge:</strong> Auto-starts in Desktop builds (<code>localhost:8787</code>) or via <code>npm run ai:bridge</code> for CLI logins &amp; MCP.</span>
+              </li>
+            </ul>
+            <div class="code-window doc-code-block">
+              <div class="code-header">
+                <div class="code-dots">
+                  <span class="dot dot-red"></span>
+                  <span class="dot dot-yellow"></span>
+                  <span class="dot dot-green"></span>
+                </div>
+                <span class="code-title">Programmatic AI &amp; Pipeline Config</span>
+                <span style="font-size: 11px; color: var(--accent-hover);">AIAgentEndpointConfig</span>
+              </div>
+              <pre class="code-body"><code><span class="code-cm">// Switch provider &amp; default 3D pipeline via Web Component API</span>
+editor.service.aiAgent.<span class="code-fn">saveConfig</span>({
+  protocol: <span class="code-str">'anthropic'</span>, <span class="code-cm">// 'openai' | 'gemini' | 'ollama_native' | 'azure_openai'</span>
+  pipeline: <span class="code-str">'fast'</span>,      <span class="code-cm">// 'fast' | 'standard' | 'neural' | 'full'</span>
+  baseUrl: <span class="code-str">'https://api.anthropic.com/v1'</span>,
+  apiKey: <span class="code-str">'sk-ant-...'</span>,
+  model: <span class="code-str">'claude-sonnet-4-5'</span>,
+  promptCaching: <span class="code-kw">true</span>
+});</code></pre>
             </div>
           </section>
 
@@ -1172,7 +1211,7 @@ npm run test:all     <span class="code-cm"># Full integration + E2E suite</span>
         </div>
         <div class="footer-links">
           <a href="index.html" class="nav-link">Overview</a>
-          <a href="features.html" class="nav-link">Studio &amp; Formats</a>
+          <a href="features.html" class="nav-link">Features &amp; Formats</a>
           <a href="ai-mcp.html" class="nav-link">AI &amp; MCP</a>
           <a href="deploy.html" class="nav-link">Deploy</a>
           <a href="docs.html" class="nav-link">Docs</a>
