@@ -14,7 +14,7 @@ export class KeyframeAnimatorEditorTool extends AbstractEditorTool {
   public readonly category = 'Animation';
   public readonly icon = 'sliders-horizontal';
   public readonly order = 15;
-  public readonly defaultOpen = false;
+  public readonly defaultOpen = true;
   public readonly description =
     'Animate mesh position, rotation, and scale with keyframes, easing curves, 1-click presets, a bottom timeline bar, and AI prompt-to-motion.';
 

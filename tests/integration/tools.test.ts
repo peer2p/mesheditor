@@ -103,11 +103,13 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
   });
 
   describe('2. ToolRegistry Management', () => {
-    it('initializes default registry with all 56 built-in modeling tools', () => {
+    it('initializes default registry with all 58 built-in modeling tools', () => {
       const registry = createDefaultToolRegistry();
       const allTools = registry.getAll();
 
-      expect(allTools.length).toBe(56);
+      expect(allTools.length).toBe(58);
+      expect(registry.has('modeler_keyframe_animate')).toBe(true);
+      expect(registry.has('modeler_character_animate')).toBe(true);
       expect(registry.has('modeler_create_node_geometry')).toBe(true);
       expect(registry.has('modeler_create_node_material')).toBe(true);
       expect(registry.has('modeler_babylon_mcp')).toBe(true);
@@ -162,7 +164,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
       expect(registry.has('modeler_create_heightmap')).toBe(true);
 
       const openAiDefs = registry.getOpenAITools();
-      expect(openAiDefs.length).toBe(56);
+      expect(openAiDefs.length).toBe(58);
       expect(openAiDefs.every((d) => d.type === 'function' && typeof d.function.name === 'string')).toBe(true);
     });
 
@@ -279,9 +281,9 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
   });
 
   describe('4. Tool Abstraction, In-App Help Guides & Dialog Wiring', () => {
-    it('provides unified ToolInterface metadata and comprehensive English help text for all 25 editor tools', () => {
+    it('provides unified ToolInterface metadata and comprehensive English help text for all 27 editor tools', () => {
       const editorTools = getBuiltinEditorTools();
-      expect(editorTools.length).toBe(25);
+      expect(editorTools.length).toBe(27);
 
       const requiredTools = [
         'scene_outliner',
@@ -299,7 +301,9 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
         'material_uv',
         'scene_environment',
         'animation_player',
+        'keyframe_animator',
         'rigging_skinning',
+        'character_animation',
         'ai_texture_generator',
         'text_mesh',
         'decal_painter',
@@ -455,7 +459,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
 
     it('instantiates all decentralized editor tool classes with self-contained configurations and help guides', () => {
       const tools = createBuiltinEditorTools();
-      expect(tools.length).toBe(25);
+      expect(tools.length).toBe(27);
 
       const heightmapTool = new HeightmapEditorTool();
       expect(heightmapTool.name).toBe('heightmap_terrain');
@@ -634,7 +638,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
       expect(physicsBtn).not.toBeNull();
     });
 
-    it('organizes all 25 editor tools into Generic, Materials, Creation, Optimization, and Characters submenus', () => {
+    it('organizes all 27 editor tools into Generic, Materials, Creation, Characters, and Animation submenus', () => {
       document.body.innerHTML = '';
       const container = document.createElement('div');
       container.id = 'app-test-container-categories';
@@ -646,7 +650,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
       });
 
       const expectedByCategory: Record<string, string[]> = {
-        Generic: ['Scene Objects', 'Mesh Properties', 'Scene & Environment', 'Animation Player'],
+        Generic: ['Scene Objects', 'Mesh Properties', 'Scene & Environment'],
         Materials: [
           '3D Texture Painter',
           'AI Shader Studio',
@@ -671,7 +675,8 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
           'Node Graph (NGE / NME)',
           'Photogrammetry (Multi-View)',
         ],
-        Characters: ['Rigging & Weight Paint'],
+        Characters: ['Rigging & Weight Paint', 'Character Animation'],
+        Animation: ['Animation Player', 'Keyframe Animator'],
       };
 
       const menuTools = container.querySelector('#menuTools') as HTMLElement;
@@ -684,6 +689,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
         'Materials',
         'Creation',
         'Characters',
+        'Animation',
       ]);
 
       // Verify every tool belongs to its exact category and submenu
@@ -731,6 +737,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
       const charactersTrigger = menuTools.querySelector('#btnToolCategory-Characters') as HTMLButtonElement;
       expect(charactersTrigger.classList.contains('has-active-tool')).toBe(true);
       app.toggleDialog('dialog-rigging', false);
+      app.toggleDialog('dialog-character-animation', false);
       expect(charactersTrigger.classList.contains('has-active-tool')).toBe(false);
 
       // Clean up open dropdowns

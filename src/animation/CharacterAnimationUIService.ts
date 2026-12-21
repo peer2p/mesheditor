@@ -2,29 +2,30 @@ import type { MeshEditorAppHost } from '../services/MeshEditorAppHost';
 import {
   CharacterClipCategory,
   detectSkeletonRigKind,
-  PROCEDURAL_CHARACTER_CLIPS,
 } from './CharacterAnimationLibrary';
 import {
-  applyMotionPackToSkeleton,
   bvhToMotionPack,
   exportAnimationGroupToMotionPack,
+  extractMotionPacksFromGLBFile,
   MotionPackClip,
   parseBVH,
-  retargetFromGLBFile,
 } from './AnimationRetargeter';
 import { generateAICharacterMotionPlan } from './AIAnimationService';
 
 /**
  * Wires the Character Animation floating panel (#dialog-character-animation):
- * Mixamo-style clip browser, live parameter tuning, applied clips stack with
- * smooth crossfading, external GLB/BVH/Motion Pack retargeting, and AI generation.
+ * Multi-Set Animation Library browser (CC0 sets, Built-in Procedural, and user-imported
+ * Custom Sets from Mixamo GLB/BVH/Motion Packs), Mixamo-style Live Motion Tuning,
+ * Applied Clips stack with smooth crossfading, and AI Motion Generator.
  */
 export class CharacterAnimationUIService {
   private isWired = false;
+  private activeSetId = 'builtin_procedural';
   private activeCategory: 'All' | CharacterClipCategory = 'All';
   private searchQuery = '';
   private selectedClipId: string | null = 'idle';
   private isGeneratingAI = false;
+  private retuneTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly app: MeshEditorAppHost) {}
 
@@ -33,11 +34,33 @@ export class CharacterAnimationUIService {
     this.isWired = true;
 
     this.wireControls();
+    this.renderSetDropdown();
     this.renderClipGrid();
     this.refreshUI();
+
+    // Discover any CC0 motion sets from assets/animations/sets.json asynchronously
+    const lib = this.app.service?.characterAnimationService?.motionLibrary;
+    if (lib) {
+      void lib.loadManifest().then(() => {
+        const sets = lib.getSets();
+        if (sets.length > 0 && !sets.some((s) => s.id === this.activeSetId)) {
+          this.activeSetId = sets[0].id;
+        }
+        this.renderSetDropdown();
+        this.renderClipGrid();
+      });
+    }
   }
 
   private wireControls(): void {
+    // Animation Set dropdown
+    const setSelect = document.getElementById('charAnimSetSelect') as HTMLSelectElement | null;
+    setSelect?.addEventListener('change', () => {
+      this.activeSetId = setSelect.value;
+      this.selectedClipId = null;
+      this.renderClipGrid();
+    });
+
     // Search input
     const searchInput = document.getElementById('charAnimSearchInput') as HTMLInputElement | null;
     searchInput?.addEventListener('input', () => {
@@ -107,13 +130,13 @@ export class CharacterAnimationUIService {
     const mirrorCb = document.getElementById('charAnimMirror') as HTMLInputElement | null;
     mirrorCb?.addEventListener('change', () => {
       charSvc().params.mirror = mirrorCb.checked;
-      this.replayPreviewIfActive();
+      this.replayPreviewIfActive(false);
     });
 
     const inPlaceCb = document.getElementById('charAnimInPlace') as HTMLInputElement | null;
     inPlaceCb?.addEventListener('change', () => {
       charSvc().params.inPlace = inPlaceCb.checked;
-      this.replayPreviewIfActive();
+      this.replayPreviewIfActive(false);
     });
 
     // Reset bind pose
@@ -125,17 +148,40 @@ export class CharacterAnimationUIService {
       this.app.service.events.onToast?.('Reset character to bind pose', 'info');
     });
 
-    // Add Clip to Character Stack
-    document.getElementById('btnCharAnimAddClip')?.addEventListener('click', () => {
-      const clipId = this.selectedClipId || charSvc().activePreviewClipId;
-      if (!clipId) {
-        this.app.service.events.onToast?.('Select a motion clip first.', 'warning');
-        return;
-      }
+    // Add Clip to Character Stack (works for Procedural, CC0 Manifest Sets, AND Custom Sets!)
+    document.getElementById('btnCharAnimAddClip')?.addEventListener('click', async () => {
+      const svc = charSvc();
+      const setDef = svc.motionLibrary.getSetById(this.activeSetId);
       const nameInput = document.getElementById('charAnimClipNameInput') as HTMLInputElement | null;
       const customName = nameInput?.value.trim() || undefined;
+
       try {
-        const group = charSvc().applyClipToCharacter(clipId, customName);
+        if (setDef && setDef.sourceKind === 'procedural') {
+          const clipId = this.selectedClipId || svc.activePreviewClipId;
+          if (!clipId) {
+            this.app.service.events.onToast?.('Select a motion clip first.', 'warning');
+            return;
+          }
+          const group = svc.applyClipToCharacter(clipId, customName);
+          this.app.service.events.onToast?.(
+            `Added clip "${group.name}" to character (ready for GLB export)`,
+            'success'
+          );
+          this.refreshUI();
+          return;
+        }
+
+        // Manifest or Custom Set clip
+        const pack =
+          (this.selectedClipId
+            ? await svc.motionLibrary.resolveClipPack(this.activeSetId, this.selectedClipId)
+            : null) || svc.activePreviewPack;
+
+        if (!pack) {
+          this.app.service.events.onToast?.('Select a motion clip first.', 'warning');
+          return;
+        }
+        const group = await svc.applyMotionPackClip(pack, customName);
         this.app.service.events.onToast?.(
           `Added clip "${group.name}" to character (ready for GLB export)`,
           'success'
@@ -146,16 +192,17 @@ export class CharacterAnimationUIService {
       }
     });
 
-    // Retarget Import (.glb / .gltf / .bvh / .anim.json)
+    // Import Custom Set (.glb / .gltf / .bvh / .anim.json)
     const fileInput = document.getElementById('charAnimImportFile') as HTMLInputElement | null;
-    document.getElementById('btnCharAnimImport')?.addEventListener('click', () => {
-      fileInput?.click();
-    });
+    const triggerImport = () => fileInput?.click();
+    document.getElementById('btnCharAnimImport')?.addEventListener('click', triggerImport);
+    document.getElementById('btnCharAnimImportSetTop')?.addEventListener('click', triggerImport);
+
     fileInput?.addEventListener('change', async () => {
       const file = fileInput.files?.[0];
       fileInput.value = '';
       if (!file) return;
-      await this.handleRetargetImport(file);
+      await this.handleImportAsSet(file);
     });
 
     // AI Character Motion Generator
@@ -214,11 +261,10 @@ export class CharacterAnimationUIService {
     });
   }
 
-  private retuneTimer: ReturnType<typeof setTimeout> | null = null;
-
   private replayPreviewIfActive(speedOnly = false): void {
     const svc = this.app.service?.characterAnimationService;
     if (!svc) return;
+
     if (svc.activePreviewClipId) {
       try {
         svc.previewClip(svc.activePreviewClipId);
@@ -227,7 +273,18 @@ export class CharacterAnimationUIService {
       }
       return;
     }
-    // Live-retune active retargeted clip (Mixamo GLB / BVH / Motion Pack)
+
+    if (svc.activePreviewPack) {
+      const pack = svc.activePreviewPack;
+      if (this.retuneTimer) clearTimeout(this.retuneTimer);
+      this.retuneTimer = setTimeout(() => {
+        this.retuneTimer = null;
+        void svc.previewMotionPack(pack).catch(() => {});
+      }, 45);
+      return;
+    }
+
+    // Live-retune active applied retargeted clip
     if (speedOnly) {
       void svc.retuneActiveRetargetedClip(true);
       return;
@@ -239,76 +296,106 @@ export class CharacterAnimationUIService {
     }, 45);
   }
 
-  private async handleRetargetImport(file: File): Promise<void> {
+  /**
+   * Imports a .glb, .gltf, .bvh, or .anim.json file as a browsable Custom Animation Set
+   * in the Animation Set selector, switches to it, and previews the first clip live!
+   */
+  private async handleImportAsSet(file: File): Promise<void> {
     const svc = this.app.service.characterAnimationService;
-    const rigged = svc.getActiveRiggedMesh();
     const statusEl = document.getElementById('charAnimImportStatus');
-    if (!rigged?.skeleton) {
-      const msg = 'Select a rigged character first before importing animations.';
-      if (statusEl) statusEl.textContent = msg;
-      this.app.service.events.onToast?.(msg, 'warning');
-      return;
-    }
-
     const lower = file.name.toLowerCase();
-    if (statusEl) statusEl.textContent = `Retargeting "${file.name}"...`;
+    if (statusEl) statusEl.textContent = `Loading animation set "${file.name}"...`;
 
     try {
+      let packs: MotionPackClip[] = [];
+      let label = 'Imported';
+
       if (lower.endsWith('.bvh')) {
         const text = await file.text();
         const parsed = parseBVH(text);
         const clipName = file.name.replace(/\.bvh$/i, '');
-        const pack = bvhToMotionPack(parsed, clipName, svc.params.inPlace);
-        const res = await applyMotionPackToSkeleton(this.app.service, rigged.skeleton, pack, {
-          clipName,
-          useAIFallback: true,
-          tuning: svc.params,
-        });
-        const msg = `Retargeted BVH "${res.animationGroup.name}" (${res.mappedBoneCount}/${res.sourceBoneCount} bones mapped).`;
-        if (statusEl) statusEl.textContent = msg;
-        this.app.service.events.onToast?.(msg, 'success');
+        packs = [bvhToMotionPack(parsed, clipName, svc.params.inPlace)];
+        label = 'BVH';
       } else if (lower.endsWith('.json')) {
         const text = await file.text();
-        const pack = JSON.parse(text) as MotionPackClip;
-        if (pack?.format !== 'mesheditor-motion-v1' || !Array.isArray(pack.tracks)) {
+        const parsed = JSON.parse(text);
+        if (parsed?.format === 'mesheditor-motion-v1' && Array.isArray(parsed.tracks)) {
+          packs = [parsed as MotionPackClip];
+          label = 'Motion Pack';
+        } else if (Array.isArray(parsed?.clips)) {
+          packs = parsed.clips.filter(
+            (c: any) => c?.format === 'mesheditor-motion-v1' && Array.isArray(c.tracks)
+          );
+          label = 'Motion Set';
+        } else {
           throw new Error('Invalid Motion Pack JSON (expected mesheditor-motion-v1 format).');
         }
-        const res = await applyMotionPackToSkeleton(this.app.service, rigged.skeleton, pack, {
-          useAIFallback: true,
-          tuning: svc.params,
-        });
-        const msg = `Loaded Motion Pack "${res.animationGroup.name}" (${res.mappedBoneCount} bones).`;
-        if (statusEl) statusEl.textContent = msg;
-        this.app.service.events.onToast?.(msg, 'success');
       } else if (lower.endsWith('.glb') || lower.endsWith('.gltf')) {
-        const results = await retargetFromGLBFile(this.app.service, rigged.skeleton, file, {
+        packs = await extractMotionPacksFromGLBFile(this.app.service, file, {
           inPlace: svc.params.inPlace,
-          useAIFallback: true,
         });
-        const total = results.length;
-        const first = results[0];
-        const msg =
-          total > 0
-            ? `Retargeted ${total} clip(s) from "${file.name}" (${first.mappedBoneCount} bones mapped).`
-            : `No compatible tracks found in "${file.name}".`;
-        if (statusEl) statusEl.textContent = msg;
-        this.app.service.events.onToast?.(msg, total > 0 ? 'success' : 'warning');
+        label = 'GLB';
       } else {
-        throw new Error('Unsupported file format. Use .glb, .gltf, .bvh, or .anim.json.');
+        throw new Error('Unsupported format. Use .glb, .gltf, .bvh, or .anim.json.');
+      }
+
+      if (packs.length === 0) {
+        throw new Error(`No compatible animation clips found in "${file.name}".`);
+      }
+
+      const newSet = svc.motionLibrary.registerCustomSet(file.name, packs, label);
+      this.activeSetId = newSet.id;
+      this.activeCategory = 'All';
+      this.selectedClipId = newSet.clips[0]?.id || null;
+
+      document
+        .querySelectorAll<HTMLButtonElement>('#charAnimCategoryTabs [data-cat]')
+        .forEach((b) => b.classList.toggle('active', b.dataset.cat === 'All'));
+
+      this.renderSetDropdown();
+      this.renderClipGrid();
+
+      const msg = `Loaded "${newSet.name}" (${packs.length} clip${packs.length === 1 ? '' : 's'}) — click any clip to preview or + Add Clip.`;
+      if (statusEl) statusEl.textContent = msg;
+      this.app.service.events.onToast?.(msg, 'success');
+
+      // Auto-preview the first clip if a rigged character is selected
+      if (newSet.clips[0] && svc.getActiveRiggedMesh()?.skeleton) {
+        const nameInput = document.getElementById('charAnimClipNameInput') as HTMLInputElement | null;
+        if (nameInput) nameInput.value = newSet.clips[0].name;
+        await svc.previewMotionPack(packs[0]);
       }
       this.refreshUI();
     } catch (err) {
-      const msg = (err as Error).message || 'Retargeting failed.';
+      const msg = (err as Error).message || 'Failed to load animation set.';
       if (statusEl) statusEl.textContent = msg;
       this.app.service.events.onToast?.(msg, 'error');
     }
   }
 
+  private renderSetDropdown(): void {
+    const setSelect = document.getElementById('charAnimSetSelect') as HTMLSelectElement | null;
+    const lib = this.app.service?.characterAnimationService?.motionLibrary;
+    if (!setSelect || !lib) return;
+
+    const sets = lib.getSets();
+    setSelect.innerHTML = sets
+      .map(
+        (s) =>
+          `<option value="${s.id}" ${s.id === this.activeSetId ? 'selected' : ''}>${s.name} (${s.clips.length} clips)</option>`
+      )
+      .join('');
+  }
+
   private renderClipGrid(): void {
     const grid = document.getElementById('charAnimClipGrid');
-    if (!grid) return;
+    const svc = this.app.service?.characterAnimationService;
+    if (!grid || !svc) return;
 
-    const filtered = PROCEDURAL_CHARACTER_CLIPS.filter((clip) => {
+    const setDef = svc.motionLibrary.getSetById(this.activeSetId) || svc.motionLibrary.getSets()[0];
+    if (!setDef) return;
+
+    const filtered = setDef.clips.filter((clip) => {
       if (this.activeCategory !== 'All' && clip.category !== this.activeCategory) {
         return false;
       }
@@ -316,7 +403,7 @@ export class CharacterAnimationUIService {
         this.searchQuery &&
         !clip.name.toLowerCase().includes(this.searchQuery) &&
         !clip.category.toLowerCase().includes(this.searchQuery) &&
-        !clip.description.toLowerCase().includes(this.searchQuery)
+        !(clip.description || '').toLowerCase().includes(this.searchQuery)
       ) {
         return false;
       }
@@ -324,14 +411,15 @@ export class CharacterAnimationUIService {
     });
 
     if (filtered.length === 0) {
-      grid.innerHTML = '<div class="tool-sublabel" style="grid-column: 1 / -1; padding: 8px;">No matching motion clips.</div>';
+      grid.innerHTML =
+        '<div class="tool-sublabel" style="grid-column: 1 / -1; padding: 8px;">No matching motion clips in this set.</div>';
       return;
     }
 
     grid.innerHTML = filtered
       .map(
         (clip) => `
-      <button type="button" class="char-anim-card ${this.selectedClipId === clip.id ? 'active' : ''}" data-char-clip="${clip.id}" title="${clip.description}">
+      <button type="button" class="char-anim-card ${this.selectedClipId === clip.id ? 'active' : ''}" data-char-clip="${clip.id}" title="${clip.description || clip.name}">
         <i class="app-icon" data-lucide="${clip.icon}"></i>
         <span class="char-anim-card-name">${clip.name}</span>
         <span class="char-anim-card-cat">${clip.category}</span>
@@ -340,19 +428,25 @@ export class CharacterAnimationUIService {
       .join('');
 
     grid.querySelectorAll<HTMLButtonElement>('[data-char-clip]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const clipId = btn.dataset.charClip!;
-        const clipDef = PROCEDURAL_CHARACTER_CLIPS.find((c) => c.id === clipId);
+        const clipItem = setDef.clips.find((c) => c.id === clipId);
         this.selectedClipId = clipId;
         const nameInput = document.getElementById('charAnimClipNameInput') as HTMLInputElement | null;
-        if (nameInput && clipDef) {
-          nameInput.value = clipDef.name;
+        if (nameInput && clipItem) {
+          nameInput.value = clipItem.name;
         }
         grid.querySelectorAll<HTMLButtonElement>('[data-char-clip]').forEach((b) =>
           b.classList.toggle('active', b.dataset.charClip === clipId)
         );
         try {
-          this.app.service.characterAnimationService.previewClip(clipId);
+          if (setDef.sourceKind === 'procedural') {
+            svc.previewClip(clipId);
+          } else {
+            const pack = await svc.motionLibrary.resolveClipPack(setDef.id, clipId);
+            if (!pack) throw new Error(`Could not load clip "${clipItem?.name || clipId}".`);
+            await svc.previewMotionPack(pack);
+          }
         } catch (err) {
           this.app.service.events.onToast?.((err as Error).message, 'warning');
         }

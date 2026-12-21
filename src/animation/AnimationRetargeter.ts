@@ -41,6 +41,8 @@ export interface MotionPackClip {
   worldSpaceDeltas?: boolean;
   /** World-space X sign (+1 or -1) of the source character's LeftArm relative to Hips (for automatic X-mirror alignment) */
   leftArmWorldSignX?: number;
+  /** World-space Z sign (+1 or -1) of the source character's forward facing direction (e.g. Toe.z - Foot.z) */
+  facingWorldSignZ?: number;
   tracks: MotionPackBoneTrack[];
 }
 
@@ -77,10 +79,12 @@ const CANONICAL_BONE_ALIASES: Record<string, string[]> = {
   UpLeg_L: ['uplegl', 'leftupleg', 'thighl', 'leftthigh', 'upperlegl', 'leftupperleg', 'hip_l', 'lupleg', 'bip01lthigh'],
   Leg_L: ['legl', 'leftleg', 'shinl', 'leftshin', 'calfl', 'leftcalf', 'lowerlegl', 'leftlowerleg', 'kneel', 'lleg', 'bip01lcalf'],
   Foot_L: ['footl', 'leftfoot', 'anklel', 'leftankle', 'lfoot', 'bip01lfoot'],
+  Toe_L: ['toel', 'toesl', 'lefttoe', 'lefttoebase', 'lefttoeend', 'toebasel', 'balll', 'bip01ltoe0'],
 
   UpLeg_R: ['uplegr', 'rightupleg', 'thighr', 'rightthigh', 'upperlegr', 'rightupperleg', 'hip_r', 'rupleg', 'bip01rthigh'],
   Leg_R: ['legr', 'rightleg', 'shinr', 'rightshin', 'calfr', 'rightcalf', 'lowerlegr', 'rightlowerleg', 'kneer', 'rleg', 'bip01rcalf'],
   Foot_R: ['footr', 'rightfoot', 'ankler', 'rightankle', 'rfoot', 'bip01rfoot'],
+  Toe_R: ['toer', 'toesr', 'righttoe', 'righttoebase', 'righttoeend', 'toebaser', 'ballr', 'bip01rtoe0'],
 };
 
 function normalizeBoneToken(raw: string): string {
@@ -438,12 +442,51 @@ export async function applyMotionPackToSkeleton(
     }
   }
 
-  // Detect whether source and target skeletons have opposite world-space Left/Right X-handedness
-  let mirrorWorldX = false;
-  if (pack.worldSpaceDeltas && typeof pack.leftArmWorldSignX === 'number' && pack.leftArmWorldSignX !== 0) {
-    mirrorWorldX = dstLeftArmSignX !== pack.leftArmWorldSignX;
+  // Detect target character's forward facing Z sign (+1 for +Z, -1 for -Z)
+  let dstFacingSignZ = 0;
+  const dstFootL = skeleton.bones.find((b) => resolveCanonicalBoneKey(b.name) === 'Foot_L')?.getTransformNode();
+  const dstToeL = skeleton.bones.find((b) => resolveCanonicalBoneKey(b.name) === 'Toe_L')?.getTransformNode();
+  if (dstFootL && dstToeL) {
+    dstFootL.computeWorldMatrix(true);
+    dstToeL.computeWorldMatrix(true);
+    const dz = dstToeL.getAbsolutePosition().z - dstFootL.getAbsolutePosition().z;
+    if (Math.abs(dz) > 1e-4) dstFacingSignZ = dz < 0 ? -1 : 1;
   }
-  const effectiveMirrorX = mirrorLR ? !mirrorWorldX : mirrorWorldX;
+  if (dstFacingSignZ === 0) {
+    const dstHead = skeleton.bones.find((b) => resolveCanonicalBoneKey(b.name) === 'Head')?.getTransformNode();
+    const dstEye = skeleton.bones.find((b) => /eye|nose/i.test(b.name))?.getTransformNode();
+    if (dstHead && dstEye) {
+      dstHead.computeWorldMatrix(true);
+      dstEye.computeWorldMatrix(true);
+      const dz = dstEye.getAbsolutePosition().z - dstHead.getAbsolutePosition().z;
+      if (Math.abs(dz) > 1e-4) dstFacingSignZ = dz < 0 ? -1 : 1;
+    }
+  }
+  if (dstFacingSignZ === 0) {
+    // Standard Babylon left-handed upright humanoid: LeftArm at -X faces +Z, LeftArm at +X faces -Z
+    dstFacingSignZ = -dstLeftArmSignX;
+  }
+
+  // Compute exact 3D alignment signs (sX, sZ) between source and target skeletons:
+  // - Opposite X & opposite Z => 180-deg Y rotation: q' = (-qx, +qy, -qz, qw), pos' = (-dx, dy, -dz)
+  // - Opposite X & same Z     => YZ-plane mirror:    q' = (+qx, -qy, -qz, qw), pos' = (-dx, dy, +dz)
+  // - Same X & same Z         => Identity:           q' = (+qx, +qy, +qz, qw), pos' = (+dx, dy, +dz)
+  let alignSignX = 1;
+  let alignSignZ = 1;
+  if (pack.worldSpaceDeltas) {
+    const srcLeftArmSignX =
+      typeof pack.leftArmWorldSignX === 'number' && pack.leftArmWorldSignX !== 0
+        ? pack.leftArmWorldSignX
+        : -1;
+    const srcFacingSignZ =
+      typeof pack.facingWorldSignZ === 'number' && pack.facingWorldSignZ !== 0
+        ? pack.facingWorldSignZ
+        : -srcLeftArmSignX;
+    if (dstLeftArmSignX !== srcLeftArmSignX) alignSignX = -1;
+    if (dstFacingSignZ !== srcFacingSignZ) alignSignZ = -1;
+  }
+  const sX = mirrorLR ? -alignSignX : alignSignX;
+  const sZ = alignSignZ;
 
   const swapCanonicalLR = (canon: string | null): string | null => {
     if (!canon) return null;
@@ -491,7 +534,11 @@ export async function applyMotionPackToSkeleton(
       const armDirX = targetCanon === 'UpperArm_L' ? dstLeftArmSignX : -dstLeftArmSignX;
       tuningOffsetWorldQ = Quaternion.RotationYawPitchRoll(0, 0, armSpaceDeg * DEG * armDirX);
     } else if (postureDeg !== 0 && (targetCanon === 'Spine' || targetCanon === 'Chest')) {
-      tuningOffsetWorldQ = Quaternion.RotationYawPitchRoll(0, postureDeg * 0.5 * DEG, 0);
+      tuningOffsetWorldQ = Quaternion.RotationYawPitchRoll(
+        0,
+        postureDeg * 0.5 * DEG * dstFacingSignZ,
+        0
+      );
     }
 
     if (track.rotations && track.rotations.length >= 4) {
@@ -515,9 +562,10 @@ export async function applyMotionPackToSkeleton(
         );
         let finalQ: Quaternion;
         if (pack.worldSpaceDeltas) {
-          let alignedWorldQ = effectiveMirrorX
-            ? new Quaternion(q.x, -q.y, -q.z, q.w)
-            : q;
+          let alignedWorldQ =
+            sX === 1 && sZ === 1
+              ? q
+              : new Quaternion(sZ * q.x, sX * sZ * q.y, sX * q.z, q.w);
           if (Math.abs(intensity - 1.0) > 0.005) {
             // Slerp/extrapolate intensity around identity
             const clampedT = Math.max(0.1, Math.min(1.8, intensity));
@@ -572,9 +620,9 @@ export async function applyMotionPackToSkeleton(
       for (let f = 0; f < count; f++) {
         const i = f * 3;
         const worldOff = new Vector3(
-          inPlace ? 0 : track.positions[i] * posScale * (effectiveMirrorX ? -1 : 1),
+          inPlace ? 0 : track.positions[i] * posScale * sX,
           track.positions[i + 1] * posScale,
-          inPlace ? 0 : track.positions[i + 2] * posScale
+          inPlace ? 0 : track.positions[i + 2] * posScale * sZ
         );
         const localOff =
           pack.worldSpaceDeltas && invHipsParentMat
@@ -612,15 +660,15 @@ export async function applyMotionPackToSkeleton(
 }
 
 /**
- * Retargets animations from an external GLB / GLTF file (e.g. Mixamo, Quaternius, KayKit)
- * onto the active character's skeleton without polluting the scene with source meshes.
+ * Extracts all skeletal animations from an external GLB / GLTF file (e.g. Mixamo,
+ * Quaternius, KayKit) into compact, world-space-normalized MotionPackClips without
+ * polluting the scene with source meshes. Ideal for populating a browsable Custom Set.
  */
-export async function retargetFromGLBFile(
+export async function extractMotionPacksFromGLBFile(
   service: MeshEditorService,
-  skeleton: Skeleton,
   file: File,
-  options?: { inPlace?: boolean; useAIFallback?: boolean }
-): Promise<RetargetResult[]> {
+  options?: { inPlace?: boolean }
+): Promise<MotionPackClip[]> {
   const blobUrl = URL.createObjectURL(file);
   const ext = file.name.toLowerCase().endsWith('.gltf') ? '.gltf' : '.glb';
   const container = await SceneLoader.LoadAssetContainerAsync(
@@ -632,22 +680,20 @@ export async function retargetFromGLBFile(
   );
   URL.revokeObjectURL(blobUrl);
 
-  const results: RetargetResult[] = [];
+  const packs: MotionPackClip[] = [];
   try {
     const groups = container.animationGroups || [];
     if (groups.length === 0) {
       throw new Error(`No skeletal animations found in "${file.name}".`);
     }
 
-    // Extract true T-pose bind matrices from the source glTF skin in TRUE Babylon World Space
-    // (combining skin inverseBindMatrices with the source root node's world transform so
-    // reflected glTF __root__ matrices are handled with exact O^T * R_local * O conjugation).
     const srcSkel = container.skeletons?.[0] || null;
     const srcBoneParentWorldBasis = new Map<string, Matrix>();
     const srcBoneLocalBindQ = new Map<string, Quaternion>();
     let srcHipsBindPos: Vector3 | null = null;
     let srcHipsHeight = 1.0;
     let srcLeftArmWorldSignX = 0;
+    let srcFacingWorldSignZ = 0;
 
     if (srcSkel) {
       const srcRootMesh = container.meshes?.[0] || null;
@@ -669,6 +715,8 @@ export async function retargetFromGLBFile(
       }
       let srcHipsWorldPos: Vector3 | null = null;
       let srcLeftArmWorldPos: Vector3 | null = null;
+      let srcFootLWorldPos: Vector3 | null = null;
+      let srcToeLWorldPos: Vector3 | null = null;
       for (const b of srcSkel.bones) {
         const cur = boneBindAbsByBone.get(b)!;
         const p = b.getParent();
@@ -677,8 +725,6 @@ export async function retargetFromGLBFile(
         const localBindQ = Quaternion.Inverse(parentQ).multiply(cur.q);
         srcBoneLocalBindQ.set(b.name, localBindQ);
 
-        // True world-space orthonormal 3x3 basis of this bone's parent in bind pose:
-        // In Babylon row-vector convention: parentWorld = parentBindLocal * srcRootWorldMat
         const parentWorldMat = (pInfo ? pInfo.mat : Matrix.Identity()).multiply(srcRootWorldMat);
         srcBoneParentWorldBasis.set(b.name, extractOrthonormalBasis(parentWorldMat));
 
@@ -691,12 +737,22 @@ export async function retargetFromGLBFile(
           }
         } else if (canon === 'UpperArm_L') {
           srcLeftArmWorldPos = Vector3.TransformCoordinates(cur.pos, srcRootWorldMat);
+        } else if (canon === 'Foot_L') {
+          srcFootLWorldPos = Vector3.TransformCoordinates(cur.pos, srcRootWorldMat);
+        } else if (canon === 'Toe_L') {
+          srcToeLWorldPos = Vector3.TransformCoordinates(cur.pos, srcRootWorldMat);
         }
       }
       if (srcHipsWorldPos && srcLeftArmWorldPos) {
         const dx = srcLeftArmWorldPos.x - srcHipsWorldPos.x;
         if (Math.abs(dx) > 1e-4) {
           srcLeftArmWorldSignX = dx < 0 ? -1 : 1;
+        }
+      }
+      if (srcFootLWorldPos && srcToeLWorldPos) {
+        const dz = srcToeLWorldPos.z - srcFootLWorldPos.z;
+        if (Math.abs(dz) > 1e-4) {
+          srcFacingWorldSignZ = dz < 0 ? -1 : 1;
         }
       }
     }
@@ -709,7 +765,6 @@ export async function retargetFromGLBFile(
         Number.isFinite(srcGroup.to) && srcGroup.to > from ? srcGroup.to : from + 30;
       const srcFps = srcGroup.targetedAnimations[0]?.animation?.framePerSecond || 60;
       const durationSec = Math.max(0.1, (to - from) / Math.max(1, srcFps));
-      // Sample cleanly at 30 FPS matching exact real-time duration (up to 600 frames = 20s)
       const maxFrames = Math.max(8, Math.min(600, Math.round(durationSec * fps)));
 
       for (const ta of srcGroup.targetedAnimations) {
@@ -737,9 +792,6 @@ export async function retargetFromGLBFile(
           for (let f = 0; f <= maxFrames; f++) {
             const sampleFrame = from + (f / maxFrames) * (to - from);
             const val = anim.evaluate(sampleFrame) as Quaternion;
-            // Exact world-space delta rotation in Babylon row-vector convention:
-            // localDelta = animLocalQ * inv(srcLocalBindQ)
-            // R_world = O_src_parent^T * R_local * O_src_parent
             const localDelta =
               val instanceof Quaternion ? val.multiply(invSrcLocalBindQ) : Quaternion.Identity();
             localDelta.toRotationMatrix(mLocal);
@@ -780,7 +832,6 @@ export async function retargetFromGLBFile(
             const sampleFrame = from + (f / maxFrames) * (to - from);
             const val = anim.evaluate(sampleFrame) as Vector3;
             if (val instanceof Vector3) {
-              // Clamp normalized vertical/lateral hips excursion to sane physical bounds
               const nx = Math.max(-1.0, Math.min(1.0, (val.x - basePos.x) * normScale));
               const ny = Math.max(-0.65, Math.min(1.2, (val.y - basePos.y) * normScale));
               const nz = Math.max(-1.0, Math.min(1.0, (val.z - basePos.z) * normScale));
@@ -810,7 +861,7 @@ export async function retargetFromGLBFile(
           ? srcGroup.name
           : baseName;
 
-      const pack: MotionPackClip = {
+      packs.push({
         format: 'mesheditor-motion-v1',
         name: clipName,
         fps,
@@ -818,20 +869,39 @@ export async function retargetFromGLBFile(
         loop: true,
         worldSpaceDeltas: true,
         ...(srcLeftArmWorldSignX !== 0 ? { leftArmWorldSignX: srcLeftArmWorldSignX } : {}),
+        ...(srcFacingWorldSignZ !== 0 ? { facingWorldSignZ: srcFacingWorldSignZ } : {}),
         tracks,
-      };
-
-      const res = await applyMotionPackToSkeleton(service, skeleton, pack, {
-        clipName,
-        useAIFallback: options?.useAIFallback ?? true,
-        tuning: service.characterAnimationService?.params,
       });
-      results.push(res);
     }
   } finally {
     container.dispose();
   }
 
+  return packs;
+}
+
+/**
+ * Retargets animations from an external GLB / GLTF file (e.g. Mixamo, Quaternius, KayKit)
+ * onto the active character's skeleton without polluting the scene with source meshes.
+ */
+export async function retargetFromGLBFile(
+  service: MeshEditorService,
+  skeleton: Skeleton,
+  file: File,
+  options?: { inPlace?: boolean; useAIFallback?: boolean }
+): Promise<RetargetResult[]> {
+  const packs = await extractMotionPacksFromGLBFile(service, file, {
+    inPlace: options?.inPlace,
+  });
+  const results: RetargetResult[] = [];
+  for (const pack of packs) {
+    const res = await applyMotionPackToSkeleton(service, skeleton, pack, {
+      clipName: pack.name,
+      useAIFallback: options?.useAIFallback ?? true,
+      tuning: service.characterAnimationService?.params,
+    });
+    results.push(res);
+  }
   return results;
 }
 

@@ -1,0 +1,861 @@
+{
+  "version": 1,
+  "sets": [
+    {
+      "id": "quaternius_ual",
+      "name": "Quaternius Universal (CC0)",
+      "license": "CC0",
+      "description": "45 humanoid animations by Quaternius (CC0 1.0 Public Domain)",
+      "clips": [
+        {
+          "id": "crouch_fwd_loop",
+          "name": "Crouch_Fwd_Loop",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "crouch_fwd_loop.anim.json"
+        },
+        {
+          "id": "crouch_idle_loop",
+          "name": "Crouch_Idle_Loop",
+          "category": "Idle",
+          "icon": "user",
+          "file": "crouch_idle_loop.anim.json"
+        },
+        {
+          "id": "dance_loop",
+          "name": "Dance_Loop",
+          "category": "Emotes",
+          "icon": "music",
+          "file": "dance_loop.anim.json"
+        },
+        {
+          "id": "death01",
+          "name": "Death01",
+          "category": "Combat",
+          "icon": "alert-triangle",
+          "file": "death01.anim.json"
+        },
+        {
+          "id": "driving_loop",
+          "name": "Driving_Loop",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "driving_loop.anim.json"
+        },
+        {
+          "id": "fixing_kneeling",
+          "name": "Fixing_Kneeling",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "fixing_kneeling.anim.json"
+        },
+        {
+          "id": "hit_chest",
+          "name": "Hit_Chest",
+          "category": "Combat",
+          "icon": "alert-triangle",
+          "file": "hit_chest.anim.json"
+        },
+        {
+          "id": "hit_head",
+          "name": "Hit_Head",
+          "category": "Combat",
+          "icon": "alert-triangle",
+          "file": "hit_head.anim.json"
+        },
+        {
+          "id": "idle_loop",
+          "name": "Idle_Loop",
+          "category": "Idle",
+          "icon": "user",
+          "file": "idle_loop.anim.json"
+        },
+        {
+          "id": "idle_talking_loop",
+          "name": "Idle_Talking_Loop",
+          "category": "Idle",
+          "icon": "user",
+          "file": "idle_talking_loop.anim.json"
+        },
+        {
+          "id": "idle_torch_loop",
+          "name": "Idle_Torch_Loop",
+          "category": "Idle",
+          "icon": "user",
+          "file": "idle_torch_loop.anim.json"
+        },
+        {
+          "id": "interact",
+          "name": "Interact",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "interact.anim.json"
+        },
+        {
+          "id": "jog_fwd_loop",
+          "name": "Jog_Fwd_Loop",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "jog_fwd_loop.anim.json"
+        },
+        {
+          "id": "jump_land",
+          "name": "Jump_Land",
+          "category": "Locomotion",
+          "icon": "arrow-up-circle",
+          "file": "jump_land.anim.json"
+        },
+        {
+          "id": "jump_loop",
+          "name": "Jump_Loop",
+          "category": "Locomotion",
+          "icon": "arrow-up-circle",
+          "file": "jump_loop.anim.json"
+        },
+        {
+          "id": "jump_start",
+          "name": "Jump_Start",
+          "category": "Locomotion",
+          "icon": "arrow-up-circle",
+          "file": "jump_start.anim.json"
+        },
+        {
+          "id": "pickup_table",
+          "name": "PickUp_Table",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "pickup_table.anim.json"
+        },
+        {
+          "id": "pistol_aim_down",
+          "name": "Pistol_Aim_Down",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "pistol_aim_down.anim.json"
+        },
+        {
+          "id": "pistol_aim_neutral",
+          "name": "Pistol_Aim_Neutral",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "pistol_aim_neutral.anim.json"
+        },
+        {
+          "id": "pistol_aim_up",
+          "name": "Pistol_Aim_Up",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "pistol_aim_up.anim.json"
+        },
+        {
+          "id": "pistol_idle_loop",
+          "name": "Pistol_Idle_Loop",
+          "category": "Idle",
+          "icon": "user",
+          "file": "pistol_idle_loop.anim.json"
+        },
+        {
+          "id": "pistol_reload",
+          "name": "Pistol_Reload",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "pistol_reload.anim.json"
+        },
+        {
+          "id": "pistol_shoot",
+          "name": "Pistol_Shoot",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "pistol_shoot.anim.json"
+        },
+        {
+          "id": "punch_cross",
+          "name": "Punch_Cross",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "punch_cross.anim.json"
+        },
+        {
+          "id": "punch_enter",
+          "name": "Punch_Enter",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "punch_enter.anim.json"
+        },
+        {
+          "id": "punch_jab",
+          "name": "Punch_Jab",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "punch_jab.anim.json"
+        },
+        {
+          "id": "push_loop",
+          "name": "Push_Loop",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "push_loop.anim.json"
+        },
+        {
+          "id": "roll",
+          "name": "Roll",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "roll.anim.json"
+        },
+        {
+          "id": "roll_rm",
+          "name": "Roll_RM",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "roll_rm.anim.json"
+        },
+        {
+          "id": "sitting_enter",
+          "name": "Sitting_Enter",
+          "category": "Emotes",
+          "icon": "armchair",
+          "file": "sitting_enter.anim.json"
+        },
+        {
+          "id": "sitting_exit",
+          "name": "Sitting_Exit",
+          "category": "Emotes",
+          "icon": "armchair",
+          "file": "sitting_exit.anim.json"
+        },
+        {
+          "id": "sitting_idle_loop",
+          "name": "Sitting_Idle_Loop",
+          "category": "Idle",
+          "icon": "user",
+          "file": "sitting_idle_loop.anim.json"
+        },
+        {
+          "id": "sitting_talking_loop",
+          "name": "Sitting_Talking_Loop",
+          "category": "Emotes",
+          "icon": "armchair",
+          "file": "sitting_talking_loop.anim.json"
+        },
+        {
+          "id": "spell_simple_enter",
+          "name": "Spell_Simple_Enter",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "spell_simple_enter.anim.json"
+        },
+        {
+          "id": "spell_simple_exit",
+          "name": "Spell_Simple_Exit",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "spell_simple_exit.anim.json"
+        },
+        {
+          "id": "spell_simple_idle_loop",
+          "name": "Spell_Simple_Idle_Loop",
+          "category": "Idle",
+          "icon": "user",
+          "file": "spell_simple_idle_loop.anim.json"
+        },
+        {
+          "id": "spell_simple_shoot",
+          "name": "Spell_Simple_Shoot",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "spell_simple_shoot.anim.json"
+        },
+        {
+          "id": "sprint_loop",
+          "name": "Sprint_Loop",
+          "category": "Locomotion",
+          "icon": "wind",
+          "file": "sprint_loop.anim.json"
+        },
+        {
+          "id": "swim_fwd_loop",
+          "name": "Swim_Fwd_Loop",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "swim_fwd_loop.anim.json"
+        },
+        {
+          "id": "swim_idle_loop",
+          "name": "Swim_Idle_Loop",
+          "category": "Idle",
+          "icon": "user",
+          "file": "swim_idle_loop.anim.json"
+        },
+        {
+          "id": "sword_attack",
+          "name": "Sword_Attack",
+          "category": "Combat",
+          "icon": "swords",
+          "file": "sword_attack.anim.json"
+        },
+        {
+          "id": "sword_attack_rm",
+          "name": "Sword_Attack_RM",
+          "category": "Combat",
+          "icon": "swords",
+          "file": "sword_attack_rm.anim.json"
+        },
+        {
+          "id": "sword_idle",
+          "name": "Sword_Idle",
+          "category": "Idle",
+          "icon": "user",
+          "file": "sword_idle.anim.json"
+        },
+        {
+          "id": "walk_formal_loop",
+          "name": "Walk_Formal_Loop",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "walk_formal_loop.anim.json"
+        },
+        {
+          "id": "walk_loop",
+          "name": "Walk_Loop",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "walk_loop.anim.json"
+        }
+      ]
+    },
+    {
+      "id": "kaykit_adventures",
+      "name": "KayKit Adventures (CC0)",
+      "license": "CC0",
+      "description": "75 stylized RPG & combat animations by Kay Lousberg (CC0 1.0 Public Domain)",
+      "clips": [
+        {
+          "id": "1h_melee_attack_chop",
+          "name": "1H_Melee_Attack_Chop",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "1h_melee_attack_chop.anim.json"
+        },
+        {
+          "id": "1h_melee_attack_slice_diagonal",
+          "name": "1H_Melee_Attack_Slice_Diagonal",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "1h_melee_attack_slice_diagonal.anim.json"
+        },
+        {
+          "id": "1h_melee_attack_slice_horizontal",
+          "name": "1H_Melee_Attack_Slice_Horizontal",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "1h_melee_attack_slice_horizontal.anim.json"
+        },
+        {
+          "id": "1h_melee_attack_stab",
+          "name": "1H_Melee_Attack_Stab",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "1h_melee_attack_stab.anim.json"
+        },
+        {
+          "id": "1h_ranged_aiming",
+          "name": "1H_Ranged_Aiming",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "1h_ranged_aiming.anim.json"
+        },
+        {
+          "id": "1h_ranged_reload",
+          "name": "1H_Ranged_Reload",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "1h_ranged_reload.anim.json"
+        },
+        {
+          "id": "1h_ranged_shoot",
+          "name": "1H_Ranged_Shoot",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "1h_ranged_shoot.anim.json"
+        },
+        {
+          "id": "1h_ranged_shooting",
+          "name": "1H_Ranged_Shooting",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "1h_ranged_shooting.anim.json"
+        },
+        {
+          "id": "2h_melee_attack_chop",
+          "name": "2H_Melee_Attack_Chop",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "2h_melee_attack_chop.anim.json"
+        },
+        {
+          "id": "2h_melee_attack_slice",
+          "name": "2H_Melee_Attack_Slice",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "2h_melee_attack_slice.anim.json"
+        },
+        {
+          "id": "2h_melee_attack_spin",
+          "name": "2H_Melee_Attack_Spin",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "2h_melee_attack_spin.anim.json"
+        },
+        {
+          "id": "2h_melee_attack_spinning",
+          "name": "2H_Melee_Attack_Spinning",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "2h_melee_attack_spinning.anim.json"
+        },
+        {
+          "id": "2h_melee_attack_stab",
+          "name": "2H_Melee_Attack_Stab",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "2h_melee_attack_stab.anim.json"
+        },
+        {
+          "id": "2h_melee_idle",
+          "name": "2H_Melee_Idle",
+          "category": "Idle",
+          "icon": "user",
+          "file": "2h_melee_idle.anim.json"
+        },
+        {
+          "id": "2h_ranged_aiming",
+          "name": "2H_Ranged_Aiming",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "2h_ranged_aiming.anim.json"
+        },
+        {
+          "id": "2h_ranged_reload",
+          "name": "2H_Ranged_Reload",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "2h_ranged_reload.anim.json"
+        },
+        {
+          "id": "2h_ranged_shoot",
+          "name": "2H_Ranged_Shoot",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "2h_ranged_shoot.anim.json"
+        },
+        {
+          "id": "2h_ranged_shooting",
+          "name": "2H_Ranged_Shooting",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "2h_ranged_shooting.anim.json"
+        },
+        {
+          "id": "block",
+          "name": "Block",
+          "category": "Combat",
+          "icon": "shield",
+          "file": "block.anim.json"
+        },
+        {
+          "id": "block_attack",
+          "name": "Block_Attack",
+          "category": "Combat",
+          "icon": "shield",
+          "file": "block_attack.anim.json"
+        },
+        {
+          "id": "block_hit",
+          "name": "Block_Hit",
+          "category": "Combat",
+          "icon": "shield",
+          "file": "block_hit.anim.json"
+        },
+        {
+          "id": "blocking",
+          "name": "Blocking",
+          "category": "Combat",
+          "icon": "shield",
+          "file": "blocking.anim.json"
+        },
+        {
+          "id": "cheer",
+          "name": "Cheer",
+          "category": "Emotes",
+          "icon": "trophy",
+          "file": "cheer.anim.json"
+        },
+        {
+          "id": "death_a",
+          "name": "Death_A",
+          "category": "Combat",
+          "icon": "alert-triangle",
+          "file": "death_a.anim.json"
+        },
+        {
+          "id": "death_a_pose",
+          "name": "Death_A_Pose",
+          "category": "Combat",
+          "icon": "alert-triangle",
+          "file": "death_a_pose.anim.json"
+        },
+        {
+          "id": "death_b",
+          "name": "Death_B",
+          "category": "Combat",
+          "icon": "alert-triangle",
+          "file": "death_b.anim.json"
+        },
+        {
+          "id": "death_b_pose",
+          "name": "Death_B_Pose",
+          "category": "Combat",
+          "icon": "alert-triangle",
+          "file": "death_b_pose.anim.json"
+        },
+        {
+          "id": "dodge_backward",
+          "name": "Dodge_Backward",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "dodge_backward.anim.json"
+        },
+        {
+          "id": "dodge_forward",
+          "name": "Dodge_Forward",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "dodge_forward.anim.json"
+        },
+        {
+          "id": "dodge_left",
+          "name": "Dodge_Left",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "dodge_left.anim.json"
+        },
+        {
+          "id": "dodge_right",
+          "name": "Dodge_Right",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "dodge_right.anim.json"
+        },
+        {
+          "id": "dualwield_melee_attack_chop",
+          "name": "Dualwield_Melee_Attack_Chop",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "dualwield_melee_attack_chop.anim.json"
+        },
+        {
+          "id": "dualwield_melee_attack_slice",
+          "name": "Dualwield_Melee_Attack_Slice",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "dualwield_melee_attack_slice.anim.json"
+        },
+        {
+          "id": "dualwield_melee_attack_stab",
+          "name": "Dualwield_Melee_Attack_Stab",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "dualwield_melee_attack_stab.anim.json"
+        },
+        {
+          "id": "hit_a",
+          "name": "Hit_A",
+          "category": "Combat",
+          "icon": "alert-triangle",
+          "file": "hit_a.anim.json"
+        },
+        {
+          "id": "hit_b",
+          "name": "Hit_B",
+          "category": "Combat",
+          "icon": "alert-triangle",
+          "file": "hit_b.anim.json"
+        },
+        {
+          "id": "idle",
+          "name": "Idle",
+          "category": "Idle",
+          "icon": "user",
+          "file": "idle.anim.json"
+        },
+        {
+          "id": "interact",
+          "name": "Interact",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "interact.anim.json"
+        },
+        {
+          "id": "jump_full_long",
+          "name": "Jump_Full_Long",
+          "category": "Locomotion",
+          "icon": "arrow-up-circle",
+          "file": "jump_full_long.anim.json"
+        },
+        {
+          "id": "jump_full_short",
+          "name": "Jump_Full_Short",
+          "category": "Locomotion",
+          "icon": "arrow-up-circle",
+          "file": "jump_full_short.anim.json"
+        },
+        {
+          "id": "jump_idle",
+          "name": "Jump_Idle",
+          "category": "Idle",
+          "icon": "user",
+          "file": "jump_idle.anim.json"
+        },
+        {
+          "id": "jump_land",
+          "name": "Jump_Land",
+          "category": "Locomotion",
+          "icon": "arrow-up-circle",
+          "file": "jump_land.anim.json"
+        },
+        {
+          "id": "jump_start",
+          "name": "Jump_Start",
+          "category": "Locomotion",
+          "icon": "arrow-up-circle",
+          "file": "jump_start.anim.json"
+        },
+        {
+          "id": "lie_down",
+          "name": "Lie_Down",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "lie_down.anim.json"
+        },
+        {
+          "id": "lie_idle",
+          "name": "Lie_Idle",
+          "category": "Idle",
+          "icon": "user",
+          "file": "lie_idle.anim.json"
+        },
+        {
+          "id": "lie_pose",
+          "name": "Lie_Pose",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "lie_pose.anim.json"
+        },
+        {
+          "id": "lie_standup",
+          "name": "Lie_StandUp",
+          "category": "Idle",
+          "icon": "user",
+          "file": "lie_standup.anim.json"
+        },
+        {
+          "id": "pickup",
+          "name": "PickUp",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "pickup.anim.json"
+        },
+        {
+          "id": "running_a",
+          "name": "Running_A",
+          "category": "Locomotion",
+          "icon": "wind",
+          "file": "running_a.anim.json"
+        },
+        {
+          "id": "running_b",
+          "name": "Running_B",
+          "category": "Locomotion",
+          "icon": "wind",
+          "file": "running_b.anim.json"
+        },
+        {
+          "id": "running_strafe_left",
+          "name": "Running_Strafe_Left",
+          "category": "Locomotion",
+          "icon": "wind",
+          "file": "running_strafe_left.anim.json"
+        },
+        {
+          "id": "running_strafe_right",
+          "name": "Running_Strafe_Right",
+          "category": "Locomotion",
+          "icon": "wind",
+          "file": "running_strafe_right.anim.json"
+        },
+        {
+          "id": "sit_chair_down",
+          "name": "Sit_Chair_Down",
+          "category": "Emotes",
+          "icon": "armchair",
+          "file": "sit_chair_down.anim.json"
+        },
+        {
+          "id": "sit_chair_idle",
+          "name": "Sit_Chair_Idle",
+          "category": "Idle",
+          "icon": "user",
+          "file": "sit_chair_idle.anim.json"
+        },
+        {
+          "id": "sit_chair_pose",
+          "name": "Sit_Chair_Pose",
+          "category": "Emotes",
+          "icon": "armchair",
+          "file": "sit_chair_pose.anim.json"
+        },
+        {
+          "id": "sit_chair_standup",
+          "name": "Sit_Chair_StandUp",
+          "category": "Idle",
+          "icon": "user",
+          "file": "sit_chair_standup.anim.json"
+        },
+        {
+          "id": "sit_floor_down",
+          "name": "Sit_Floor_Down",
+          "category": "Emotes",
+          "icon": "armchair",
+          "file": "sit_floor_down.anim.json"
+        },
+        {
+          "id": "sit_floor_idle",
+          "name": "Sit_Floor_Idle",
+          "category": "Idle",
+          "icon": "user",
+          "file": "sit_floor_idle.anim.json"
+        },
+        {
+          "id": "sit_floor_pose",
+          "name": "Sit_Floor_Pose",
+          "category": "Emotes",
+          "icon": "armchair",
+          "file": "sit_floor_pose.anim.json"
+        },
+        {
+          "id": "sit_floor_standup",
+          "name": "Sit_Floor_StandUp",
+          "category": "Idle",
+          "icon": "user",
+          "file": "sit_floor_standup.anim.json"
+        },
+        {
+          "id": "spellcast_long",
+          "name": "Spellcast_Long",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "spellcast_long.anim.json"
+        },
+        {
+          "id": "spellcast_raise",
+          "name": "Spellcast_Raise",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "spellcast_raise.anim.json"
+        },
+        {
+          "id": "spellcast_shoot",
+          "name": "Spellcast_Shoot",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "spellcast_shoot.anim.json"
+        },
+        {
+          "id": "spellcasting",
+          "name": "Spellcasting",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "spellcasting.anim.json"
+        },
+        {
+          "id": "throw",
+          "name": "Throw",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "throw.anim.json"
+        },
+        {
+          "id": "unarmed_idle",
+          "name": "Unarmed_Idle",
+          "category": "Idle",
+          "icon": "user",
+          "file": "unarmed_idle.anim.json"
+        },
+        {
+          "id": "unarmed_melee_attack_kick",
+          "name": "Unarmed_Melee_Attack_Kick",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "unarmed_melee_attack_kick.anim.json"
+        },
+        {
+          "id": "unarmed_melee_attack_punch_a",
+          "name": "Unarmed_Melee_Attack_Punch_A",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "unarmed_melee_attack_punch_a.anim.json"
+        },
+        {
+          "id": "unarmed_melee_attack_punch_b",
+          "name": "Unarmed_Melee_Attack_Punch_B",
+          "category": "Combat",
+          "icon": "flame",
+          "file": "unarmed_melee_attack_punch_b.anim.json"
+        },
+        {
+          "id": "unarmed_pose",
+          "name": "Unarmed_Pose",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "unarmed_pose.anim.json"
+        },
+        {
+          "id": "use_item",
+          "name": "Use_Item",
+          "category": "Emotes",
+          "icon": "sparkles",
+          "file": "use_item.anim.json"
+        },
+        {
+          "id": "walking_a",
+          "name": "Walking_A",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "walking_a.anim.json"
+        },
+        {
+          "id": "walking_b",
+          "name": "Walking_B",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "walking_b.anim.json"
+        },
+        {
+          "id": "walking_backwards",
+          "name": "Walking_Backwards",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "walking_backwards.anim.json"
+        },
+        {
+          "id": "walking_c",
+          "name": "Walking_C",
+          "category": "Locomotion",
+          "icon": "footprints",
+          "file": "walking_c.anim.json"
+        }
+      ]
+    }
+  ]
+}

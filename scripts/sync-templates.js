@@ -34,6 +34,8 @@ const TOOLS = [
   { className: 'NodeGraphEditorTool', file: 'NodeGraphEditorTool.ejs', id: 'dialog-node-graph' },
   { className: 'PhotogrammetryEditorTool', file: 'PhotogrammetryEditorTool.ejs', id: 'dialog-photogrammetry' },
   { className: 'ShaderStudioEditorTool', file: 'ShaderStudioEditorTool.ejs', id: 'dialog-shader-studio' },
+  { className: 'KeyframeAnimatorEditorTool', file: 'KeyframeAnimatorEditorTool.ejs', id: 'dialog-keyframe-animator' },
+  { className: 'CharacterAnimationEditorTool', file: 'CharacterAnimationEditorTool.ejs', id: 'dialog-character-animation' },
 ];
 
 function getAppMetadata() {

@@ -15,7 +15,7 @@ export class CharacterAnimationEditorTool extends AbstractEditorTool {
   public readonly category = 'Characters';
   public readonly icon = 'person-standing';
   public readonly order = 16;
-  public readonly defaultOpen = false;
+  public readonly defaultOpen = true;
   public readonly description =
     'Apply Mixamo-style skeletal animations, tune speed/arm space/posture live, retarget Mixamo GLB/BVH clips, or generate character motions with AI.';
 

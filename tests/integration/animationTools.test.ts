@@ -39,6 +39,10 @@ import {
   parseAICharacterMotionResponse,
   parseAIKeyframeResponse,
 } from '../../src/animation/AIAnimationService';
+import {
+  inferClipCategoryAndIcon,
+  MotionSetLibrary,
+} from '../../src/animation/MotionSetLibrary';
 
 function createMockService() {
   const engine = new NullEngine();
@@ -391,5 +395,76 @@ Frame Time: 0.033333
     wpc.dispose();
     scene.dispose();
     engine.dispose();
+  });
+
+  it('manages built-in, manifest, and custom sets in MotionSetLibrary', async () => {
+    expect(inferClipCategoryAndIcon('SwordSlash').category).toBe('Combat');
+    expect(inferClipCategoryAndIcon('HappyIdle').category).toBe('Idle');
+    expect(inferClipCategoryAndIcon('SprintForward').category).toBe('Locomotion');
+    expect(inferClipCategoryAndIcon('VictoryDance').category).toBe('Emotes');
+
+    const lib = new MotionSetLibrary();
+    expect(lib.getSets().length).toBe(1);
+    expect(lib.getSets()[0].id).toBe('builtin_procedural');
+
+    const mockPack = {
+      format: 'mesheditor-motion-v1' as const,
+      name: 'HeroRun',
+      fps: 30,
+      frameCount: 2,
+      loop: true,
+      worldSpaceDeltas: true,
+      tracks: [{ bone: 'Hips', rotations: [0, 0, 0, 1, 0, 0, 0, 1] }],
+    };
+
+    const customSet = lib.registerCustomSet('my_pack.glb', [mockPack], 'GLB');
+    expect(customSet.sourceKind).toBe('custom');
+    expect(customSet.name).toBe('Custom: my_pack');
+    expect(customSet.clips.length).toBe(1);
+    expect(customSet.clips[0].category).toBe('Locomotion');
+
+    const resolvedCustom = await lib.resolveClipPack(customSet.id, customSet.clips[0].id);
+    expect(resolvedCustom).toBe(mockPack);
+
+    // Test manifest loading and lazy clip fetching with mocked global fetch
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      if (url.endsWith('sets.json')) {
+        return {
+          ok: true,
+          json: async () => ({
+            version: 1,
+            sets: [
+              {
+                id: 'quaternius_ual',
+                name: 'Quaternius Universal (CC0)',
+                license: 'CC0',
+                clips: [{ id: 'slash', name: 'SwordSlash', file: 'slash.anim.json' }],
+              },
+            ],
+          }),
+        } as any;
+      }
+      if (url.endsWith('slash.anim.json')) {
+        return {
+          ok: true,
+          json: async () => ({ ...mockPack, name: 'SwordSlash' }),
+        } as any;
+      }
+      return { ok: false } as any;
+    }) as any;
+
+    try {
+      await lib.loadManifest('assets/animations/sets.json');
+      const manifestSet = lib.getSetById('quaternius_ual');
+      expect(manifestSet).toBeDefined();
+      expect(manifestSet!.sourceKind).toBe('manifest');
+      expect(lib.getSets()[0].id).toBe('quaternius_ual');
+
+      const lazyPack = await lib.resolveClipPack('quaternius_ual', 'slash');
+      expect(lazyPack?.name).toBe('SwordSlash');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

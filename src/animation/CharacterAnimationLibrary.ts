@@ -16,6 +16,7 @@ import {
   MotionPackClip,
   resolveCanonicalBoneKey,
 } from './AnimationRetargeter';
+import { MotionSetLibrary } from './MotionSetLibrary';
 
 export type CharacterClipCategory =
   | 'Idle'
@@ -921,8 +922,10 @@ function findMatchingBone(skeleton: Skeleton, targetName: string): Bone | null {
  * clip stacking into Babylon.js AnimationGroups, crossfading, and AI motion baking.
  */
 export class CharacterAnimationService {
+  public readonly motionLibrary = new MotionSetLibrary();
   public params: CharacterMotionParams = { ...DEFAULT_CHARACTER_MOTION_PARAMS };
   public activePreviewClipId: string | null = null;
+  public activePreviewPack: MotionPackClip | null = null;
   public activeRetargetedClipName: string | null = null;
   private retargetedPacks: Map<string, MotionPackClip> = new Map();
   private previewGroup: AnimationGroup | null = null;
@@ -1002,12 +1005,80 @@ export class CharacterAnimationService {
       this.previewGroup = null;
     }
     this.activePreviewClipId = null;
+    this.activePreviewPack = null;
     if (resetPose) {
       const rigged = this.getActiveRiggedMesh();
       if (rigged?.skeleton) {
         resetSkeletonToBindPose(rigged.skeleton);
       }
     }
+  }
+
+  /**
+   * Plays a live preview of a MotionPackClip (from a CC0 set or imported Custom Set)
+   * without permanently adding it to the character's Applied Clips stack until "+ Add Clip".
+   */
+  public async previewMotionPack(
+    pack: MotionPackClip,
+    preferredMesh?: AbstractMesh | null
+  ): Promise<AnimationGroup> {
+    const rigged = this.getActiveRiggedMesh(preferredMesh);
+    if (!rigged?.skeleton) {
+      throw new Error('Select a rigged character first (use Rigging & Weight Paint to auto-rig).');
+    }
+    if (this.service.weightPaintController?.isActive) {
+      this.service.weightPaintController.setActive(false);
+    }
+    for (const ag of this.service.scene.animationGroups) {
+      ag.stop();
+    }
+    this.stopPreview(true);
+
+    const previewName = `__char_preview_pack_${pack.name}`;
+    const res = await applyMotionPackToSkeleton(this.service, rigged.skeleton, pack, {
+      clipName: previewName,
+      useAIFallback: false,
+      tuning: this.params,
+      autoPlay: true,
+    });
+    const group = res.animationGroup;
+    // Keep preview out of public scene.animationGroups until permanently added
+    const idx = this.service.scene.animationGroups.indexOf(group);
+    if (idx !== -1) {
+      this.service.scene.animationGroups.splice(idx, 1);
+    }
+    this.retargetedPacks.delete(previewName);
+    this.activeRetargetedClipName = null;
+    this.service.loadAnimationsFromScene();
+
+    this.previewGroup = group;
+    this.activePreviewPack = pack;
+    this.activePreviewClipId = null;
+    return group;
+  }
+
+  /**
+   * Permanently adds a MotionPackClip (from any CC0 or Custom Set) to the character's
+   * Applied Clips stack with current Live Motion Tuning parameters.
+   */
+  public async applyMotionPackClip(
+    pack: MotionPackClip,
+    customName?: string,
+    preferredMesh?: AbstractMesh | null
+  ): Promise<AnimationGroup> {
+    const rigged = this.getActiveRiggedMesh(preferredMesh);
+    if (!rigged?.skeleton) {
+      throw new Error('Select a rigged character first (use Rigging & Weight Paint to auto-rig).');
+    }
+    this.stopPreview(true);
+    const finalName = (customName || pack.name).trim();
+    const res = await applyMotionPackToSkeleton(this.service, rigged.skeleton, pack, {
+      clipName: finalName,
+      useAIFallback: true,
+      tuning: this.params,
+      autoPlay: true,
+    });
+    return res.animationGroup;
   }
 
   /**
@@ -1177,14 +1248,29 @@ export class CharacterAnimationService {
       );
 
       const keys: Array<{ frame: number; value: Quaternion }> = [];
+      // Detect whether this skeleton's LeftArm is on world -X (imported Mixamo GLB/FBX)
+      // vs world +X (Auto-Rig), so procedural clips align identically on both!
+      let mirrorProceduralX = false;
+      const upperLNode = findMatchingBone(skeleton, 'UpperArm_L')?.getTransformNode();
+      const hipsNodeCheck = findMatchingBone(skeleton, 'Hips')?.getTransformNode();
+      if (upperLNode && hipsNodeCheck) {
+        upperLNode.computeWorldMatrix(true);
+        hipsNodeCheck.computeWorldMatrix(true);
+        const dx = upperLNode.getAbsolutePosition().x - hipsNodeCheck.getAbsolutePosition().x;
+        if (dx < -1e-4) mirrorProceduralX = true;
+      }
+
       let prevQ: Quaternion | null = null;
       for (const sf of sampledFrames) {
         const deg = sf.bones[boneName] || [0, 0, 0];
-        const worldDeltaQ = Quaternion.RotationYawPitchRoll(
+        let worldDeltaQ = Quaternion.RotationYawPitchRoll(
           deg[1] * DEG_TO_RAD,
           deg[0] * DEG_TO_RAD,
           deg[2] * DEG_TO_RAD
         );
+        if (mirrorProceduralX) {
+          worldDeltaQ = new Quaternion(worldDeltaQ.x, -worldDeltaQ.y, -worldDeltaQ.z, worldDeltaQ.w);
+        }
         const localDeltaQ = conjugateWorldQuatToParentLocal(worldDeltaQ, parentBasis);
         const finalQ = localDeltaQ.multiply(restQ);
         if (prevQ && Quaternion.Dot(prevQ, finalQ) < 0) {
