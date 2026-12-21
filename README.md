@@ -266,7 +266,8 @@ Access all modeling, material, character, and optimization tools from the **Tool
 
 - **Modeling & Creation**: Parametric Primitives, Mini CAD, CSG2 Booleans (Union / Subtract / Intersect), Sub-Mesh Facet Editing (extrude, inset, arc, cut-through), Dynamic Topology Sculpting, Voxel Painter, 3D Spline Path Extrusion, 3D Extruded Text, Surface Decal Projection, Heightmap Terrain with 3-texture RGB splatting, Gaussian Splatting, Photogrammetry, and Node Geometry / Node Material (NGE / NME) Graphs.
 - **Materials, Painting & UVs**: Full PBR Material Editor, Conformal UV Unwrapping (LSCM / ABF), 3D UV Texture Painting, High-to-Low Poly Texture Baking (Normal, AO, Diffuse), AI Texture Generator, and Shader Studio.
-- **Characters & Animation**: Skeletal Rigging & Vertex Weight Painting, Animation Player & Timeline Scrubber.
+- **Characters**: Skeletal Rigging & Vertex Weight Painting (Humanoid, Chibi, 65-bone Mixamo Standard, Quadruped, Spine presets with contour-fit & geodesic skinning) and **Character Animation** (120+ bundled CC0 clips from Quaternius Universal & KayKit Adventures, Live Motion Tuning, universal Mixamo/GLB/BVH retargeting, Custom Sets, and AI pose generation).
+- **Animation**: **Keyframe Animator** (docked bottom timeline, multi-mesh position/rotation/scale tracks, 10 easing curves, 8 one-click motion presets, AI prompt-to-keyframe) and **Animation Player** for multi-clip GLB playback & export.
 - **Optimization & Export**: QEM Polygon Decimation, WebP Texture Optimization, Draco Compression, and export to `.glb`, `.gltf`, `.obj`, and `.stl`.
 
 Explore the full feature showcase at **[Studio & Formats](https://peer2p.github.io/mesheditor/features.html)**.

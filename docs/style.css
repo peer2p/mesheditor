@@ -3367,6 +3367,12 @@ a:hover {
   color: var(--accent-hover);
 }
 
+.badge-shipped {
+  background: rgba(63, 185, 80, 0.18);
+  border: 1px solid rgba(63, 185, 80, 0.45);
+  color: var(--success-color);
+}
+
 .roadmap-step-num {
   font-size: 13px;
   font-weight: 800;
