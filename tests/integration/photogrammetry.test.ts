@@ -159,7 +159,7 @@ describe('PhotogrammetryEngine & PhotogrammetryEditorTool', () => {
     const pgTool = tools.find((t) => t.name === 'photogrammetry') as PhotogrammetryEditorTool;
     expect(pgTool).toBeDefined();
     expect(pgTool.dialogId).toBe('dialog-photogrammetry');
-    expect(pgTool.category).toBe('Creation');
+    expect(pgTool.category).toBe('Generators');
     expect(pgTool.getViewTemplate()).toContain('id="dialog-photogrammetry"');
 
     // Mount template into DOM and verify warning banner + disabled button until 4 tags are assigned
