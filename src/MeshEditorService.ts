@@ -65,6 +65,11 @@ import {
 import { subdivideCatmullClarkMesh } from './geometry/organicGeometry';
 import { normalizeWireframeFillModesForGltfExport } from './geometry/exportFillModeUtils';
 import { ensureVertexAttributesMatchPositions } from './geometry/vertexAttributeUtils';
+import {
+  createMeshSkinningContext,
+  getSkinnedVertexWorldPosition,
+  worldToUnskinnedLocalPosition,
+} from './geometry/vertexSkinningUtils';
 import { KeyframeAnimationService } from './animation/KeyframeAnimationService';
 import { CharacterAnimationService } from './animation/CharacterAnimationLibrary';
 import { ColladaConverter } from './loaders/ColladaConverter';
@@ -4473,8 +4478,8 @@ export class MeshEditorService {
       }
     }
 
-    mesh.computeWorldMatrix(true);
-    const worldPos = Vector3.TransformCoordinates(targetPos, mesh.getWorldMatrix());
+    const skinCtx = createMeshSkinningContext(mesh);
+    const worldPos = getSkinnedVertexWorldPosition(skinCtx, vertexIndex, targetPos);
 
     this.attachVertexGizmo(worldPos);
     this.refreshVertexHandles();
@@ -4495,9 +4500,7 @@ export class MeshEditorService {
     const indices = mesh.getIndices();
     if (!positions) return;
 
-    mesh.computeWorldMatrix(true);
-    const invMat = mesh.getWorldMatrix().clone().invert();
-    const localPoint = Vector3.TransformCoordinates(worldPoint, invMat);
+    const skinCtx = createMeshSkinningContext(mesh);
 
     let candidateIndices: number[] = [];
     if (faceId !== undefined && indices && faceId * 3 + 2 < indices.length) {
@@ -4515,10 +4518,9 @@ export class MeshEditorService {
     let closestIdx = candidateIndices[0];
     let minDistSq = Infinity;
     for (const idx of candidateIndices) {
-      const d2 =
-        (positions[idx * 3] - localPoint.x) ** 2 +
-        (positions[idx * 3 + 1] - localPoint.y) ** 2 +
-        (positions[idx * 3 + 2] - localPoint.z) ** 2;
+      const localPos = new Vector3(positions[idx * 3], positions[idx * 3 + 1], positions[idx * 3 + 2]);
+      const candidateWorld = getSkinnedVertexWorldPosition(skinCtx, idx, localPos);
+      const d2 = Vector3.DistanceSquared(candidateWorld, worldPoint);
       if (d2 < minDistSq) {
         minDistSq = d2;
         closestIdx = idx;
@@ -4745,9 +4747,6 @@ export class MeshEditorService {
     const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
     if (!positions) return;
 
-    mesh.computeWorldMatrix(true);
-    const wm = mesh.getWorldMatrix();
-
     // Determine target vertex indices to show
     const targetIndices = new Set<number>();
     const indices = mesh.getIndices();
@@ -4824,6 +4823,7 @@ export class MeshEditorService {
     }
 
     // Group coincident vertices
+    const skinCtx = createMeshSkinningContext(mesh);
     const spatialMap = new Map<
       string,
       { worldPos: Vector3; localPos: Vector3; indices: number[]; primaryIndex: number }
@@ -4836,7 +4836,7 @@ export class MeshEditorService {
       const key = `${lx.toFixed(3)},${ly.toFixed(3)},${lz.toFixed(3)}`;
       if (!spatialMap.has(key)) {
         const localPos = new Vector3(lx, ly, lz);
-        const worldPos = Vector3.TransformCoordinates(localPos, wm);
+        const worldPos = getSkinnedVertexWorldPosition(skinCtx, idx, localPos);
         spatialMap.set(key, { worldPos, localPos, indices: [idx], primaryIndex: idx });
       } else {
         spatialMap.get(key)!.indices.push(idx);
@@ -4934,9 +4934,12 @@ export class MeshEditorService {
     const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
     if (!positions) return;
 
-    mesh.computeWorldMatrix(true);
-    const invMat = mesh.getWorldMatrix().clone().invert();
-    const localTarget = Vector3.TransformCoordinates(this.vertexGizmoNode.position, invMat);
+    const skinCtx = createMeshSkinningContext(mesh);
+    const localTarget = worldToUnskinnedLocalPosition(
+      skinCtx,
+      this.selectedVertexIndex,
+      this.vertexGizmoNode.position
+    );
 
     const posArray = Array.from(positions);
     for (const idx of this.selectedVertexIndices) {
@@ -5003,9 +5006,9 @@ export class MeshEditorService {
         if (this.facetEditorActive && this.facetEditMode === 'vertex') {
           this.refreshVertexHandles();
           if (this.selectedVertexIndex === vertexIdx && this.vertexGizmoNode) {
-            targetMesh.computeWorldMatrix(true);
+            const skinCtx = createMeshSkinningContext(targetMesh);
             this.vertexGizmoNode.position.copyFrom(
-              Vector3.TransformCoordinates(beforePos, targetMesh.getWorldMatrix())
+              getSkinnedVertexWorldPosition(skinCtx, vertexIdx, beforePos)
             );
             this.events.onVertexSelected?.(vertexIdx, this.vertexGizmoNode.position);
           }
@@ -5028,9 +5031,9 @@ export class MeshEditorService {
         if (this.facetEditorActive && this.facetEditMode === 'vertex') {
           this.refreshVertexHandles();
           if (this.selectedVertexIndex === vertexIdx && this.vertexGizmoNode) {
-            targetMesh.computeWorldMatrix(true);
+            const skinCtx = createMeshSkinningContext(targetMesh);
             this.vertexGizmoNode.position.copyFrom(
-              Vector3.TransformCoordinates(afterPos, targetMesh.getWorldMatrix())
+              getSkinnedVertexWorldPosition(skinCtx, vertexIdx, afterPos)
             );
             this.events.onVertexSelected?.(vertexIdx, this.vertexGizmoNode.position);
           }
@@ -5055,9 +5058,12 @@ export class MeshEditorService {
       positions[this.selectedVertexIndex * 3 + 2]
     );
 
-    mesh.computeWorldMatrix(true);
-    const invMat = mesh.getWorldMatrix().clone().invert();
-    const localTarget = Vector3.TransformCoordinates(new Vector3(x, y, z), invMat);
+    const skinCtx = createMeshSkinningContext(mesh);
+    const localTarget = worldToUnskinnedLocalPosition(
+      skinCtx,
+      this.selectedVertexIndex,
+      new Vector3(x, y, z)
+    );
 
     const afterPos = localTarget.clone();
     const posArray = Array.from(positions);
@@ -5294,13 +5300,14 @@ export class MeshEditorService {
   ): { mesh: LinesMesh; isQuad: boolean } | null {
     if (mesh.isDisposed() || !Number.isInteger(faceId) || faceId < 0) return null;
 
-    mesh.computeWorldMatrix(true);
-    const worldMatrix = mesh.getWorldMatrix();
+    const skinCtx = createMeshSkinningContext(mesh);
     const quad = this.facetSingleTriangleMode ? null : this.getQuadFaceInfo(mesh, faceId);
     let points: Vector3[];
 
     if (quad) {
-      points = quad.quadPositions.map((position) => Vector3.TransformCoordinates(position, worldMatrix));
+      points = quad.quadPositions.map((position, cornerIdx) =>
+        getSkinnedVertexWorldPosition(skinCtx, quad.quadIndices[cornerIdx], position)
+      );
       points.push(points[0]);
     } else {
       const indices = mesh.getIndices();
@@ -5313,7 +5320,7 @@ export class MeshEditorService {
       }
       points = faceIndices.map((index) => {
         const position = new Vector3(positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2]);
-        return Vector3.TransformCoordinates(position, worldMatrix);
+        return getSkinnedVertexWorldPosition(skinCtx, index, position);
       });
       points.push(points[0]);
     }
