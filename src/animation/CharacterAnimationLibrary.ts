@@ -767,6 +767,8 @@ export const PROCEDURAL_CHARACTER_CLIPS: readonly ProceduralClipDefinition[] = [
 function mirrorBoneName(name: string): string {
   if (name.endsWith('_L')) return `${name.slice(0, -2)}_R`;
   if (name.endsWith('_R')) return `${name.slice(0, -2)}_L`;
+  if (name.endsWith('.L')) return `${name.slice(0, -2)}.R`;
+  if (name.endsWith('.R')) return `${name.slice(0, -2)}.L`;
   if (name.includes('Left')) return name.replace('Left', 'Right');
   if (name.includes('Right')) return name.replace('Right', 'Left');
   return name;
@@ -1165,6 +1167,7 @@ export class CharacterAnimationService {
     fps = 30
   ): AnimationGroup {
     ensureBoneRestPoseMetadata(skeleton);
+    resetSkeletonToBindPose(skeleton);
     const frameInfo = this.analyzeSkeletonFrame(skeleton);
     const scene = this.service.scene;
 
@@ -1199,11 +1202,12 @@ export class CharacterAnimationService {
         let rz = params.mirror ? -rawAngles[2] : rawAngles[2];
 
         // Compensate for A-pose bind arm slope + Mixamo-style Arm Space & Posture overrides
-        if (boneName === 'UpperArm_L') {
+        const canonBone = resolveCanonicalBoneKey(boneName);
+        if (canonBone === 'UpperArm_L') {
           rz += frameInfo.bindArmDropDeg + params.armSpace;
-        } else if (boneName === 'UpperArm_R') {
+        } else if (canonBone === 'UpperArm_R') {
           rz -= frameInfo.bindArmDropDeg + params.armSpace;
-        } else if (boneName === 'Spine' || boneName === 'Chest') {
+        } else if (canonBone === 'Spine' || canonBone === 'Chest') {
           rx += params.posture * 0.5;
         }
 
@@ -1223,6 +1227,63 @@ export class CharacterAnimationService {
 
       sampledFrames.push({ frame: f, hipsOffset, bones: adjustedBones });
     }
+
+    // Detect target skeleton's world-space LeftArm X sign and Forward Facing Z sign.
+    // Built-in procedural clips are authored in source frame: LeftArm at +X, facing +Z.
+    let dstLeftArmSignX = 1;
+    const upperLNode = findMatchingBone(skeleton, 'UpperArm_L')?.getTransformNode();
+    const hipsNodeCheck = findMatchingBone(skeleton, 'Hips')?.getTransformNode();
+    if (upperLNode && hipsNodeCheck) {
+      upperLNode.computeWorldMatrix(true);
+      hipsNodeCheck.computeWorldMatrix(true);
+      const dx = upperLNode.getAbsolutePosition().x - hipsNodeCheck.getAbsolutePosition().x;
+      if (Math.abs(dx) > 1e-4) {
+        dstLeftArmSignX = dx < 0 ? -1 : 1;
+      }
+    }
+
+    let dstFacingSignZ = 0;
+    const footLNode = findMatchingBone(skeleton, 'Foot_L')?.getTransformNode();
+    const toeLNode = findMatchingBone(skeleton, 'Toe_L')?.getTransformNode();
+    if (footLNode && toeLNode) {
+      footLNode.computeWorldMatrix(true);
+      toeLNode.computeWorldMatrix(true);
+      const dz = toeLNode.getAbsolutePosition().z - footLNode.getAbsolutePosition().z;
+      if (Math.abs(dz) > 1e-4) dstFacingSignZ = dz < 0 ? -1 : 1;
+    }
+    if (dstFacingSignZ === 0) {
+      const footRNode = findMatchingBone(skeleton, 'Foot_R')?.getTransformNode();
+      const toeRNode = findMatchingBone(skeleton, 'Toe_R')?.getTransformNode();
+      if (footRNode && toeRNode) {
+        footRNode.computeWorldMatrix(true);
+        toeRNode.computeWorldMatrix(true);
+        const dz = toeRNode.getAbsolutePosition().z - footRNode.getAbsolutePosition().z;
+        if (Math.abs(dz) > 1e-4) dstFacingSignZ = dz < 0 ? -1 : 1;
+      }
+    }
+    if (dstFacingSignZ === 0) {
+      const headNode = findMatchingBone(skeleton, 'Head')?.getTransformNode();
+      const faceNode = skeleton.bones
+        .find((b) => /eye|nose|jaw/i.test(b.name))
+        ?.getTransformNode();
+      if (headNode && faceNode) {
+        headNode.computeWorldMatrix(true);
+        faceNode.computeWorldMatrix(true);
+        const dz = faceNode.getAbsolutePosition().z - headNode.getAbsolutePosition().z;
+        if (Math.abs(dz) > 1e-4) dstFacingSignZ = dz < 0 ? -1 : 1;
+      }
+    }
+    if (dstFacingSignZ === 0) {
+      dstFacingSignZ = 1;
+    }
+
+    // Exact 3D alignment from procedural source frame (+X left arm, +Z facing) to target (sX, sZ):
+    // - (+1, +1) => Identity:        q' = (+qx, +qy, +qz, qw), pos' = (+dx, dy, +dz)
+    // - (-1, +1) => YZ-plane mirror: q' = (+qx, -qy, -qz, qw), pos' = (-dx, dy, +dz)
+    // - (+1, -1) => XY-plane mirror: q' = (-qx, -qy, +qz, qw), pos' = (+dx, dy, -dz)
+    // - (-1, -1) => 180-deg Y rot:   q' = (-qx, +qy, -qz, qw), pos' = (-dx, dy, -dz)
+    const sX = dstLeftArmSignX;
+    const sZ = dstFacingSignZ;
 
     // Create Quaternion animations on each bone's linked TransformNode,
     // conjugating world-space delta rotations into each bone's exact parent-local frame
@@ -1248,18 +1309,6 @@ export class CharacterAnimationService {
       );
 
       const keys: Array<{ frame: number; value: Quaternion }> = [];
-      // Detect whether this skeleton's LeftArm is on world -X (imported Mixamo GLB/FBX)
-      // vs world +X (Auto-Rig), so procedural clips align identically on both!
-      let mirrorProceduralX = false;
-      const upperLNode = findMatchingBone(skeleton, 'UpperArm_L')?.getTransformNode();
-      const hipsNodeCheck = findMatchingBone(skeleton, 'Hips')?.getTransformNode();
-      if (upperLNode && hipsNodeCheck) {
-        upperLNode.computeWorldMatrix(true);
-        hipsNodeCheck.computeWorldMatrix(true);
-        const dx = upperLNode.getAbsolutePosition().x - hipsNodeCheck.getAbsolutePosition().x;
-        if (dx < -1e-4) mirrorProceduralX = true;
-      }
-
       let prevQ: Quaternion | null = null;
       for (const sf of sampledFrames) {
         const deg = sf.bones[boneName] || [0, 0, 0];
@@ -1268,8 +1317,13 @@ export class CharacterAnimationService {
           deg[0] * DEG_TO_RAD,
           deg[2] * DEG_TO_RAD
         );
-        if (mirrorProceduralX) {
-          worldDeltaQ = new Quaternion(worldDeltaQ.x, -worldDeltaQ.y, -worldDeltaQ.z, worldDeltaQ.w);
+        if (sX !== 1 || sZ !== 1) {
+          worldDeltaQ = new Quaternion(
+            sZ * worldDeltaQ.x,
+            sX * sZ * worldDeltaQ.y,
+            sX * worldDeltaQ.z,
+            worldDeltaQ.w
+          );
         }
         const localDeltaQ = conjugateWorldQuatToParentLocal(worldDeltaQ, parentBasis);
         const finalQ = localDeltaQ.multiply(restQ);
@@ -1308,7 +1362,7 @@ export class CharacterAnimationService {
       );
       const posKeys: Array<{ frame: number; value: Vector3 }> = sampledFrames.map((sf) => {
         const off = sf.hipsOffset || [0, 0, 0];
-        const worldOff = new Vector3(off[0], off[1], off[2]);
+        const worldOff = new Vector3(off[0] * sX, off[1], off[2] * sZ);
         const localOff = invHipsParentMat
           ? Vector3.TransformNormal(worldOff, invHipsParentMat)
           : worldOff;
@@ -1327,7 +1381,9 @@ export class CharacterAnimationService {
   }
 
   /**
-   * Builds a Babylon.js AnimationGroup from an AI-generated pose-to-pose motion plan.
+   * Builds a Babylon.js AnimationGroup from an AI-generated pose-to-pose motion plan
+   * using C1-continuous Fritsch-Carlson cubic Hermite splines (zero stop-and-go stutter,
+   * zero overshoot, seamless loop tangents, and automatic missing-bone interpolation).
    */
   public buildAICharacterAnimationGroup(
     skeleton: Skeleton,
@@ -1336,7 +1392,142 @@ export class CharacterAnimationService {
     groupName?: string,
     fps = 30
   ): AnimationGroup {
-    const kfs = plan.keyframes;
+    // 1. Sort & deduplicate keyframes by normalized time t in [0, 1]
+    const rawSorted = [...plan.keyframes].sort((a, b) => a.t - b.t);
+    const kfs: typeof rawSorted = [];
+    for (const kf of rawSorted) {
+      if (kfs.length > 0 && Math.abs(kf.t - kfs[kfs.length - 1].t) < 1e-4) {
+        kfs[kfs.length - 1] = kf;
+      } else {
+        kfs.push(kf);
+      }
+    }
+    if (kfs.length === 0) {
+      kfs.push({ t: 0, bones: {} }, { t: 1, bones: {} });
+    }
+    if (kfs[0].t > 1e-4) {
+      kfs.unshift({
+        t: 0,
+        hipsOffset: kfs[0].hipsOffset ? { ...kfs[0].hipsOffset } : undefined,
+        bones: { ...kfs[0].bones },
+      });
+    } else {
+      kfs[0] = { ...kfs[0], t: 0 };
+    }
+    if (kfs[kfs.length - 1].t < 1 - 1e-4) {
+      const endSrc = plan.loop ? kfs[0] : kfs[kfs.length - 1];
+      kfs.push({
+        t: 1,
+        hipsOffset: endSrc.hipsOffset ? { ...endSrc.hipsOffset } : undefined,
+        bones: { ...endSrc.bones },
+      });
+    } else {
+      kfs[kfs.length - 1] = { ...kfs[kfs.length - 1], t: 1 };
+    }
+
+    const n = kfs.length;
+    const times = kfs.map((k) => k.t);
+
+    // 2. Collect all animated bone names and fill missing per-keyframe entries smoothly
+    const allBoneNames = new Set<string>();
+    for (const kf of kfs) {
+      for (const bn of Object.keys(kf.bones)) {
+        allBoneNames.add(bn);
+      }
+    }
+
+    const boneSeries = new Map<string, [number[], number[], number[]]>();
+    for (const bn of allBoneNames) {
+      const presentIdx: number[] = [];
+      for (let i = 0; i < n; i++) {
+        if (kfs[i].bones[bn]) presentIdx.push(i);
+      }
+      const xs = new Array<number>(n);
+      const ys = new Array<number>(n);
+      const zs = new Array<number>(n);
+      for (let i = 0; i < n; i++) {
+        const direct = kfs[i].bones[bn];
+        if (direct) {
+          xs[i] = direct[0];
+          ys[i] = direct[1];
+          zs[i] = direct[2];
+        } else {
+          // Interpolate from nearest surrounding keyframes that specify this bone
+          let prev = -1;
+          let next = -1;
+          for (const pi of presentIdx) {
+            if (pi < i) prev = pi;
+            if (pi > i && next === -1) next = pi;
+          }
+          if (prev !== -1 && next !== -1) {
+            const alpha = (times[i] - times[prev]) / Math.max(1e-5, times[next] - times[prev]);
+            const vp = kfs[prev].bones[bn]!;
+            const vn = kfs[next].bones[bn]!;
+            xs[i] = vp[0] + (vn[0] - vp[0]) * alpha;
+            ys[i] = vp[1] + (vn[1] - vp[1]) * alpha;
+            zs[i] = vp[2] + (vn[2] - vp[2]) * alpha;
+          } else {
+            const fallback = kfs[prev !== -1 ? prev : next !== -1 ? next : 0].bones[bn] || [0, 0, 0];
+            xs[i] = fallback[0];
+            ys[i] = fallback[1];
+            zs[i] = fallback[2];
+          }
+        }
+      }
+      boneSeries.set(bn, [xs, ys, zs]);
+    }
+
+    const hipsX = kfs.map((k) => k.hipsOffset?.x || 0);
+    const hipsY = kfs.map((k) => k.hipsOffset?.y || 0);
+    const hipsZ = kfs.map((k) => k.hipsOffset?.z || 0);
+
+    // 3. Precompute Fritsch-Carlson monotone cubic Hermite tangents for smooth C1 motion
+    const computeTangents = (vals: number[], loop: boolean): number[] => {
+      const m = new Array<number>(n).fill(0);
+      if (n < 2) return m;
+      const d = new Array<number>(n - 1);
+      for (let i = 0; i < n - 1; i++) {
+        d[i] = (vals[i + 1] - vals[i]) / Math.max(1e-5, times[i + 1] - times[i]);
+      }
+      for (let i = 1; i < n - 1; i++) {
+        if (d[i - 1] * d[i] > 0) {
+          m[i] = (2 * d[i - 1] * d[i]) / (d[i - 1] + d[i]);
+        } else {
+          m[i] = 0;
+        }
+      }
+      if (loop && n >= 3) {
+        const dPrev = d[n - 2];
+        const dNext = d[0];
+        const seam = dPrev * dNext > 0 ? (2 * dPrev * dNext) / (dPrev + dNext) : 0;
+        m[0] = seam;
+        m[n - 1] = seam;
+      }
+      return m;
+    };
+
+    const evalHermite = (vals: number[], tangents: number[], segIdx: number, u: number, h: number): number => {
+      const u2 = u * u;
+      const u3 = u2 * u;
+      const h00 = 2 * u3 - 3 * u2 + 1;
+      const h10 = u3 - 2 * u2 + u;
+      const h01 = -2 * u3 + 3 * u2;
+      const h11 = u3 - u2;
+      return h00 * vals[segIdx] + h10 * h * tangents[segIdx] + h01 * vals[segIdx + 1] + h11 * h * tangents[segIdx + 1];
+    };
+
+    const boneTangents = new Map<string, [number[], number[], number[]]>();
+    for (const [bn, [xs, ys, zs]] of boneSeries.entries()) {
+      boneTangents.set(bn, [
+        computeTangents(xs, plan.loop),
+        computeTangents(ys, plan.loop),
+        computeTangents(zs, plan.loop),
+      ]);
+    }
+    const hipsTanX = computeTangents(hipsX, plan.loop);
+    const hipsTanY = computeTangents(hipsY, plan.loop);
+    const hipsTanZ = computeTangents(hipsZ, plan.loop);
+
     const def: ProceduralClipDefinition = {
       id: `ai_${Date.now()}`,
       name: groupName || plan.name,
@@ -1347,39 +1538,31 @@ export class CharacterAnimationService {
       loop: plan.loop,
       description: plan.reasoning,
       evaluate: (p, prm) => {
-        // Find surrounding pose keyframes
-        let a = kfs[0];
-        let b = kfs[kfs.length - 1];
-        for (let i = 0; i < kfs.length - 1; i++) {
-          if (p >= kfs[i].t && p <= kfs[i + 1].t) {
-            a = kfs[i];
-            b = kfs[i + 1];
+        const clampedP = Math.max(0, Math.min(1, p));
+        let segIdx = n - 2;
+        for (let i = 0; i < n - 1; i++) {
+          if (clampedP >= times[i] && clampedP <= times[i + 1]) {
+            segIdx = i;
             break;
           }
         }
-        const span = Math.max(1e-5, b.t - a.t);
-        const rawT = Math.max(0, Math.min(1, (p - a.t) / span));
-        // Smoothstep cosine interpolation for organic motion
-        const smoothT = 0.5 - 0.5 * Math.cos(rawT * Math.PI);
+        const h = Math.max(1e-5, times[segIdx + 1] - times[segIdx]);
+        const u = Math.max(0, Math.min(1, (clampedP - times[segIdx]) / h));
 
         const bones: Record<string, [number, number, number]> = {};
-        const allBoneNames = new Set([...Object.keys(a.bones), ...Object.keys(b.bones)]);
-        for (const bn of allBoneNames) {
-          const va = a.bones[bn] || [0, 0, 0];
-          const vb = b.bones[bn] || [0, 0, 0];
+        for (const [bn, [xs, ys, zs]] of boneSeries.entries()) {
+          const [tx, ty, tz] = boneTangents.get(bn)!;
           bones[bn] = [
-            (va[0] + (vb[0] - va[0]) * smoothT) * prm.intensity,
-            (va[1] + (vb[1] - va[1]) * smoothT) * prm.intensity,
-            (va[2] + (vb[2] - va[2]) * smoothT) * prm.intensity,
+            evalHermite(xs, tx, segIdx, u, h) * prm.intensity,
+            evalHermite(ys, ty, segIdx, u, h) * prm.intensity,
+            evalHermite(zs, tz, segIdx, u, h) * prm.intensity,
           ];
         }
 
-        const ha = a.hipsOffset || { x: 0, y: 0, z: 0 };
-        const hb = b.hipsOffset || { x: 0, y: 0, z: 0 };
         const hipsOffset: [number, number, number] = [
-          ((ha.x || 0) + ((hb.x || 0) - (ha.x || 0)) * smoothT) * prm.intensity,
-          ((ha.y || 0) + ((hb.y || 0) - (ha.y || 0)) * smoothT) * prm.intensity,
-          ((ha.z || 0) + ((hb.z || 0) - (ha.z || 0)) * smoothT) * prm.intensity,
+          evalHermite(hipsX, hipsTanX, segIdx, u, h) * prm.intensity,
+          evalHermite(hipsY, hipsTanY, segIdx, u, h) * prm.intensity,
+          evalHermite(hipsZ, hipsTanZ, segIdx, u, h) * prm.intensity,
         ];
 
         return { hipsOffset, bones };

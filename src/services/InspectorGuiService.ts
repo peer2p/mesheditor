@@ -1047,16 +1047,26 @@ export class InspectorGuiService {
         this.app.selectAnimationGroup(name);
       });
 
-    const ctrlPlay = this.guiAnim.add(this.animParams, 'play').name('▶ Play');
-    const ctrlPause = this.guiAnim.add(this.animParams, 'pause').name('⏸ Pause');
-    const ctrlStop = this.guiAnim.add(this.animParams, 'stop').name('⏹ Stop');
+    const ctrlPlay = this.guiAnim.add(this.animParams, 'play').name('Play');
+    const ctrlPause = this.guiAnim.add(this.animParams, 'pause').name('Pause');
+    const ctrlStop = this.guiAnim.add(this.animParams, 'stop').name('Stop');
 
-    // Group Play, Pause, Stop into a single horizontal row
+    // Group Play, Pause, Stop into a single horizontal row with Lucide icons
     const animBtnRow = document.createElement('div');
     animBtnRow.className = 'anim-btn-group';
     const liPlay = ctrlPlay.domElement.closest('li') || ctrlPlay.domElement;
     const liPause = ctrlPause.domElement.closest('li') || ctrlPause.domElement;
     const liStop = ctrlStop.domElement.closest('li') || ctrlStop.domElement;
+
+    const setTransportIcon = (li: Element, icon: string, label: string) => {
+      const propName = li.querySelector('.property-name');
+      if (propName) {
+        propName.innerHTML = `<i class="app-icon anim-player-icon" data-lucide="${icon}"></i><span>${label}</span>`;
+      }
+    };
+    setTransportIcon(liPlay, 'play', 'Play');
+    setTransportIcon(liPause, 'pause', 'Pause');
+    setTransportIcon(liStop, 'square', 'Stop');
 
     if (liPlay.parentElement) {
       liPlay.parentElement.insertBefore(animBtnRow, liPlay);
@@ -1079,14 +1089,262 @@ export class InspectorGuiService {
         this.app.service.setAnimationSpeed(v);
       });
 
-    this.animControllers['frame'] = this.guiAnim
-      .add(this.animParams, 'frame', 0, 100, 1)
-      .name('Timeline')
-      .onChange((f: number) => {
-        this.app.service.setAnimFrame(f);
-      });
+    // Visual NLE-style Timeline Scrubber (replaces the plain dat.GUI number slider)
+    this.animControllers['frame'] = this.createAnimTimelineWidget(containerAnim);
 
     this.setupColorPickerEnhancements();
+  }
+
+  /**
+   * Builds a visual NLE/Blender-style Animation Player timeline (ruler with frame ticks,
+   * active clip bar, keyframe markers, playhead needle, frame/timecode readout, and
+   * frame-step buttons) backed by a native accessible `<input type="range">`, returning
+   * a controller adapter compatible with existing `animControllers['frame']` callers.
+   */
+  private createAnimTimelineWidget(containerAnim: HTMLElement | null): dat.GUIController {
+    let minFrame = 0;
+    let maxFrame = 100;
+    let cachedFps = 30;
+    let lastRenderedRangeKey = '';
+    let lastFrameText = '';
+    let lastTimeText = '';
+    let lastPaintMs = 0;
+
+    const root = document.createElement('div');
+    root.className = 'anim-player-timeline';
+    root.innerHTML = `
+      <div class="anim-tl-header">
+        <div class="anim-tl-meta">
+          <span class="anim-tl-frame-pill" data-tl-frame>F 0 / 100</span>
+          <span class="anim-tl-time" data-tl-time>0.00s / 3.33s</span>
+        </div>
+        <div class="anim-tl-step-btns">
+          <button type="button" class="anim-tl-step-btn" data-tl-step="start" title="Jump to Start" aria-label="Jump to Start"><i class="app-icon anim-player-icon" data-lucide="skip-back"></i></button>
+          <button type="button" class="anim-tl-step-btn" data-tl-step="prev" title="Previous Frame" aria-label="Previous Frame"><i class="app-icon anim-player-icon" data-lucide="chevron-left"></i></button>
+          <button type="button" class="anim-tl-step-btn" data-tl-step="next" title="Next Frame" aria-label="Next Frame"><i class="app-icon anim-player-icon" data-lucide="chevron-right"></i></button>
+          <button type="button" class="anim-tl-step-btn" data-tl-step="end" title="Jump to End" aria-label="Jump to End"><i class="app-icon anim-player-icon" data-lucide="skip-forward"></i></button>
+        </div>
+      </div>
+      <div class="anim-tl-stage">
+        <div class="anim-tl-ruler" data-tl-ruler aria-hidden="true"></div>
+        <div class="anim-tl-lane" aria-hidden="true">
+          <div class="anim-tl-grid" data-tl-grid></div>
+          <div class="anim-tl-clip-bar">
+            <div class="anim-tl-progress-fill" data-tl-fill></div>
+            <span class="anim-tl-clip-name" data-tl-clip-name>No animation</span>
+          </div>
+          <div class="anim-tl-keyframes" data-tl-keyframes></div>
+        </div>
+        <div class="anim-tl-playhead" data-tl-playhead aria-hidden="true">
+          <div class="anim-tl-playhead-inner">
+            <div class="anim-tl-playhead-cap"></div>
+            <div class="anim-tl-playhead-line"></div>
+          </div>
+        </div>
+        <input
+          type="range"
+          class="anim-tl-range"
+          min="0"
+          max="100"
+          step="1"
+          value="0"
+          aria-label="Animation timeline scrubber"
+        />
+      </div>
+    `;
+    containerAnim?.appendChild(root);
+
+    const dialogEl = root.closest('.floating-dialog') as HTMLElement | null;
+    const stage = root.querySelector('.anim-tl-stage') as HTMLElement;
+    const rulerEl = root.querySelector('[data-tl-ruler]') as HTMLElement;
+    const gridEl = root.querySelector('[data-tl-grid]') as HTMLElement;
+    const fillEl = root.querySelector('[data-tl-fill]') as HTMLElement;
+    const playheadEl = root.querySelector('[data-tl-playhead]') as HTMLElement;
+    const clipNameEl = root.querySelector('[data-tl-clip-name]') as HTMLElement;
+    const keyframesEl = root.querySelector('[data-tl-keyframes]') as HTMLElement;
+    const framePillEl = root.querySelector('[data-tl-frame]') as HTMLElement;
+    const timeEl = root.querySelector('[data-tl-time]') as HTMLElement;
+    const rangeInput = root.querySelector('.anim-tl-range') as HTMLInputElement;
+
+    const pickNiceStep = (span: number): number => {
+      if (span <= 0) return 10;
+      const raw = span / 6;
+      const steps = [1, 2, 5, 10, 15, 20, 25, 30, 50, 100, 200, 250, 500, 1000];
+      for (const s of steps) {
+        if (s >= raw) return s;
+      }
+      return Math.ceil(raw / 500) * 500;
+    };
+
+    const renderTicksAndMarkers = () => {
+      const ag = this.app.service?.activeAnimationGroup;
+      const clipLabel = ag?.name || (this.animParams.clip && this.animParams.clip !== 'None' ? this.animParams.clip : 'No animation');
+      const key = `${minFrame}:${maxFrame}:${clipLabel}:${ag?.targetedAnimations?.length || 0}`;
+      if (key === lastRenderedRangeKey) return;
+      lastRenderedRangeKey = key;
+
+      const fps = ag?.targetedAnimations?.[0]?.animation?.framePerSecond;
+      cachedFps = typeof fps === 'number' && fps > 0 ? fps : 30;
+      rangeInput.min = String(minFrame);
+      rangeInput.max = String(maxFrame);
+      clipNameEl.textContent = clipLabel;
+
+      const span = Math.max(1, maxFrame - minFrame);
+      const majorStep = pickNiceStep(span);
+      const minorDivs = majorStep >= 10 ? 5 : majorStep >= 4 ? 2 : 1;
+      const minorStep = majorStep / minorDivs;
+
+      const rulerParts: string[] = [];
+      const gridParts: string[] = [];
+
+      const firstTick = Math.ceil(minFrame / minorStep) * minorStep;
+      for (let t = firstTick; t <= maxFrame + 1e-4; t += minorStep) {
+        const pct = ((t - minFrame) / span) * 100;
+        if (pct < -0.5 || pct > 100.5) continue;
+        const clampedPct = Math.max(0, Math.min(100, pct));
+        const isMajor = Math.abs(Math.round(t / majorStep) * majorStep - t) < 1e-3;
+        if (isMajor) {
+          const label = Math.round(t);
+          const edgeClass = clampedPct < 4 ? ' is-left' : clampedPct > 96 ? ' is-right' : '';
+          rulerParts.push(
+            `<span class="anim-tl-tick is-major${edgeClass}" style="left:${clampedPct.toFixed(2)}%"><i>${label}</i></span>`
+          );
+          gridParts.push(
+            `<span class="anim-tl-gridline" style="left:${clampedPct.toFixed(2)}%"></span>`
+          );
+        } else {
+          rulerParts.push(
+            `<span class="anim-tl-tick is-minor" style="left:${clampedPct.toFixed(2)}%"></span>`
+          );
+        }
+      }
+      rulerEl.innerHTML = rulerParts.join('');
+      gridEl.innerHTML = gridParts.join('');
+
+      // Render subtle keyframe diamonds when the active clip has sparse authored keyframes
+      const kfFrames = new Set<number>();
+      if (ag?.targetedAnimations?.length) {
+        for (const ta of ag.targetedAnimations) {
+          const keys = ta.animation?.getKeys?.();
+          if (!keys) continue;
+          for (const k of keys) {
+            if (typeof k.frame === 'number' && k.frame >= minFrame && k.frame <= maxFrame) {
+              kfFrames.add(Math.round(k.frame * 10) / 10);
+            }
+          }
+          if (kfFrames.size > 36) break;
+        }
+      }
+      if (kfFrames.size > 0 && kfFrames.size <= 36) {
+        keyframesEl.innerHTML = Array.from(kfFrames)
+          .map((f) => {
+            const pct = Math.max(0, Math.min(100, ((f - minFrame) / span) * 100));
+            return `<span class="anim-tl-kf-dot" style="left:${pct.toFixed(2)}%"></span>`;
+          })
+          .join('');
+      } else {
+        keyframesEl.innerHTML = '';
+      }
+    };
+
+    const syncDisplay = (force = false) => {
+      if (!force && dialogEl && dialogEl.style.display === 'none') {
+        return;
+      }
+      const now = performance.now();
+      if (!force && now - lastPaintMs < 48) {
+        return;
+      }
+      lastPaintMs = now;
+
+      renderTicksAndMarkers();
+      const span = Math.max(1e-5, maxFrame - minFrame);
+      const cur = Math.max(minFrame, Math.min(maxFrame, Number(this.animParams.frame) || minFrame));
+      const ratio = Math.max(0, Math.min(1, (cur - minFrame) / span));
+
+      // Pure GPU-composited transforms (zero layout reflow during playback)
+      fillEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      playheadEl.style.transform = `translate3d(${(ratio * 100).toFixed(3)}%, 0, 0)`;
+
+      const curInt = Math.round(cur);
+      const maxInt = Math.round(maxFrame);
+      const frameText = `F ${curInt} / ${maxInt}`;
+      if (frameText !== lastFrameText) {
+        lastFrameText = frameText;
+        framePillEl.textContent = frameText;
+      }
+
+      const curSec = Math.max(0, (cur - minFrame) / cachedFps);
+      const totalSec = Math.max(0, (maxFrame - minFrame) / cachedFps);
+      const timeText = `${curSec.toFixed(2)}s / ${totalSec.toFixed(2)}s`;
+      if (timeText !== lastTimeText) {
+        lastTimeText = timeText;
+        timeEl.textContent = timeText;
+      }
+
+      if (force || document.activeElement === rangeInput) {
+        rangeInput.value = String(cur);
+        rangeInput.setAttribute('aria-valuetext', `Frame ${curInt} of ${maxInt}`);
+      }
+    };
+
+    const seekTo = (frame: number) => {
+      const clamped = Math.max(minFrame, Math.min(maxFrame, frame));
+      this.animParams.frame = clamped;
+      syncDisplay(true);
+      this.app.service.setAnimFrame(clamped);
+    };
+
+    rangeInput.addEventListener('input', () => {
+      seekTo(parseFloat(rangeInput.value));
+    });
+    rangeInput.addEventListener('focus', () => {
+      stage.classList.add('is-focused');
+      rangeInput.value = String(this.animParams.frame || minFrame);
+    });
+    rangeInput.addEventListener('blur', () => {
+      stage.classList.remove('is-focused');
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-tl-step]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.tlStep;
+        const cur = Number(this.animParams.frame) || minFrame;
+        if (action === 'start') seekTo(minFrame);
+        else if (action === 'end') seekTo(maxFrame);
+        else if (action === 'prev') seekTo(cur - 1);
+        else if (action === 'next') seekTo(cur + 1);
+      });
+    });
+
+    syncDisplay(true);
+    this.app.refreshIcons?.();
+
+    const adapter: any = {
+      domElement: root,
+      min: (v: number) => {
+        minFrame = Number.isFinite(v) ? v : 0;
+        lastRenderedRangeKey = '';
+        lastPaintMs = 0;
+        return adapter;
+      },
+      max: (v: number) => {
+        maxFrame = Number.isFinite(v) ? Math.max(minFrame + 1, v) : 100;
+        lastRenderedRangeKey = '';
+        lastPaintMs = 0;
+        return adapter;
+      },
+      setValue: (v: number) => {
+        this.animParams.frame = v;
+        syncDisplay(true);
+        return adapter;
+      },
+      updateDisplay: () => {
+        syncDisplay(false);
+        return adapter;
+      },
+    };
+    return adapter as dat.GUIController;
   }
 
   private setupColorPickerEnhancements(): void {

@@ -1,8 +1,5 @@
 import type { MeshEditorAppHost } from '../services/MeshEditorAppHost';
-import {
-  CharacterClipCategory,
-  detectSkeletonRigKind,
-} from './CharacterAnimationLibrary';
+import { detectSkeletonRigKind } from './CharacterAnimationLibrary';
 import {
   bvhToMotionPack,
   exportAnimationGroupToMotionPack,
@@ -20,10 +17,10 @@ import { generateAICharacterMotionPlan } from './AIAnimationService';
  */
 export class CharacterAnimationUIService {
   private isWired = false;
-  private activeSetId = 'builtin_procedural';
-  private activeCategory: 'All' | CharacterClipCategory = 'All';
+  private activeSetId = 'quaternius_ual';
+  private userSelectedSet = false;
   private searchQuery = '';
-  private selectedClipId: string | null = 'idle';
+  private selectedClipId: string | null = 'idle_loop';
   private isGeneratingAI = false;
   private retuneTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -43,7 +40,20 @@ export class CharacterAnimationUIService {
     if (lib) {
       void lib.loadManifest().then(() => {
         const sets = lib.getSets();
-        if (sets.length > 0 && !sets.some((s) => s.id === this.activeSetId)) {
+        if (sets.length > 0 && !this.userSelectedSet) {
+          const preferred = sets.find((s) => s.id === 'quaternius_ual') || sets[0];
+          this.activeSetId = preferred.id;
+          if (
+            !this.selectedClipId ||
+            !preferred.clips.some((c) => c.id === this.selectedClipId)
+          ) {
+            const defaultClip =
+              preferred.clips.find((c) => c.id === 'idle_loop' || c.id === 'idle') ||
+              preferred.clips[0] ||
+              null;
+            this.selectedClipId = defaultClip ? defaultClip.id : null;
+          }
+        } else if (sets.length > 0 && !sets.some((s) => s.id === this.activeSetId)) {
           this.activeSetId = sets[0].id;
         }
         this.renderSetDropdown();
@@ -57,6 +67,7 @@ export class CharacterAnimationUIService {
     const setSelect = document.getElementById('charAnimSetSelect') as HTMLSelectElement | null;
     setSelect?.addEventListener('change', () => {
       this.activeSetId = setSelect.value;
+      this.userSelectedSet = true;
       this.selectedClipId = null;
       this.renderClipGrid();
     });
@@ -67,19 +78,6 @@ export class CharacterAnimationUIService {
       this.searchQuery = searchInput.value.trim().toLowerCase();
       this.renderClipGrid();
     });
-
-    // Category tabs
-    document
-      .querySelectorAll<HTMLButtonElement>('#charAnimCategoryTabs [data-cat]')
-      .forEach((btn) => {
-        btn.addEventListener('click', () => {
-          this.activeCategory = (btn.dataset.cat as any) || 'All';
-          document
-            .querySelectorAll<HTMLButtonElement>('#charAnimCategoryTabs [data-cat]')
-            .forEach((b) => b.classList.toggle('active', b === btn));
-          this.renderClipGrid();
-        });
-      });
 
     // Tuning sliders
     const bindSlider = (
@@ -225,9 +223,14 @@ export class CharacterAnimationUIService {
       }
 
       const statusEl = document.getElementById('charAnimAIStatus');
+      const originalBtnHtml = btnAI.innerHTML;
       this.isGeneratingAI = true;
       btnAI.disabled = true;
-      if (statusEl) statusEl.textContent = 'Generating skeletal poses with AI...';
+      btnAI.classList.add('is-generating');
+      btnAI.setAttribute('aria-busy', 'true');
+      btnAI.innerHTML =
+        '<span class="char-anim-btn-spinner" aria-hidden="true"></span> Generating Motion...';
+      if (statusEl) statusEl.textContent = 'Generating smooth skeletal motion with AI...';
 
       try {
         const boneNames = rigged.skeleton.bones.map((b) => b.name);
@@ -256,6 +259,9 @@ export class CharacterAnimationUIService {
       } finally {
         this.isGeneratingAI = false;
         btnAI.disabled = false;
+        btnAI.classList.remove('is-generating');
+        btnAI.removeAttribute('aria-busy');
+        btnAI.innerHTML = originalBtnHtml;
         this.refreshUI();
       }
     });
@@ -345,12 +351,8 @@ export class CharacterAnimationUIService {
 
       const newSet = svc.motionLibrary.registerCustomSet(file.name, packs, label);
       this.activeSetId = newSet.id;
-      this.activeCategory = 'All';
+      this.userSelectedSet = true;
       this.selectedClipId = newSet.clips[0]?.id || null;
-
-      document
-        .querySelectorAll<HTMLButtonElement>('#charAnimCategoryTabs [data-cat]')
-        .forEach((b) => b.classList.toggle('active', b.dataset.cat === 'All'));
 
       this.renderSetDropdown();
       this.renderClipGrid();
@@ -396,9 +398,6 @@ export class CharacterAnimationUIService {
     if (!setDef) return;
 
     const filtered = setDef.clips.filter((clip) => {
-      if (this.activeCategory !== 'All' && clip.category !== this.activeCategory) {
-        return false;
-      }
       if (
         this.searchQuery &&
         !clip.name.toLowerCase().includes(this.searchQuery) &&
@@ -419,7 +418,7 @@ export class CharacterAnimationUIService {
     grid.innerHTML = filtered
       .map(
         (clip) => `
-      <button type="button" class="char-anim-card ${this.selectedClipId === clip.id ? 'active' : ''}" data-char-clip="${clip.id}" title="${clip.description || clip.name}">
+      <button type="button" class="char-anim-card ${this.selectedClipId === clip.id ? 'active' : ''}" data-char-clip="${clip.id}">
         <i class="app-icon" data-lucide="${clip.icon}"></i>
         <span class="char-anim-card-name">${clip.name}</span>
         <span class="char-anim-card-cat">${clip.category}</span>

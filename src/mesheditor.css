@@ -1924,7 +1924,7 @@ body.layout-dock #dialog-outliner .dialog-body,
   float: none !important;
   margin: 0 !important;
   width: 100% !important;
-  background: var(--bg-input) !important;
+  background-color: var(--bg-input) !important;
   border: 1px solid var(--border-color) !important;
   border-radius: 5px !important;
   color: var(--text-primary) !important;
@@ -1966,7 +1966,7 @@ body.layout-dock #dialog-outliner .dialog-body,
 .dialog-body .dg input[type='text']:focus,
 .dialog-body .dg select:focus {
   border-color: var(--accent-color) !important;
-  background: var(--bg-dark) !important;
+  background-color: var(--bg-dark) !important;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 22%, transparent) !important;
   outline: none !important;
 }
@@ -2286,16 +2286,330 @@ body.layout-dock #dialog-outliner .dialog-body,
   color: #fff !important;
 }
 
+.anim-btn-group .cr.function:hover .anim-player-icon {
+  color: #fff !important;
+}
+
 .anim-btn-group .cr.function .property-name {
   width: 100% !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
   text-align: center !important;
   font-weight: 600 !important;
   font-size: 11px !important;
   line-height: 24px !important;
 }
 
+.anim-player-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--accent-color, #2f81f7);
+  flex-shrink: 0;
+  transition: color 0.15s ease;
+}
+
 .anim-btn-group .cr.function div {
   width: 100% !important;
+}
+
+/* Animation Player NLE-Style Visual Timeline */
+.anim-player-timeline {
+  padding: 8px 10px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+  background: color-mix(in srgb, var(--bg-dark, #0b0e14) 55%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  contain: layout style paint;
+}
+
+.anim-tl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.anim-tl-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.anim-tl-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary, #8b949e);
+}
+
+.anim-tl-frame-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-primary, #f0f6fc);
+  background: color-mix(in srgb, var(--accent-color, #2f81f7) 18%, var(--bg-surface, #161b22));
+  border: 1px solid color-mix(in srgb, var(--accent-color, #2f81f7) 40%, transparent);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.anim-tl-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: var(--text-muted, #8b949e);
+}
+
+.anim-tl-step-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.anim-tl-step-btn {
+  appearance: none;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.14));
+  background: var(--bg-surface, #161b22);
+  color: var(--accent-color, #2f81f7);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.anim-tl-step-btn .anim-player-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.anim-tl-step-btn:hover {
+  background: color-mix(in srgb, var(--accent-color, #2f81f7) 24%, var(--bg-surface, #161b22));
+  border-color: var(--accent-color, #2f81f7);
+  color: var(--accent-hover, #58a6ff);
+}
+
+.anim-tl-step-btn:hover .anim-player-icon {
+  color: #ffffff;
+}
+
+.anim-tl-stage {
+  position: relative;
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.14));
+  border-radius: 6px;
+  background: var(--bg-well, #0a0d13);
+  overflow: hidden;
+  user-select: none;
+  contain: layout style paint;
+}
+
+.anim-tl-stage.is-focused {
+  outline: 2px solid var(--accent-color, #2f81f7);
+  outline-offset: 2px;
+}
+
+.anim-tl-ruler {
+  position: relative;
+  height: 18px;
+  background: color-mix(in srgb, var(--bg-surface, #161b22) 85%, var(--bg-well, #0a0d13));
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color, rgba(255, 255, 255, 0.12)) 75%, transparent);
+  pointer-events: none;
+}
+
+.anim-tl-tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  transform: translateX(-0.5px);
+}
+
+.anim-tl-tick.is-minor {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.anim-tl-tick.is-major {
+  height: 7px;
+  background: rgba(255, 255, 255, 0.36);
+}
+
+.anim-tl-tick.is-major i {
+  position: absolute;
+  bottom: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-style: normal;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 8.5px;
+  line-height: 1;
+  color: var(--text-muted, #8b949e);
+  white-space: nowrap;
+}
+
+.anim-tl-tick.is-major.is-left i {
+  left: 2px;
+  transform: none;
+}
+
+.anim-tl-tick.is-major.is-right i {
+  left: auto;
+  right: 2px;
+  transform: none;
+}
+
+.anim-tl-lane {
+  position: relative;
+  height: 28px;
+  padding: 4px 0;
+  pointer-events: none;
+}
+
+.anim-tl-grid {
+  position: absolute;
+  inset: 0;
+}
+
+.anim-tl-gridline {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.anim-tl-clip-bar {
+  position: relative;
+  height: 100%;
+  margin: 0 1px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent-color, #2f81f7) 14%, rgba(255, 255, 255, 0.04));
+  border: 1px solid color-mix(in srgb, var(--accent-color, #2f81f7) 30%, transparent);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+.anim-tl-progress-fill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent-color, #2f81f7) 26%, transparent),
+    color-mix(in srgb, var(--accent-color, #2f81f7) 44%, transparent)
+  );
+}
+
+.anim-tl-clip-name {
+  position: relative;
+  z-index: 1;
+  padding: 0 7px;
+  font-size: 10px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--text-primary, #f0f6fc) 88%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+
+.anim-tl-keyframes {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+.anim-tl-kf-dot {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  background: #f2cc60;
+  border: 1px solid rgba(0, 0, 0, 0.65);
+  transform: translate(-50%, -50%) rotate(45deg);
+  box-shadow: 0 0 4px rgba(242, 204, 96, 0.45);
+}
+
+.anim-tl-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  z-index: 3;
+  pointer-events: none;
+  transform: translate3d(0%, 0, 0);
+  will-change: transform;
+}
+
+.anim-tl-playhead-inner {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 10px;
+  transform: translateX(-50%);
+}
+
+.anim-tl-playhead-cap {
+  width: 10px;
+  height: 11px;
+  margin: 0 auto;
+  background: var(--accent-color, #2f81f7);
+  clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%);
+}
+
+.anim-tl-playhead-line {
+  width: 2px;
+  height: calc(100% - 10px);
+  margin: -1px auto 0;
+  background: color-mix(in srgb, var(--accent-color, #2f81f7) 85%, #ffffff);
+}
+
+/* Native accessible range overlay covering the entire ruler & track */
+.anim-tl-range {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: ew-resize;
+  opacity: 0;
+}
+
+.anim-tl-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 46px;
+  background: transparent;
+  border: 0;
+}
+
+.anim-tl-range::-moz-range-thumb {
+  width: 14px;
+  height: 46px;
+  background: transparent;
+  border: 0;
 }
 
 /* Collapsed folders must cleanly hide all child rows including function buttons */
@@ -7672,6 +7986,9 @@ progress.loading-spinner:indeterminate {
 .dialog-body .dg select:hover {
   background-color: #282e37 !important;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23c9d1d9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 8px center !important;
+  background-size: 12px 12px !important;
   border-color: var(--border-color) !important;
 }
 
@@ -7686,6 +8003,9 @@ progress.loading-spinner:indeterminate {
 .dialog-body .dg select:focus {
   background-color: #1c2128 !important;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2358a6ff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 8px center !important;
+  background-size: 12px 12px !important;
   border-color: var(--accent-color, #58a6ff) !important;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 25%, transparent) !important;
 }
@@ -12613,14 +12933,21 @@ dialog#helpTourPopover.help-tour-popover:is(:popover-open, .\:popover-open, .is-
 
 .kf-track-label {
   width: 132px;
-  padding: 0 10px;
+  padding: 2px 6px;
   font-size: 11px;
   color: var(--text-primary, #c9d1d9);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   border-right: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.kf-track-mesh-select {
+  width: 100%;
+  height: 22px !important;
+  font-size: 10.5px !important;
+  padding: 0 22px 0 6px !important;
+  border-radius: 4px !important;
 }
 
 .kf-track-lane {
@@ -12662,29 +12989,6 @@ dialog#helpTourPopover.help-tour-popover:is(:popover-open, .\:popover-open, .is-
 /* ============================================================================
    CHARACTER ANIMATION TOOL (MIXAMO-STYLE)
    ============================================================================ */
-.char-anim-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.char-anim-tab {
-  padding: 3px 8px;
-  background: var(--bg-surface, #161b22);
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
-  border-radius: 999px;
-  color: var(--text-secondary, #8b949e);
-  font-size: 10px;
-  cursor: pointer;
-}
-
-.char-anim-tab.active,
-.char-anim-tab:hover {
-  background: color-mix(in srgb, var(--accent-color, #58a6ff) 22%, transparent);
-  border-color: var(--accent-color, #58a6ff);
-  color: var(--text-primary, #ffffff);
-}
-
 .char-anim-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -12795,6 +13099,23 @@ dialog#helpTourPopover.help-tour-popover:is(:popover-open, .\:popover-open, .is-
 .char-anim-applied-row.playing {
   border-color: #3fb950;
   background: rgba(63, 185, 80, 0.12);
+}
+
+.char-anim-btn-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.32);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: ai-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+#btnCharAnimAIGenerate.is-generating {
+  opacity: 0.92;
+  cursor: wait;
+  pointer-events: none;
 }
 
 .char-anim-applied-play {

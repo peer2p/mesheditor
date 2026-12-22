@@ -51,8 +51,8 @@ Rules:
 - For seamless loops, the final keyframe at time = duration should match time = 0 (or be +360 degrees on a spinning axis).
 - Keep durations reasonable (0.5s to 8.0s) and use expressive easings (easeOutBack for overshoot, easeOutBounce for landing, easeInOut for smooth loops).`;
 
-const CHARACTER_AI_SYSTEM_PROMPT = `You are a 3D Character Animator creating keyframed skeletal animations for a rigged character in Babylon.js (Y-up).
-You will be given the character's bone names (e.g. Hips, Spine, Chest, Neck, Head, Shoulder_L/R, UpperArm_L/R, ForeArm_L/R, Hand_L/R, UpLeg_L/R, Leg_L/R, Foot_L/R) and a user motion prompt.
+const CHARACTER_AI_SYSTEM_PROMPT = `You are a 3D Character Animator creating keyframed skeletal animations for a rigged character in Babylon.js (Y-up, left-handed canonical space, facing +Z).
+You will be given the character's bone names (e.g. Hips, Spine, Chest, Neck, Head, Shoulder_L/R, UpperArm_L/R, ForeArm_L/R, Hand_L/R, UpLeg_L/R, Leg_L/R, Foot_L/R — or equivalent rig names like Thigh.R, Shin.R, mixamorig:RightUpLeg) and a user motion prompt.
 Return ONLY a valid JSON object (no markdown fences, no extra prose):
 {
   "name": "ZombieWalk",
@@ -68,22 +68,32 @@ Return ONLY a valid JSON object (no markdown fences, no extra prose):
         "Spine": [18, 4, 0],
         "Chest": [12, -4, 0],
         "Head": [-10, 6, 8],
-        "UpperArm_L": [-65, 10, 15],
-        "ForeArm_L": [-25, 0, 0],
-        "UpperArm_R": [-55, -10, -15],
-        "ForeArm_R": [-20, 0, 0],
-        "UpLeg_L": [28, 0, 0],
-        "Leg_L": [-30, 0, 0],
-        "UpLeg_R": [-22, 0, 0],
-        "Leg_R": [-15, 0, 0]
+        "UpperArm_L": [0, -70, -15],
+        "ForeArm_L": [0, -25, 0],
+        "UpperArm_R": [0, 65, 15],
+        "ForeArm_R": [0, 20, 0],
+        "UpLeg_L": [-28, 0, 0],
+        "Leg_L": [30, 0, 0],
+        "UpLeg_R": [22, 0, 0],
+        "Leg_R": [15, 0, 0]
       }
     }
   ]
 }
-Conventions:
-- Rotation triples [rx, ry, rz] are local Euler angle deltas in DEGREES relative to bind pose.
-- +X pitches limbs/torso forward or backward (for UpLeg: +X swings thigh forward, -X swings thigh back; for Leg/knee: -X bends knee backward; for Spine/Chest: +X leans forward; for UpperArm: -X raises arm forward, +Z/-Z lowers or raises arms sideways).
-- Provide 4 to 7 keyframes spanning t=0.0 to t=1.0. For looping motions, t=1.0 must match t=0.0.`;
+Strict Axis & Sign Conventions (world-space Euler angle deltas [rx, ry, rz] in DEGREES relative to bind pose, in canonical +Z-forward space — the engine automatically aligns to the target character's actual facing direction):
+- Torso & Head (Hips, Spine, Chest, Neck, Head): +rx leans FORWARD, -rx leans BACKWARD; +ry turns right, -ry turns left; +rz/-rz tilts sideways.
+- Thighs (UpLeg_L/R, Thigh.L/R): -rx swings thigh FORWARD (e.g. -75 for a high kick or step forward), +rx swings thigh BACKWARD (e.g. +35 for kick wind-up).
+- Knees (Leg_L/R, Shin.L/R): +rx bends the knee BACKWARD (natural human flexion, 0 to +120; NEVER use negative rx for knee bend).
+- Feet (Foot_L/R): -rx lifts toes up (dorsiflex), +rx points toes down (plantarflex).
+- Upper Arms (UpperArm_L/R, in T-pose): for LEFT arm, -ry swings forward, +ry swings backward, -rz lowers arm to side (e.g. -45), +rz raises arm overhead; for RIGHT arm, +ry swings forward, -ry swings backward, +rz lowers arm to side (e.g. +45), -rz raises arm overhead.
+- Forearms / Elbows (ForeArm_L/R): for LEFT forearm, -ry bends elbow forward/inward (0 to -120); for RIGHT forearm, +ry bends elbow forward/inward (0 to +120).
+- hipsOffset { x, y, z } in meters: +y up (jump), -y down (crouch), +z forward lunge, -z backward recoil.
+- Motion Quality & Smoothness (CRITICAL):
+  - Always create FLUID, SMOOTH, NATURAL, physically grounded character animations — never robotic, jerky, or snapping poses.
+  - Provide 6 to 9 well-spaced keyframes from t=0.0 to t=1.0 covering full anticipation, weight shift, main action, follow-through, and smooth recovery.
+  - Keep angle changes between adjacent keyframes progressive and anatomically plausible (avoid sudden jumps > 60 deg without an in-between keyframe).
+  - Include EVERY animated bone consistently in ALL keyframes (do not omit a bone in intermediate keyframes) and coordinate counter-balancing body parts (hips, spine, arms, planted leg).
+  - Use the exact bone names provided in boneNames. For looping motions (loop: true), t=1.0 MUST smoothly return to and match t=0.0.`;
 
 const BONE_MAP_SYSTEM_PROMPT = `You are a 3D Rigging & Retargeting Engineer.
 Given a list of source skeleton bone names and target skeleton bone names, return ONLY a valid JSON object mapping source bone names to target bone names:
@@ -215,7 +225,12 @@ export async function generateAIKeyframeAnimation(
         : service.selectedMesh
           ? [service.selectedMesh]
           : service.scene.meshes.filter(
-              (m) => !m.isDisposed() && !m.name.startsWith('__') && m !== service.gridMesh
+              (m) =>
+                !m.isDisposed() &&
+                !m.name.startsWith('__') &&
+                m !== service.gridMesh &&
+                !service.isEditorHelper(m) &&
+                m.getTotalVertices() > 0
             );
 
   if (meshes.length === 0) {

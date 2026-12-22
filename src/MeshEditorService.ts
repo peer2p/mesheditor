@@ -595,6 +595,9 @@ export class MeshEditorService {
 
     this.scene = new Scene(this.engine);
     this.scene.clearColor = Color4.FromHexString(this.sceneParams.clearColor + 'ff');
+    // Avoid per-pointermove ray-picking overhead on dense/skinned scenes during orbiting;
+    // interactive hover tools (facet/vertex/sculpt/paint) perform targeted picks explicitly.
+    this.scene.skipPointerMovePicking = true;
 
     this.camera = new UniversalCamera('editorCamera', new Vector3(0, 2.5, 6), this.scene);
     this.camera.setTarget(new Vector3(0, 1, 0));
@@ -977,6 +980,23 @@ export class MeshEditorService {
             part.dragBehavior.onDragStartObservable.add(() => {
               this.isGizmoDragging = true;
               this.updateGizmoSnapping();
+              // Pause active keyframe playback or transform AnimationGroups targeting the dragged mesh
+              if (this.keyframeAnimationService?.isPlaying) {
+                this.keyframeAnimationService.pause();
+              }
+              if (this.selectedMesh && this.scene.animationGroups.length > 0) {
+                for (const ag of this.scene.animationGroups) {
+                  if (
+                    ag.isPlaying &&
+                    ag.targetedAnimations.some((ta) => ta.target === this.selectedMesh)
+                  ) {
+                    ag.pause();
+                    if (ag === this.activeAnimationGroup) {
+                      this.isAnimPlaying = false;
+                    }
+                  }
+                }
+              }
               if (
                 name === 'Move' &&
                 this.facetEditorActive &&
@@ -1414,21 +1434,35 @@ export class MeshEditorService {
     return (node.parent as any) || null;
   }
 
-  public isEditorHelper(mesh: AbstractMesh | TransformNode): boolean {
+  public isEditorHelper(mesh: any): boolean {
     if (!mesh) return false;
-    if ((mesh as any).metadata?.isBoneNode) return false;
-    if (mesh === this.gridMesh || mesh === this.facetHighlightMesh) return true;
+    if (mesh.metadata?.isBoneNode) return false;
+    if (
+      mesh === this.gridMesh ||
+      mesh === this.facetHighlightMesh ||
+      mesh === this.camera ||
+      mesh === this.ambientLight ||
+      mesh === this.sunLight ||
+      mesh === this.selectionProxyNode ||
+      mesh === this.vertexGizmoNode
+    ) {
+      return true;
+    }
     const name = mesh.name || '';
     if (
       name.startsWith('editor_') ||
       name.startsWith('gizmo') ||
       name.startsWith('Lines') ||
+      name === 'editorCamera' ||
+      name === 'ambientLight' ||
+      name === 'sunLight' ||
       name === 'decal_projector_box' ||
-      name === 'decal_preview_mesh'
+      name === 'decal_preview_mesh' ||
+      (name.startsWith('__') && name !== '__root__')
     ) {
       return true;
     }
-    return !!((mesh as any).metadata && (mesh as any).metadata.isEditorHelper);
+    return !!(mesh.metadata && mesh.metadata.isEditorHelper);
   }
 
   public isInternalHelperMesh(mesh: AbstractMesh | TransformNode): boolean {
@@ -9725,11 +9759,19 @@ export class MeshEditorService {
 
   public playAnimation(loop?: boolean, speed?: number): void {
     if (!this.activeAnimationGroup) return;
+    // Ensure no other AnimationGroup is running concurrently and fighting the same skeleton
+    for (const ag of this.scene.animationGroups) {
+      if (ag !== this.activeAnimationGroup && ag.isPlaying) {
+        ag.stop();
+      }
+    }
     if (speed !== undefined) {
       this.activeAnimationGroup.speedRatio = speed;
     }
     const shouldLoop = loop !== undefined ? loop : (this.activeAnimationGroup.loopAnimation ?? true);
-    this.activeAnimationGroup.play(shouldLoop);
+    if (!this.activeAnimationGroup.isPlaying || this.activeAnimationGroup.loopAnimation !== shouldLoop) {
+      this.activeAnimationGroup.play(shouldLoop);
+    }
     this.isAnimPlaying = true;
     this.events.onToast?.(`Animation "${this.activeAnimationGroup.name}" playing`, 'info');
   }
@@ -9838,6 +9880,8 @@ export class MeshEditorService {
     if (!node) return false;
     if (node.isDisposed && node.isDisposed()) return false;
     if (this.isEditorHelper(node)) return false;
+    // Exclude editor camera/lights and any unnamed utility cameras/lights from model exports
+    if (node === this.camera || node === this.ambientLight || node === this.sunLight) return false;
     if (node.isEnabled && !node.isEnabled(true)) return false;
     if (node instanceof AbstractMesh && !this.importedMeshes.includes(node as Mesh)) return false;
     if (selectedOnly && !this.isNodeSelectedForExport(node, this.selectedNodes)) return false;
@@ -10708,6 +10752,36 @@ export class MeshEditorService {
     this.events.onSceneModified?.();
   }
 
+  /**
+   * Removes duplicate editor lights/cameras accidentally baked into exported GLBs
+   * (e.g. repeated `sunLight` / `ambientLight` / `editorCamera` nodes that multiply
+   * PBR fragment shader cost) and optimizes loaded skeletons for GPU skinning.
+   */
+  private optimizeLoadedSceneAssets(meshes: Mesh[]): void {
+    for (const light of this.scene.lights.slice()) {
+      if (
+        light !== this.ambientLight &&
+        light !== this.sunLight &&
+        (light.name === 'ambientLight' || light.name === 'sunLight')
+      ) {
+        light.dispose();
+      }
+    }
+    for (const cam of this.scene.cameras.slice()) {
+      if (cam !== this.camera && cam.name === 'editorCamera') {
+        cam.dispose();
+      }
+    }
+    for (const skel of this.scene.skeletons) {
+      skel.useTextureToStoreBoneMatrices = true;
+    }
+    for (const mesh of meshes) {
+      if (mesh.skeleton) {
+        mesh.doNotSyncBoundingInfo = true;
+      }
+    }
+  }
+
   private processLoadedScene(newMeshes?: Mesh[]): void {
     const meshes = (newMeshes || (this.scene.meshes as Mesh[])).filter(
       (m) => !this.isEditorHelper(m) && m !== this.gridMesh
@@ -10718,6 +10792,7 @@ export class MeshEditorService {
       mesh.isPickable = true;
     }
 
+    this.optimizeLoadedSceneAssets(meshes);
     this.centerSceneToOrigin();
     this.loadAnimationsFromScene();
     this.updateStats();
@@ -10787,6 +10862,8 @@ export class MeshEditorService {
   private processImportedMeshes(newMeshes: Mesh[], sourceName: string): void {
     const valid = newMeshes.filter((m) => !this.isEditorHelper(m) && m !== this.gridMesh);
     if (valid.length === 0) return;
+
+    this.optimizeLoadedSceneAssets(valid);
 
     this.groupCounter++;
     const groupName = `${sourceName.replace(/\.[^/.]+$/, '')}_group_${this.groupCounter}`;
@@ -10897,6 +10974,19 @@ export class MeshEditorService {
     // Stop and clear animations
     while (this.scene.animationGroups.length > 0) {
       this.scene.animationGroups[0].dispose();
+    }
+    while (this.scene.skeletons.length > 0) {
+      this.scene.skeletons[0].dispose();
+    }
+    for (const light of this.scene.lights.slice()) {
+      if (light !== this.ambientLight && light !== this.sunLight) {
+        light.dispose();
+      }
+    }
+    for (const cam of this.scene.cameras.slice()) {
+      if (cam !== this.camera) {
+        cam.dispose();
+      }
     }
     this.animationGroups = [];
     this.activeAnimationGroup = null;

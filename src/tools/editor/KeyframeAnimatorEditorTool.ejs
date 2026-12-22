@@ -68,19 +68,21 @@
     <div class="tool-control-group">
       <div class="sculpt-section-title"><i class="app-icon" data-lucide="wand-2"></i> AI Prompt-to-Motion</div>
       <textarea id="kfAIPromptInput" class="tool-input" rows="2" style="width: 100%; resize: vertical; font-size: 12px;" placeholder="e.g. Open lid 95 deg smoothly with overshoot, then float gem up and spin"></textarea>
-      <div class="tool-row" style="margin-top: 2px; gap: 6px;">
-        <button type="button" id="btnKfAIGenerate" class="tool-btn tool-btn-primary" style="flex: 1;">
-          <i class="app-icon" data-lucide="sparkles"></i> Generate with AI
-        </button>
-        <button type="button" id="btnKfBakeClip" class="tool-btn" title="Bake clip to Babylon AnimationGroup for GLB Export">
-          <i class="app-icon" data-lucide="save"></i> Bake
-        </button>
-      </div>
+      <button type="button" id="btnKfAIGenerate" class="tool-btn" style="width: 100%; justify-content: center; margin-top: 2px;">
+        <i class="app-icon" data-lucide="sparkles"></i> Generate with AI
+      </button>
       <div id="kfAIStatus" class="tool-sublabel" style="min-height: 14px;"></div>
     </div>
 
     <div class="tool-help-box">
       Use the <strong>bottom timeline bar</strong> to scrub, record <strong>+ Key</strong> poses with 3D gizmos, or toggle <strong>Auto-Key</strong>.
+    </div>
+
+    <!-- Bake Active Clip to Scene AnimationGroup -->
+    <div class="tool-control-group" style="margin-bottom: 0;">
+      <button type="button" id="btnKfBakeClip" class="tool-btn tool-btn-primary" style="width: 100%; justify-content: center;" title="Bake active clip into the scene for playback and export">
+        <i class="app-icon" data-lucide="save"></i> Bake Clip to Scene
+      </button>
     </div>
   </div>
 </div>

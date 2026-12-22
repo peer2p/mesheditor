@@ -213,8 +213,13 @@ export class KeyframeAnimatorUIService {
         return;
       }
       const statusEl = document.getElementById('kfAIStatus');
+      const originalBtnHtml = btnAI.innerHTML;
       this.isGeneratingAI = true;
       btnAI.disabled = true;
+      btnAI.classList.add('is-generating');
+      btnAI.setAttribute('aria-busy', 'true');
+      btnAI.innerHTML =
+        '<span class="char-anim-btn-spinner" aria-hidden="true"></span> Generating Motion...';
       if (statusEl) statusEl.textContent = 'Generating keyframe animation with AI...';
       try {
         const clip = await generateAIKeyframeAnimation(this.app.service, prompt);
@@ -230,6 +235,9 @@ export class KeyframeAnimatorUIService {
       } finally {
         this.isGeneratingAI = false;
         btnAI.disabled = false;
+        btnAI.classList.remove('is-generating');
+        btnAI.removeAttribute('aria-busy');
+        btnAI.innerHTML = originalBtnHtml;
         this.refreshUI();
       }
     });
@@ -311,7 +319,7 @@ export class KeyframeAnimatorUIService {
     };
 
     trackArea?.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement)?.closest('[data-kf-diamond]')) return;
+      if ((e.target as HTMLElement)?.closest('[data-kf-diamond], select, button')) return;
       this.isScrubbing = true;
       trackArea.setPointerCapture?.(e.pointerId);
       scrubFromPointer(e.clientX);
@@ -456,8 +464,19 @@ export class KeyframeAnimatorUIService {
       return;
     }
 
+    const sceneMeshes = this.app.service.scene.meshes
+      .filter(
+        (m) =>
+          !m.isDisposed() &&
+          !m.name.startsWith('__') &&
+          m !== this.app.service.gridMesh &&
+          !this.app.service.isEditorHelper(m) &&
+          m.getTotalVertices() > 0
+      )
+      .map((m) => m.name);
+
     container.innerHTML = clip.tracks
-      .map((tr) => {
+      .map((tr, trackIdx) => {
         const diamonds = tr.keyframes
           .map((kf) => {
             const pct = clip.duration > 0 ? Math.max(0, Math.min(100, (kf.time / clip.duration) * 100)) : 0;
@@ -467,13 +486,32 @@ export class KeyframeAnimatorUIService {
             return `<button type="button" class="kf-diamond ${isSel ? 'selected' : ''}" data-kf-diamond="${kf.time}" data-kf-mesh="${tr.meshName}" data-kf-easing="${kf.easing}" style="left: ${pct.toFixed(2)}%" title="${tr.meshName} @ ${kf.time.toFixed(2)}s (${kf.easing})"></button>`;
           })
           .join('');
+        const options = Array.from(new Set([tr.meshName, ...sceneMeshes]))
+          .map(
+            (name) =>
+              `<option value="${name.replace(/"/g, '&quot;')}" ${name === tr.meshName ? 'selected' : ''}>${name}</option>`
+          )
+          .join('');
         return `
         <div class="kf-track-row">
-          <div class="kf-track-label" title="${tr.meshName}">${tr.meshName}</div>
+          <div class="kf-track-label" title="Assign mesh for this track">
+            <select class="tool-select kf-track-mesh-select" data-kf-track-idx="${trackIdx}" aria-label="Target mesh for track ${trackIdx + 1}">
+              ${options}
+            </select>
+          </div>
           <div class="kf-track-lane">${diamonds}</div>
         </div>`;
       })
       .join('');
+
+    container.querySelectorAll<HTMLSelectElement>('.kf-track-mesh-select').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const idx = parseInt(sel.dataset.kfTrackIdx || '-1', 10);
+        if (idx >= 0 && svc.reassignTrackMesh(idx, sel.value)) {
+          this.app.service.events.onToast?.(`Assigned track to "${sel.value}"`, 'success');
+        }
+      });
+    });
 
     container.querySelectorAll<HTMLButtonElement>('[data-kf-diamond]').forEach((btn) => {
       btn.addEventListener('click', (e) => {

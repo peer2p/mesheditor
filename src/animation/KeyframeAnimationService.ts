@@ -745,10 +745,26 @@ export class KeyframeAnimationService {
     }
   }
 
+  private stopConflictingSceneAnimationGroups(): void {
+    const scene = this.service?.scene;
+    if (!scene?.animationGroups) return;
+    for (const ag of scene.animationGroups) {
+      if (ag.isPlaying) {
+        ag.stop();
+      }
+    }
+    if (this.service) {
+      this.service.isAnimPlaying = false;
+    }
+  }
+
   public play(): void {
     const clip = this.getActiveClip();
     if (!clip || clip.tracks.length === 0) return;
     if (this.isPlaying) return;
+
+    // Prevent any baked Babylon AnimationGroup from fighting Keyframe Animator playback
+    this.stopConflictingSceneAnimationGroups();
 
     this.isPlaying = true;
     this.lastTickMs = performance.now();
@@ -901,12 +917,50 @@ export class KeyframeAnimationService {
 
     group.normalize(0, totalFrames);
     group.loopAnimation = targetClip.loopMode !== 'once';
+    // Keep baked group stopped so manual keyframe editing and gizmo dragging stay unlocked
+    group.stop();
 
     this.service.loadAnimationsFromScene();
     if (selectInPlayer) {
       this.service.selectAnimationGroup(group.name);
     }
     return group;
+  }
+
+  /**
+   * Reassigns a track in the active clip to another scene mesh, shifting keyframe
+   * positions relative to the target mesh's current position so the motion plays in place.
+   */
+  public reassignTrackMesh(trackIndex: number, newMeshName: string): boolean {
+    const clip = this.getActiveClip();
+    if (!clip || trackIndex < 0 || trackIndex >= clip.tracks.length) return false;
+    const track = clip.tracks[trackIndex];
+    if (!track || track.meshName === newMeshName) return false;
+
+    const targetMesh = this.service.scene.getMeshByName(newMeshName);
+    if (!targetMesh || targetMesh.isDisposed()) return false;
+
+    this.pause();
+
+    if (track.keyframes.length > 0) {
+      const origin = track.keyframes[0].position;
+      const dx = targetMesh.position.x - origin.x;
+      const dy = targetMesh.position.y - origin.y;
+      const dz = targetMesh.position.z - origin.z;
+      for (const kf of track.keyframes) {
+        kf.position = {
+          x: round3(kf.position.x + dx),
+          y: round3(kf.position.y + dy),
+          z: round3(kf.position.z + dz),
+        };
+      }
+    }
+
+    track.meshName = newMeshName;
+    this.bakeClipToAnimationGroup(clip, false);
+    this.evaluateAtTime(this.currentTime);
+    this.emitChange();
+    return true;
   }
 
   public getUniqueKeyframeTimes(clip?: KeyframeClip): number[] {

@@ -256,7 +256,6 @@ export class ModelingPanelUIService {
       this.app.animParams.clip = currentGroup.name || names[0];
       if (this.app.animControllers['clip']) {
         this.updateDropdownOptions(this.app.animControllers['clip'], names, this.app.animParams.clip);
-        this.app.animControllers['clip'].setValue(this.app.animParams.clip);
         this.app.animControllers['clip'].updateDisplay();
       }
       const from = Math.floor(currentGroup.from || 0);
@@ -284,7 +283,6 @@ export class ModelingPanelUIService {
       this.app.animParams.clip = 'No animations';
       if (this.app.animControllers['clip']) {
         this.updateDropdownOptions(this.app.animControllers['clip'], ['No animations'], 'No animations');
-        this.app.animControllers['clip'].setValue('No animations');
         this.app.animControllers['clip'].updateDisplay();
       }
       if (this.app.animControllers['frame']) {

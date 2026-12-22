@@ -467,4 +467,59 @@ Frame Time: 0.033333
       globalThis.fetch = origFetch;
     }
   });
+
+  it('aligns Built-in Procedural animations to -Z-facing skeletons without 180-degree flip', () => {
+    const { engine, scene, service } = createMockService();
+    new FreeCamera('c', new Vector3(0, 1, -3), scene);
+    const skel = new Skeleton('NegZFacingHumanoid', 'negz_skel', scene);
+
+    // Upright humanoid facing -Z: LeftArm at +X, Toe_L at -Z relative to Foot_L
+    const spec: Array<[string, number, [number, number, number]]> = [
+      ['Hips', -1, [0, 0.9, 0]],
+      ['Spine', 0, [0, 0.15, 0]],
+      ['Chest', 1, [0, 0.2, 0]],
+      ['UpperArm_L', 2, [0.2, 0.1, 0]],
+      ['ForeArm_L', 3, [0.25, 0, 0]],
+      ['UpperArm_R', 2, [-0.2, 0.1, 0]],
+      ['ForeArm_R', 5, [-0.25, 0, 0]],
+      ['UpLeg_L', 0, [0.1, -0.05, 0]],
+      ['Leg_L', 7, [0, -0.4, 0]],
+      ['Foot_L', 8, [0, -0.4, 0]],
+      ['Toe_L', 9, [0, -0.05, -0.15]],
+    ];
+
+    const bones: Bone[] = [];
+    const nodes: TransformNode[] = [];
+    for (const [name, parentIdx, pos] of spec) {
+      const bone = new Bone(name, skel, parentIdx >= 0 ? bones[parentIdx] : null, Matrix.Identity(), Matrix.Identity());
+      const tNode = new TransformNode(name, scene);
+      if (parentIdx >= 0) tNode.parent = nodes[parentIdx];
+      tNode.position.set(pos[0], pos[1], pos[2]);
+      bone.linkTransformNode(tNode);
+      bones.push(bone);
+      nodes.push(tNode);
+    }
+
+    const mesh = MeshBuilder.CreateBox('NegZHero', { size: 1 }, scene);
+    mesh.skeleton = skel;
+    service.selectedMesh = mesh;
+
+    const charSvc = new CharacterAnimationService(service);
+    const sitGroup = charSvc.applyClipToCharacter('sit', 'SitNegZ', mesh);
+    sitGroup.goToFrame(0);
+    scene.render();
+
+    const upLegL = nodes[7];
+    const legL = nodes[8];
+    upLegL.computeWorldMatrix(true);
+    legL.computeWorldMatrix(true);
+
+    // When sitting and facing -Z, the knee (Leg_L) must move forward in -Z relative to the hip (UpLeg_L)
+    const kneeDz = legL.getAbsolutePosition().z - upLegL.getAbsolutePosition().z;
+    expect(kneeDz).toBeLessThan(-0.2);
+
+    charSvc.dispose();
+    scene.dispose();
+    engine.dispose();
+  });
 });
