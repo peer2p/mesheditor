@@ -1,5 +1,16 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { Matrix, Mesh, MeshBuilder, NullEngine, Quaternion, Scene, Vector3, VertexBuffer } from '@babylonjs/core';
+import {
+  Matrix,
+  Mesh,
+  MeshBuilder,
+  NullEngine,
+  PointerEventTypes,
+  PointerInfo,
+  Quaternion,
+  Scene,
+  Vector3,
+  VertexBuffer,
+} from '@babylonjs/core';
 import {
   analyzeMeshContour,
   buildContourFittedBipedSpecs,
@@ -353,6 +364,73 @@ describe('Smart Rigging: Contour Fitting, Geodesic Weights & AI Smart Rig', () =
       expect(armband.position.equalsWithEpsilon(origArmbandPos, 1e-4)).toBe(true);
       expect(armband.rotation.equalsWithEpsilon(origArmbandRot, 1e-4)).toBe(true);
       expect(armband.scaling.equalsWithEpsilon(origArmbandScale, 1e-4)).toBe(true);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('displays 3D Weight Paint brush ring, influence sphere, and X-mirror cursor even with skipPointerMovePicking enabled', () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 800;
+    canvas.height = 600;
+    const svcEngine = new NullEngine();
+    const service = new MeshEditorService(canvas, {}, svcEngine);
+    try {
+      expect(service.scene.skipPointerMovePicking).toBe(true);
+      const body = MeshBuilder.CreateSphere('WeightPaintTarget', { diameter: 1.6, segments: 12 }, service.scene);
+      body.position.set(0, 0.9, 0);
+      service.importedMeshes.push(body);
+      service.selectMesh(body);
+
+      const wpc = service.weightPaintController;
+      wpc.createAutoRig(body, 'mixamo_65', { weightMethod: 'envelope', useContourFit: false });
+      wpc.setActive(true);
+      wpc.setRadius(0.45);
+      wpc.setBrushMode('subtract');
+      wpc.setSymmetryX(true);
+
+      // Simulate POINTERMOVE with empty pickInfo (because skipPointerMovePicking = true),
+      // mocking scene.pick to return a hit on the left (-X) side of the mesh
+      const hitPos = new Vector3(-0.4, 1.1, 0.45);
+      const hitNorm = new Vector3(-0.3, 0.2, 0.9).normalize();
+      const origPick = service.scene.pick.bind(service.scene);
+      (service.scene as any).pick = () => ({
+        hit: true,
+        pickedMesh: body,
+        pickedPoint: hitPos.clone(),
+        getNormal: () => hitNorm.clone(),
+      });
+      try {
+        service.scene.onPointerObservable.notifyObservers(
+          new PointerInfo(PointerEventTypes.POINTERMOVE, { button: 0 } as any, null)
+        );
+      } finally {
+        (service.scene as any).pick = origPick;
+      }
+
+      const ring = service.scene.getMeshByName('editor_weight_paint_cursor') as Mesh;
+      const sphere = service.scene.getMeshByName('editor_weight_paint_sphere') as Mesh;
+      const symRing = service.scene.getMeshByName('editor_weight_paint_sym_cursor') as Mesh;
+      expect(ring).toBeTruthy();
+      expect(sphere).toBeTruthy();
+      expect(symRing).toBeTruthy();
+
+      expect(ring.isVisible).toBe(true);
+      expect(sphere.isVisible).toBe(true);
+      expect(symRing.isVisible).toBe(true);
+      expect(ring.scaling.x).toBeCloseTo(0.45 / 0.35, 3);
+      expect(sphere.position.x).toBeCloseTo(-0.4, 3);
+      expect(symRing.position.x).toBeCloseTo(0.4, 1);
+
+      // Disabling X-Mirror hides the symmetry cursor immediately
+      wpc.setSymmetryX(false);
+      expect(symRing.isVisible).toBe(false);
+
+      // Deactivating Weight Paint hides all brush cursors
+      wpc.setActive(false);
+      expect(ring.isVisible).toBe(false);
+      expect(sphere.isVisible).toBe(false);
+      expect(symRing.isVisible).toBe(false);
     } finally {
       service.dispose();
     }

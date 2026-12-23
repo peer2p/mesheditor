@@ -92,6 +92,11 @@ export class WeightPaintController {
   private strokePreStates: Map<Mesh, { indices: number[]; weights: number[] }> = new Map();
 
   private cursorRing: Nullable<Mesh> = null;
+  private cursorSphere: Nullable<Mesh> = null;
+  private symCursorRing: Nullable<Mesh> = null;
+  private cursorMat: Nullable<StandardMaterial> = null;
+  private cursorSphereMat: Nullable<StandardMaterial> = null;
+  private pointerLeaveHandler: (() => void) | null = null;
   public boneOverlayMesh: Nullable<LinesMesh> = null;
   public activeBoneMarker: Nullable<Mesh> = null;
 
@@ -110,30 +115,115 @@ export class WeightPaintController {
     this.initPointerHandling();
   }
 
-  private initCursor(): void {
-    if (this.cursorRing) return;
-    this.cursorRing = MeshBuilder.CreateDisc(
-      'editor_weight_paint_cursor',
-      { radius: this.radius, tessellation: 36 },
-      this.scene
-    );
-    const mat = new StandardMaterial('editor_weight_paint_cursor_mat', this.scene);
-    mat.diffuseColor = new Color3(1.0, 0.55, 0.15);
-    mat.emissiveColor = new Color3(1.0, 0.55, 0.15);
-    mat.wireframe = true;
-    mat.disableLighting = true;
-    mat.backFaceCulling = false;
-    this.cursorRing.material = mat;
-    this.cursorRing.isPickable = false;
-    this.cursorRing.isVisible = false;
+  private getBrushModeColor(): Color3 {
+    switch (this.brushMode) {
+      case 'subtract':
+        return new Color3(0.22, 0.74, 0.97); // Sky blue
+      case 'smooth':
+        return new Color3(0.20, 0.83, 0.60); // Emerald green
+      case 'replace':
+        return new Color3(0.96, 0.45, 0.71); // Vivid magenta/pink
+      case 'add':
+      default:
+        return new Color3(1.0, 0.55, 0.15); // Warm orange
+    }
   }
 
-  public setRadius(newRadius: number): void {
-    this.radius = Math.max(0.02, Math.min(newRadius, 3.0));
+  private updateCursorColor(): void {
+    const color = this.getBrushModeColor();
+    if (this.cursorMat && !(this.cursorMat as any)._isDisposed) {
+      this.cursorMat.diffuseColor = color.clone();
+      this.cursorMat.emissiveColor = color.clone();
+    }
+    if (this.cursorSphereMat && !(this.cursorSphereMat as any)._isDisposed) {
+      this.cursorSphereMat.diffuseColor = color.clone();
+      this.cursorSphereMat.emissiveColor = color.clone();
+    }
+  }
+
+  private updateCursorScale(): void {
     const scale = this.radius / 0.35;
     if (this.cursorRing && !this.cursorRing.isDisposed()) {
       this.cursorRing.scaling.set(scale, scale, scale);
     }
+    if (this.cursorSphere && !this.cursorSphere.isDisposed()) {
+      this.cursorSphere.scaling.set(scale, scale, scale);
+    }
+    if (this.symCursorRing && !this.symCursorRing.isDisposed()) {
+      this.symCursorRing.scaling.set(scale, scale, scale);
+    }
+  }
+
+  private hideBrushCursors(): void {
+    if (this.cursorRing && !this.cursorRing.isDisposed()) this.cursorRing.isVisible = false;
+    if (this.cursorSphere && !this.cursorSphere.isDisposed()) this.cursorSphere.isVisible = false;
+    if (this.symCursorRing && !this.symCursorRing.isDisposed()) this.symCursorRing.isVisible = false;
+  }
+
+  private initCursor(): void {
+    if (this.cursorRing && !this.cursorRing.isDisposed()) return;
+
+    const color = this.getBrushModeColor();
+
+    // 1. Primary 3D surface torus ring (diameter = 2 * default radius 0.35 = 0.70)
+    this.cursorRing = MeshBuilder.CreateTorus(
+      'editor_weight_paint_cursor',
+      { diameter: 0.7, thickness: 0.016, tessellation: 48 },
+      this.scene
+    );
+    this.cursorMat = new StandardMaterial('editor_weight_paint_cursor_mat', this.scene);
+    this.cursorMat.diffuseColor = color.clone();
+    this.cursorMat.emissiveColor = color.clone();
+    this.cursorMat.disableLighting = true;
+    this.cursorMat.backFaceCulling = false;
+    this.cursorRing.material = this.cursorMat;
+    this.cursorRing.isPickable = false;
+    this.cursorRing.isVisible = false;
+    this.cursorRing.renderingGroupId = 2;
+    (this.cursorRing as any).metadata = { isEditorHelper: true };
+
+    // 2. Subtle translucent 3D brush influence sphere (shows exact 3D spherical falloff area)
+    this.cursorSphere = MeshBuilder.CreateSphere(
+      'editor_weight_paint_sphere',
+      { diameter: 0.7, segments: 18 },
+      this.scene
+    );
+    this.cursorSphereMat = new StandardMaterial('editor_weight_paint_sphere_mat', this.scene);
+    this.cursorSphereMat.diffuseColor = color.clone();
+    this.cursorSphereMat.emissiveColor = color.clone();
+    this.cursorSphereMat.alpha = 0.14;
+    this.cursorSphereMat.disableLighting = true;
+    this.cursorSphereMat.backFaceCulling = true;
+    this.cursorSphere.material = this.cursorSphereMat;
+    this.cursorSphere.isPickable = false;
+    this.cursorSphere.isVisible = false;
+    this.cursorSphere.renderingGroupId = 1;
+    (this.cursorSphere as any).metadata = { isEditorHelper: true };
+
+    // 3. X-Mirror symmetry preview ring (cyan)
+    this.symCursorRing = MeshBuilder.CreateTorus(
+      'editor_weight_paint_sym_cursor',
+      { diameter: 0.7, thickness: 0.012, tessellation: 40 },
+      this.scene
+    );
+    const symMat = new StandardMaterial('editor_weight_paint_sym_mat', this.scene);
+    symMat.diffuseColor = new Color3(0.3, 0.78, 1.0);
+    symMat.emissiveColor = new Color3(0.3, 0.78, 1.0);
+    symMat.alpha = 0.85;
+    symMat.disableLighting = true;
+    symMat.backFaceCulling = false;
+    this.symCursorRing.material = symMat;
+    this.symCursorRing.isPickable = false;
+    this.symCursorRing.isVisible = false;
+    this.symCursorRing.renderingGroupId = 2;
+    (this.symCursorRing as any).metadata = { isEditorHelper: true };
+
+    this.updateCursorScale();
+  }
+
+  public setRadius(newRadius: number): void {
+    this.radius = Math.max(0.02, Math.min(newRadius, 3.0));
+    this.updateCursorScale();
   }
 
   public setStrength(newStrength: number): void {
@@ -142,6 +232,14 @@ export class WeightPaintController {
 
   public setBrushMode(mode: WeightBrushMode): void {
     this.brushMode = mode;
+    this.updateCursorColor();
+  }
+
+  public setSymmetryX(enabled: boolean): void {
+    this.symmetryX = enabled;
+    if (!enabled && this.symCursorRing && !this.symCursorRing.isDisposed()) {
+      this.symCursorRing.isVisible = false;
+    }
   }
 
   public setActiveBoneIndex(index: number): void {
@@ -167,7 +265,12 @@ export class WeightPaintController {
       this.service.deactivateOtherInteractive3DTools('weight');
     }
     this.isActive = active;
-    if (this.cursorRing) this.cursorRing.isVisible = false;
+    if (active) {
+      this.initCursor();
+      this.updateCursorColor();
+      this.updateCursorScale();
+    }
+    this.hideBrushCursors();
 
     const canvas = this.service.canvas;
     if (canvas) {
@@ -2201,6 +2304,13 @@ export class WeightPaintController {
       });
     }
 
+    if (this.service.canvas) {
+      this.pointerLeaveHandler = () => {
+        if (this.isActive) this.hideBrushCursors();
+      };
+      this.service.canvas.addEventListener('pointerleave', this.pointerLeaveHandler);
+    }
+
     this.scene.onPointerObservable.add((pointerInfo: PointerInfo) => {
       if (!this.isActive || this.service.isSceneInteractionLocked) return;
       const evt = pointerInfo.event as MouseEvent;
@@ -2220,21 +2330,125 @@ export class WeightPaintController {
     });
   }
 
-  private handlePointerDown(pointerInfo: PointerInfo): void {
-    const pick = pointerInfo.pickInfo;
-    if (
-      !pick ||
-      !pick.hit ||
-      !pick.pickedPoint ||
-      !(pick.pickedMesh instanceof Mesh) ||
-      this.service.isGizmoMesh(pick.pickedMesh) ||
-      this.service.isEditorHelper(pick.pickedMesh) ||
-      pick.pickedMesh === this.service.gridMesh
-    ) {
+  private pickPaintableMesh(
+    existingPick?: Nullable<PointerInfo['pickInfo']>
+  ): Nullable<{ mesh: Mesh; worldPos: Vector3; worldNormal: Vector3 }> {
+    let pick = existingPick || null;
+    const isValidPick = (p: typeof pick): boolean =>
+      Boolean(
+        p &&
+          p.hit &&
+          p.pickedPoint &&
+          p.pickedMesh instanceof Mesh &&
+          p.pickedMesh.isVisible &&
+          !p.pickedMesh.isDisposed() &&
+          !this.service.isGizmoMesh(p.pickedMesh) &&
+          !this.service.isEditorHelper(p.pickedMesh) &&
+          p.pickedMesh !== this.service.gridMesh
+      );
+
+    if (!isValidPick(pick)) {
+      pick = this.scene.pick(
+        this.scene.pointerX,
+        this.scene.pointerY,
+        (m) =>
+          m instanceof Mesh &&
+          m.isVisible &&
+          !m.isDisposed() &&
+          !this.service.isGizmoMesh(m) &&
+          !this.service.isEditorHelper(m) &&
+          m !== this.service.gridMesh
+      );
+    }
+
+    if (!isValidPick(pick) || !pick || !pick.pickedPoint || !(pick.pickedMesh instanceof Mesh)) {
+      return null;
+    }
+
+    const normal = pick.getNormal(true, true) || Vector3.Up();
+    if (normal.lengthSquared() > 1e-6) {
+      normal.normalize();
+    } else {
+      normal.set(0, 1, 0);
+    }
+
+    return {
+      mesh: pick.pickedMesh,
+      worldPos: pick.pickedPoint.clone(),
+      worldNormal: normal,
+    };
+  }
+
+  private alignRingToSurface(ring: Mesh, worldPos: Vector3, worldNormal: Vector3): void {
+    ring.position.copyFrom(worldPos.add(worldNormal.scale(0.006)));
+    const up = Vector3.Up();
+    const dot = Vector3.Dot(up, worldNormal);
+    if (dot > 0.999) {
+      ring.rotationQuaternion = null;
+      ring.rotation.set(0, 0, 0);
+    } else if (dot < -0.999) {
+      ring.rotationQuaternion = null;
+      ring.rotation.set(Math.PI, 0, 0);
+    } else {
+      const axis = Vector3.Cross(up, worldNormal).normalize();
+      const angle = Math.acos(Math.max(-1, Math.min(1, dot)));
+      ring.rotationQuaternion = Quaternion.RotationAxis(axis, angle);
+    }
+  }
+
+  public updateBrushCursorVisual(
+    hit: Nullable<{ mesh: Mesh; worldPos: Vector3; worldNormal: Vector3 }>
+  ): void {
+    this.initCursor();
+    if (!hit || !this.isActive) {
+      this.hideBrushCursors();
       return;
     }
 
-    const mesh = pick.pickedMesh;
+    if (this.cursorRing && !this.cursorRing.isDisposed()) {
+      this.alignRingToSurface(this.cursorRing, hit.worldPos, hit.worldNormal);
+      this.cursorRing.isVisible = true;
+    }
+
+    if (this.cursorSphere && !this.cursorSphere.isDisposed()) {
+      this.cursorSphere.position.copyFrom(hit.worldPos);
+      this.cursorSphere.isVisible = true;
+    }
+
+    if (this.symCursorRing && !this.symCursorRing.isDisposed()) {
+      if (this.symmetryX) {
+        hit.mesh.computeWorldMatrix(true);
+        const worldMat = hit.mesh.getWorldMatrix();
+        const invWorld = worldMat.clone().invert();
+        const localPos = Vector3.TransformCoordinates(hit.worldPos, invWorld);
+        if (Math.abs(localPos.x) > 0.02) {
+          const symLocalPos = new Vector3(-localPos.x, localPos.y, localPos.z);
+          const symWorldPos = Vector3.TransformCoordinates(symLocalPos, worldMat);
+          const localNorm = Vector3.TransformNormal(hit.worldNormal, invWorld);
+          const symLocalNorm = new Vector3(-localNorm.x, localNorm.y, localNorm.z);
+          const symWorldNorm = Vector3.TransformNormal(symLocalNorm, worldMat);
+          if (symWorldNorm.lengthSquared() > 1e-6) {
+            symWorldNorm.normalize();
+          } else {
+            symWorldNorm.set(0, 1, 0);
+          }
+          this.alignRingToSurface(this.symCursorRing, symWorldPos, symWorldNorm);
+          this.symCursorRing.isVisible = true;
+        } else {
+          this.symCursorRing.isVisible = false;
+        }
+      } else {
+        this.symCursorRing.isVisible = false;
+      }
+    }
+  }
+
+  private handlePointerDown(pointerInfo: PointerInfo): void {
+    const hit = this.pickPaintableMesh(pointerInfo.pickInfo);
+    this.updateBrushCursorVisual(hit);
+    if (!hit) return;
+
+    const mesh = hit.mesh;
     this.activeMesh = mesh;
     this.isPainting = true;
 
@@ -2255,31 +2469,14 @@ export class WeightPaintController {
       }
     }
 
-    this.applyWeightBrushStroke(mesh, pick.pickedPoint, this.activeBoneIndex);
+    this.applyWeightBrushStroke(mesh, hit.worldPos, this.activeBoneIndex);
   }
 
   private handlePointerMove(pointerInfo: PointerInfo): void {
-    const pick = pointerInfo.pickInfo;
-    if (
-      pick &&
-      pick.hit &&
-      pick.pickedPoint &&
-      pick.pickedMesh instanceof Mesh &&
-      !this.service.isGizmoMesh(pick.pickedMesh) &&
-      !this.service.isEditorHelper(pick.pickedMesh) &&
-      pick.pickedMesh !== this.service.gridMesh
-    ) {
-      if (this.cursorRing) {
-        this.cursorRing.isVisible = true;
-        this.cursorRing.position.copyFrom(pick.pickedPoint);
-        const normal = pick.getNormal(true) || Vector3.Up();
-        this.cursorRing.lookAt(pick.pickedPoint.add(normal));
-      }
-      if (this.isPainting && this.activeMesh) {
-        this.applyWeightBrushStroke(this.activeMesh, pick.pickedPoint, this.activeBoneIndex);
-      }
-    } else if (this.cursorRing) {
-      this.cursorRing.isVisible = false;
+    const hit = this.pickPaintableMesh(pointerInfo.pickInfo);
+    this.updateBrushCursorVisual(hit);
+    if (hit && this.isPainting && this.activeMesh) {
+      this.applyWeightBrushStroke(this.activeMesh, hit.worldPos, this.activeBoneIndex);
     }
   }
 
@@ -2350,10 +2547,20 @@ export class WeightPaintController {
   public dispose(): void {
     this.setActive(false);
     this.clearBoneOverlay();
-    if (this.cursorRing) {
-      if (this.cursorRing.material) this.cursorRing.material.dispose();
-      this.cursorRing.dispose();
-      this.cursorRing = null;
+    if (this.pointerLeaveHandler && this.service.canvas) {
+      this.service.canvas.removeEventListener('pointerleave', this.pointerLeaveHandler);
+      this.pointerLeaveHandler = null;
     }
+    for (const m of [this.cursorRing, this.cursorSphere, this.symCursorRing]) {
+      if (m && !m.isDisposed()) {
+        if (m.material) m.material.dispose();
+        m.dispose();
+      }
+    }
+    this.cursorRing = null;
+    this.cursorSphere = null;
+    this.symCursorRing = null;
+    this.cursorMat = null;
+    this.cursorSphereMat = null;
   }
 }

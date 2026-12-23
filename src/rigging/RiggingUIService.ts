@@ -250,7 +250,7 @@ export class RiggingUIService {
 
     if (chkSymmetry) {
       chkSymmetry.addEventListener('change', () => {
-        this.app.service.weightPaintController.symmetryX = chkSymmetry.checked;
+        this.app.service.weightPaintController.setSymmetryX(chkSymmetry.checked);
       });
     }
 
