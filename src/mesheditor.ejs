@@ -852,6 +852,52 @@
         </div>
       </dialog>
 
+      <!-- Workflow Video Lightbox Modal (Native <dialog> stacked over Help Assistant) -->
+      <dialog id="helpWorkflowVideoModal" class="help-wf-video-modal" closedby="any" aria-labelledby="helpWfVideoModalTitle">
+        <div class="help-wf-modal-header">
+          <div class="help-wf-modal-heading">
+            <span id="helpWfVideoModalCategory" class="help-wf-modal-category">Workflow</span>
+            <h4 id="helpWfVideoModalTitle" class="help-wf-modal-title">Workflow Video</h4>
+          </div>
+          <div class="help-wf-modal-actions">
+            <a id="helpWfVideoModalYtLink" href="#" target="_blank" rel="noopener noreferrer" class="tool-btn help-wf-modal-yt-link">
+              <span class="btn-label">Open on YouTube</span>
+              <span class="btn-icon"><i class="app-icon" data-lucide="external-link"></i></span>
+            </a>
+            <form method="dialog">
+              <button type="submit" class="dialog-btn btn-close" id="btnCloseHelpWorkflowVideo" title="Close video" aria-label="Close video modal" autofocus>
+                <i class="app-icon" data-lucide="x"></i>
+              </button>
+            </form>
+          </div>
+        </div>
+        <div class="help-wf-modal-player">
+          <iframe
+            id="helpWfVideoModalIframe"
+            title="Workflow tutorial video"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowfullscreen
+            referrerpolicy="strict-origin-when-cross-origin"
+          ></iframe>
+          <a
+            id="helpWfVideoModalFallback"
+            class="help-wf-modal-fallback"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+            hidden
+          >
+            <img id="helpWfVideoModalThumb" alt="Watch workflow video on YouTube" />
+            <span class="help-wf-modal-fallback-overlay">
+              <span class="help-wf-modal-yt-play" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="#ffffff"><polygon points="8,5 19,12 8,19"></polygon></svg>
+              </span>
+              <span class="help-wf-modal-fallback-note">Watch on YouTube (inline player requires http:// or https://)</span>
+            </span>
+          </a>
+        </div>
+      </dialog>
+
       <!-- Non-Modal Interactive Guided Tour Spotlight & Popover -->
       <div id="helpTourSpotlight" class="help-tour-spotlight" aria-hidden="true" style="display: none;"></div>
       <dialog id="helpTourPopover" class="help-tour-popover" popover="manual" aria-labelledby="helpTourStepTitle">

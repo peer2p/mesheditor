@@ -1,5 +1,8 @@
+import { MESH_EDITOR_WORKFLOWS } from './workflowsData';
+
 export type HelpActionId =
   | 'start-tour'
+  | 'open-workflows-web'
   | 'open-create-mesh'
   | 'open-minicad'
   | 'open-voxel-painter'
@@ -24,6 +27,7 @@ export type HelpActionId =
 
 export type HelpTopicId =
   | 'welcome'
+  | 'workflows'
   | 'create'
   | 'modify'
   | 'setup-ai'
@@ -485,6 +489,14 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
         icon: 'compass',
         customHtml: `
           <div class="help-goal-grid">
+            <button type="button" class="help-goal-card" data-jump-topic="workflows">
+              <span class="help-goal-icon"><i class="app-icon" data-lucide="route"></i></span>
+              <span class="help-goal-body">
+                <strong>Browse 3D workflows &amp; recipes</strong>
+                <span>Step-by-step tool chains with video guides for everyday 3D tasks</span>
+              </span>
+              <i class="app-icon help-goal-arrow" data-lucide="arrow-right"></i>
+            </button>
             <button type="button" class="help-goal-card" data-jump-topic="create">
               <span class="help-goal-icon"><i class="app-icon" data-lucide="shapes"></i></span>
               <span class="help-goal-body">
@@ -549,6 +561,80 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
               </span>
               <i class="app-icon help-goal-arrow" data-lucide="arrow-right"></i>
             </button>
+          </div>
+        `,
+      },
+    ],
+  },
+  {
+    id: 'workflows',
+    navLabel: 'Workflows & Use Cases',
+    navSubtitle: 'Step-by-step 3D recipes',
+    icon: 'route',
+    badge: `${MESH_EDITOR_WORKFLOWS.length} Flows`,
+    heroTitle: '3D Workflows & Use Cases',
+    heroSummary:
+      'Fast, repeatable recipes for everyday 3D tasks in Mesh Editor — which tools to pick, in what order, and straight to export.',
+    heroActions: [
+      {
+        action: 'open-workflows-web',
+        label: 'Open Workflows on Web',
+        icon: 'external-link',
+        variant: 'secondary',
+      },
+    ],
+    keywords: [
+      'workflow',
+      'workflows',
+      'recipe',
+      'recipes',
+      'use case',
+      'use cases',
+      'video',
+      'youtube',
+      'tutorial',
+      'step by step',
+      'pipeline',
+      'rig',
+      'animation',
+      'uv',
+      'bake',
+      'shader',
+      'glsl',
+      'splat',
+      'photogrammetry',
+      '3d print',
+      'mcp',
+    ],
+    sections: [
+      {
+        title: 'Interactive Workflow Library',
+        icon: 'list-tree',
+        customHtml: `
+          <div id="helpWorkflowsRoot" class="help-wf-root">
+            <div class="help-wf-toolbar" role="search" aria-label="Filter workflows">
+              <div class="help-wf-search-row">
+                <div class="help-wf-search-box">
+                  <i class="app-icon help-wf-search-icon" data-lucide="search"></i>
+                  <input
+                    type="search"
+                    id="helpWorkflowSearchInput"
+                    class="tool-input help-wf-search-input"
+                    placeholder="Filter workflows, tools, or formats (e.g. compress, rig, GLB, sculpt, MCP)..."
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-label="Filter workflows"
+                  />
+                </div>
+                <div id="helpWorkflowCount" class="help-wf-count" aria-live="polite"></div>
+              </div>
+              <div id="helpWorkflowCategoryPills" class="help-wf-category-pills" role="group" aria-label="Filter workflows by category"></div>
+            </div>
+            <div id="helpWorkflowList" class="help-wf-list"></div>
+            <div id="helpWorkflowEmpty" class="help-wf-empty" hidden>
+              <p>No workflows match your current filter.</p>
+              <button type="button" id="btnHelpWorkflowReset" class="tool-btn">Reset Filters</button>
+            </div>
           </div>
         `,
       },

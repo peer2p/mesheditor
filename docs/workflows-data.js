@@ -96,7 +96,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Close the tool and export the repaired mesh'
     ],
     tools: ['Facet & Vertex Editor'],
-    youtube: ''
+    youtube: 'https://youtu.be/ccRAY3ZFfoE'
   },
   {
     id: 'inspect-and-preview-scene',
@@ -188,7 +188,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Assign materials and export'
     ],
     tools: ['Create Mesh', 'Transform Gizmos', 'Material & Texture'],
-    youtube: ''
+    youtube: 'https://youtu.be/ZPav_XdDiZg'
   },
   {
     id: 'boolean-hard-surface-csg',
@@ -202,7 +202,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Apply the boolean operation and clean up or export'
     ],
     tools: ['Create Mesh', 'Constructive Solid Geometry'],
-    youtube: ''
+    youtube: 'https://youtu.be/QE9ozbJYjSo'
   },
   {
     id: 'organic-sculpting',
@@ -395,6 +395,20 @@ window.MESH_EDITOR_WORKFLOWS = [
   // RIGGING & ANIMATION
   // =========================================================================
   {
+    id: 'ai-rigged-character-and-animation',
+    category: 'Rigging & Animation',
+    title: 'Create & Animate a Rigged Character with AI',
+    summary: 'Generate a rigged 3D character with AI, verify skin weights, apply CC0 presets, and add custom AI-generated animations.',
+    steps: [
+      'Open AI Mesh Agent and prompt a rigged 3D character (e.g., stylized football player)',
+      'Open Rigging & Weight Paint to inspect the skeleton and verify skin weight heatmaps',
+      'Open Character Animation and apply bundled CC0 motion presets (Idle, Walk, Run, Action)',
+      'Describe a custom motion in the AI Motion Generator to add an AI-generated clip to the character'
+    ],
+    tools: ['AI Mesh Agent', 'Rigging & Weight Paint', 'Character Animation'],
+    youtube: 'https://youtu.be/U5tv_YZKcRE'
+  },
+  {
     id: 'rig-static-character',
     category: 'Rigging & Animation',
     title: 'Rig a Static 3D Character for Animation',
@@ -420,7 +434,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Tune speed/motion live and export a multi-clip GLB'
     ],
     tools: ['Character Animation', 'Animation Player', 'File → Export'],
-    youtube: ''
+    youtube: 'https://youtu.be/BUrafV482QQ'
   },
   {
     id: 'retarget-mixamo-bvh',

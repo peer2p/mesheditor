@@ -4,6 +4,7 @@ const HtmlWebpackPlugin = require('html-webpack-plugin');
 const CopyWebpackPlugin = require('copy-webpack-plugin');
 const { setupLocalAIBridgeRoutes } = require('./scripts/local-ai-bridge');
 require('./scripts/sync-skills');
+require('./scripts/sync-workflows');
 const { getAppMetadata } = require('./scripts/sync-templates');
 
 module.exports = (env, argv) => {

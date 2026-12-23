@@ -11503,6 +11503,508 @@ dialog#helpTourPopover.help-tour-popover:is(:popover-open, .\:popover-open, .is-
   color: #ffffff;
 }
 
+/* =========================================================================
+   Help Assistant — Interactive Workflows & Use Cases Library
+   ========================================================================= */
+.help-wf-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.help-wf-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-dark) 88%, transparent);
+  border: 1px solid var(--border-color);
+}
+
+.help-wf-search-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.help-wf-search-box {
+  position: relative;
+  flex: 1 1 260px;
+  display: flex;
+  align-items: center;
+}
+
+.help-wf-search-icon {
+  position: absolute;
+  left: 10px;
+  width: 14px;
+  height: 14px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.help-wf-search-input {
+  width: 100%;
+  padding: 7px 12px 7px 30px !important;
+  border-radius: 8px !important;
+  font-size: 12.5px !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid var(--border-color) !important;
+}
+
+.help-wf-search-input:focus {
+  border-color: color-mix(in srgb, var(--accent-color) 65%, transparent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-color) 16%, transparent);
+}
+
+.help-wf-count {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.help-wf-category-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.help-wf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.help-wf-pill:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
+
+.help-wf-pill.active {
+  background: color-mix(in srgb, var(--accent-color) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent-color) 58%, transparent);
+  color: var(--text-primary);
+}
+
+.help-wf-pill-video.active {
+  background: rgba(248, 81, 73, 0.18);
+  border-color: rgba(248, 81, 73, 0.55);
+  color: #ff9c97;
+}
+
+.help-wf-pill-count {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  color: inherit;
+}
+
+.help-wf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.help-wf-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.help-wf-group-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.help-wf-group-count {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-color);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.help-wf-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.help-wf-card {
+  background: color-mix(in srgb, var(--bg-surface) 78%, transparent);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.18s ease;
+}
+
+.help-wf-card:hover {
+  border-color: color-mix(in srgb, var(--accent-color) 42%, transparent);
+}
+
+.help-wf-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.help-wf-card-title-wrap {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.help-wf-card-title {
+  margin: 0 0 3px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.help-wf-card-summary {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.help-wf-video-thumb-btn {
+  position: relative;
+  display: block;
+  width: 132px;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #0d1117;
+  overflow: hidden;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.help-wf-video-thumb-btn:hover {
+  border-color: rgba(248, 81, 73, 0.85);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  transform: translateY(-1px);
+}
+
+.help-wf-video-thumb-btn:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+.help-wf-video-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0.9;
+  transition: transform 0.22s ease, opacity 0.18s ease;
+}
+
+.help-wf-video-thumb-btn:hover .help-wf-video-thumb-img {
+  transform: scale(1.05);
+  opacity: 1;
+}
+
+.help-wf-video-thumb-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(13, 17, 23, 0.28);
+  transition: background 0.18s ease;
+}
+
+.help-wf-video-thumb-btn:hover .help-wf-video-thumb-overlay {
+  background: rgba(13, 17, 23, 0.12);
+}
+
+.help-wf-video-thumb-play {
+  width: 34px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(255, 0, 0, 0.9);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+
+.help-wf-video-thumb-btn:hover .help-wf-video-thumb-play {
+  background: #ff0000;
+  transform: scale(1.08);
+}
+
+.help-wf-steps {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+
+.help-wf-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-primary) 78%, transparent);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.help-wf-step:not(:last-child)::after {
+  content: "→";
+  margin-left: 3px;
+  color: var(--accent-color);
+  font-weight: 700;
+}
+
+.help-wf-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-color) 20%, transparent);
+  color: var(--accent-text, var(--accent-text-derived));
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.help-wf-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.help-wf-tools-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  margin-right: 2px;
+}
+
+.help-wf-tool-chip {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-color) 28%, transparent);
+  color: var(--accent-text, var(--accent-text-derived));
+}
+
+.help-wf-empty {
+  text-align: center;
+  padding: 28px 18px;
+  background: color-mix(in srgb, var(--bg-dark) 80%, transparent);
+  border: 1px dashed var(--border-color);
+  border-radius: 10px;
+  color: var(--text-secondary);
+}
+
+.help-wf-empty p {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+}
+
+/* Native <dialog> YouTube Lightbox Modal stacked over Help Assistant */
+dialog#helpWorkflowVideoModal.help-wf-video-modal {
+  width: min(880px, calc(100vw - 32px));
+  max-width: 880px;
+  margin: auto;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--accent-color) 38%, transparent);
+  border-radius: 14px;
+  background: var(--bg-dark);
+  color: var(--text-primary);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+}
+
+dialog#helpWorkflowVideoModal.help-wf-video-modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog#helpWorkflowVideoModal.help-wf-video-modal:modal {
+  overscroll-behavior: contain;
+}
+
+dialog#helpWorkflowVideoModal.help-wf-video-modal::backdrop {
+  background: rgba(4, 7, 13, 0.82);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.help-wf-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.help-wf-modal-heading {
+  min-width: 0;
+}
+
+.help-wf-modal-category {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent-text, var(--accent-text-derived));
+  margin-bottom: 2px;
+}
+
+.help-wf-modal-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+.help-wf-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.help-wf-modal-yt-link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.help-wf-modal-player {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000000;
+}
+
+.help-wf-modal-player iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.help-wf-modal-fallback {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  text-decoration: none;
+  overflow: hidden;
+  background: #0d1117;
+}
+
+.help-wf-modal-fallback[hidden] {
+  display: none;
+}
+
+.help-wf-modal-fallback img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0.88;
+}
+
+.help-wf-modal-fallback-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: rgba(13, 17, 23, 0.42);
+}
+
+.help-wf-modal-yt-play {
+  width: 68px;
+  height: 48px;
+  border-radius: 12px;
+  background: #ff0000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  transition: transform 0.18s ease;
+}
+
+.help-wf-modal-fallback:hover .help-wf-modal-yt-play {
+  transform: scale(1.06);
+}
+
+.help-wf-modal-fallback-note {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(13, 17, 23, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f0f6fc;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 @media (max-width: 768px) {
   dialog#helpModal.help-assistant-dialog {
     width: 96vw;

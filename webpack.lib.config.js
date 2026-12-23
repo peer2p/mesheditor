@@ -2,6 +2,7 @@ const path = require('path');
 const webpack = require('webpack');
 const CopyWebpackPlugin = require('copy-webpack-plugin');
 require('./scripts/sync-skills');
+require('./scripts/sync-workflows');
 require('./scripts/sync-styles');
 require('./scripts/sync-templates');
 

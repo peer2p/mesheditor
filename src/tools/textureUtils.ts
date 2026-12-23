@@ -217,6 +217,17 @@ export function hexToRgb(hex: string): [number, number, number] {
   return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
 }
 
+function rgbToHex(r: number, g: number, b: number): string {
+  const toByte = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${toByte(r)}${toByte(g)}${toByte(b)}`;
+}
+
+function deriveTonalHex(hex: string, factor: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  const lift = factor > 1 ? (factor - 1) * 24 : 0;
+  return rgbToHex(r * factor + lift, g * factor + lift, b * factor + lift);
+}
+
 export function clampHexAlbedo(hex: string, isMetallic = false): Color3 {
   const c = Color3.FromHexString(normalizeHexString(hex));
   return clampPbrColor3(c, isMetallic);
@@ -1186,14 +1197,23 @@ export function synthesizePbrTextureBuffers(opts: PbrTextureSynthesisOptions): P
   const metallic = Math.max(0, Math.min(1, opts.metallic ?? 0));
   const invertY = !!opts.invertY;
 
-  // Resolve multi-stop palette
+  // Resolve multi-stop palette without leaking unrelated default preset hues into custom colors
+  const isSmoothUniformPattern =
+    type === 'painted_metal' ||
+    type === 'candy_coat' ||
+    type === 'ceramic' ||
+    type === 'metal' ||
+    type === 'noise';
   let paletteHexes: string[] = [];
   if (opts.palette && opts.palette.length >= 2) {
     paletteHexes = opts.palette;
   } else if (opts.primaryColor || opts.secondaryColor || opts.accentColor) {
-    const p = opts.primaryColor || recipe.palette[1];
-    const s = opts.secondaryColor || recipe.palette[0];
-    const a = opts.accentColor || recipe.palette[2];
+    const baseHex = opts.primaryColor || opts.secondaryColor || opts.accentColor || recipe.palette[1];
+    const shadeFactor = isSmoothUniformPattern ? 0.94 : 0.84;
+    const tintFactor = isSmoothUniformPattern ? 1.06 : 1.14;
+    const p = opts.primaryColor || baseHex;
+    const s = opts.secondaryColor || deriveTonalHex(baseHex, shadeFactor);
+    const a = opts.accentColor || deriveTonalHex(baseHex, tintFactor);
     paletteHexes = [s, p, a];
   } else {
     paletteHexes = recipe.palette;
@@ -1796,7 +1816,9 @@ export function attachPbrTextureSetToMaterial(
   albedoTex.uScale = uScale;
   albedoTex.vScale = vScale;
   mat.useAlphaFromAlbedoTexture = false;
-  mat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
+  if (mat.alpha >= 0.999) {
+    mat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
+  }
   mat.albedoTexture = albedoTex;
 
   if (!mat.bumpTexture && texSet.normalDataUrl) {

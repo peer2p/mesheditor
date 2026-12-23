@@ -10948,6 +10948,12 @@ export class MeshEditorService {
     this.clearSelectionProxy();
     this.highlightLayer.removeAllMeshes();
 
+    for (const layer of [...(this.scene.effectLayers || [])]) {
+      if (layer !== this.highlightLayer) {
+        layer.dispose();
+      }
+    }
+
     for (const mesh of this.importedMeshes) {
       if (!mesh.isDisposed()) mesh.dispose();
     }

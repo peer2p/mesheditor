@@ -10,6 +10,12 @@ import {
   HelpTopicDefinition,
   HelpTopicId,
 } from './helpAssistantContent';
+import {
+  MESH_EDITOR_WORKFLOWS,
+  WORKFLOW_CATEGORIES,
+  WORKFLOWS_WEB_URL,
+  WorkflowEntry,
+} from './workflowsData';
 import type { MeshEditorAppHost } from './MeshEditorAppHost';
 
 export { HELP_ASSISTANT_STORAGE_KEY };
@@ -23,6 +29,10 @@ export class HelpModalService {
   private lastEscapeClosedAt = 0;
   private tourRepositionHandler: (() => void) | null = null;
   private tourKeydownHandler: ((e: KeyboardEvent) => void) | null = null;
+  private workflowActiveCategory = 'All';
+  private workflowSearchQuery = '';
+  private workflowVideosOnly = false;
+  private hasInitializedWorkflowVideoModal = false;
 
   constructor(private readonly app: MeshEditorAppHost) {}
 
@@ -91,6 +101,7 @@ export class HelpModalService {
 
     this.renderHelpAssistantNav(helpModal);
     this.renderHelpAssistantPanes(helpModal);
+    this.initHelpWorkflows(helpModal);
     this.switchHelpTopic('welcome', { focusNav: false });
 
     const btnHelp = this.app.getElement('btnHelp') || document.getElementById('btnHelp');
@@ -471,10 +482,27 @@ export class HelpModalService {
             }
           }
         }
-        if (section.customHtml) {
+        if (section.customHtml && topic.id !== 'workflows') {
           const plain = this.stripHtml(section.customHtml).toLowerCase();
           if (matchesAllTerms(`${baseText} ${section.title.toLowerCase()} ${plain}`)) {
             snippets.push(`${section.title}: ${this.stripHtml(section.customHtml).slice(0, 160)}...`);
+          }
+        }
+      }
+
+      if (topic.id === 'workflows') {
+        for (const wf of MESH_EDITOR_WORKFLOWS) {
+          const wfHaystack = [
+            wf.title,
+            wf.summary,
+            wf.category,
+            ...wf.steps,
+            ...wf.tools,
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (matchesAllTerms(wfHaystack) || matchesAllTerms(`${baseText} ${wfHaystack}`)) {
+            snippets.push(`${wf.title}: ${wf.summary}`);
           }
         }
       }
@@ -551,6 +579,11 @@ export class HelpModalService {
     switch (actionId) {
       case 'start-tour':
         this.startGuidedTour(0);
+        break;
+      case 'open-workflows-web':
+        if (typeof window !== 'undefined' && typeof window.open === 'function') {
+          window.open(WORKFLOWS_WEB_URL, '_blank', 'noopener,noreferrer');
+        }
         break;
       case 'open-create-mesh':
         this.openToolDialogFromHelp('dialog-create-primitive', 'Create Mesh');
@@ -885,6 +918,7 @@ export class HelpModalService {
   }
 
   public closeHelpModal(): void {
+    this.closeHelpWorkflowVideoModal();
     const helpModal = this.app.getElement('helpModal') || document.getElementById('helpModal');
     if (!helpModal) return;
 
@@ -905,6 +939,493 @@ export class HelpModalService {
     if (wasOpen && !this.isGuidedTourOpen()) {
       this.app.canvas?.focus();
     }
+  }
+
+  /* =========================================================================
+     INTERACTIVE WORKFLOWS LIBRARY & YOUTUBE VIDEO LIGHTBOX
+     ========================================================================= */
+  private extractYouTubeId(input: string): string {
+    if (!input || typeof input !== 'string') return '';
+    const trimmed = input.trim();
+    if (!trimmed) return '';
+    if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+    try {
+      const url = new URL(trimmed);
+      const host = url.hostname.replace(/^www\./, '');
+      if (host === 'youtu.be') {
+        return url.pathname.split('/').filter(Boolean)[0] || '';
+      }
+      if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+        const vParam = url.searchParams.get('v');
+        if (vParam) return vParam;
+        const parts = url.pathname.split('/').filter(Boolean);
+        const idx = parts.findIndex((p) => p === 'embed' || p === 'shorts' || p === 'live' || p === 'v');
+        if (idx !== -1 && parts[idx + 1]) return parts[idx + 1];
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+    return '';
+  }
+
+  private getOrderedWorkflowCategories(): string[] {
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    for (const c of WORKFLOW_CATEGORIES) {
+      if (MESH_EDITOR_WORKFLOWS.some((w) => w.category === c) && !seen.has(c)) {
+        seen.add(c);
+        ordered.push(c);
+      }
+    }
+    for (const w of MESH_EDITOR_WORKFLOWS) {
+      if (w.category && !seen.has(w.category)) {
+        seen.add(w.category);
+        ordered.push(w.category);
+      }
+    }
+    return ordered;
+  }
+
+  private initHelpWorkflows(helpModal: HTMLElement): void {
+    const root = helpModal.querySelector<HTMLElement>('#helpWorkflowsRoot');
+    if (!root) return;
+
+    const searchInput = root.querySelector<HTMLInputElement>('#helpWorkflowSearchInput');
+    const pillsContainer = root.querySelector<HTMLElement>('#helpWorkflowCategoryPills');
+    const listContainer = root.querySelector<HTMLElement>('#helpWorkflowList');
+    const countEl = root.querySelector<HTMLElement>('#helpWorkflowCount');
+    const emptyEl = root.querySelector<HTMLElement>('#helpWorkflowEmpty');
+    const resetBtn = root.querySelector<HTMLButtonElement>('#btnHelpWorkflowReset');
+
+    if (!pillsContainer || !listContainer || !countEl || !emptyEl) return;
+
+    const categories = this.getOrderedWorkflowCategories();
+    const totalWithVideos = MESH_EDITOR_WORKFLOWS.filter((w) => Boolean(this.extractYouTubeId(w.youtube))).length;
+
+    const matchesWorkflow = (wf: WorkflowEntry): boolean => {
+      if (this.workflowActiveCategory !== 'All' && wf.category !== this.workflowActiveCategory) return false;
+      if (this.workflowVideosOnly && !this.extractYouTubeId(wf.youtube)) return false;
+      if (!this.workflowSearchQuery) return true;
+
+      const haystack = [wf.title, wf.summary, wf.category, ...wf.steps, ...wf.tools].join(' ').toLowerCase();
+      return this.workflowSearchQuery
+        .split(/\s+/)
+        .filter(Boolean)
+        .every((token) => haystack.includes(token));
+    };
+
+    const createPlayIconSvg = (): SVGSVGElement => {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('width', '14');
+      svg.setAttribute('height', '14');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'currentColor');
+      svg.setAttribute('aria-hidden', 'true');
+      const polygon = document.createElementNS(ns, 'polygon');
+      polygon.setAttribute('points', '6 4 20 12 6 20 6 4');
+      svg.appendChild(polygon);
+      return svg;
+    };
+
+    const buildWorkflowCard = (wf: WorkflowEntry): HTMLElement => {
+      const card = document.createElement('article');
+      card.className = 'help-wf-card';
+      if (wf.id) card.dataset.workflowId = wf.id;
+
+      const header = document.createElement('div');
+      header.className = 'help-wf-card-header';
+
+      const titleWrap = document.createElement('div');
+      titleWrap.className = 'help-wf-card-title-wrap';
+
+      const titleEl = document.createElement('h5');
+      titleEl.className = 'help-wf-card-title';
+      titleEl.textContent = wf.title;
+      titleWrap.appendChild(titleEl);
+
+      if (wf.summary) {
+        const summaryEl = document.createElement('p');
+        summaryEl.className = 'help-wf-card-summary';
+        summaryEl.textContent = wf.summary;
+        titleWrap.appendChild(summaryEl);
+      }
+
+      header.appendChild(titleWrap);
+
+      const videoId = this.extractYouTubeId(wf.youtube);
+      if (videoId) {
+        const watchBtn = document.createElement('button');
+        watchBtn.type = 'button';
+        watchBtn.className = 'help-wf-video-thumb-btn';
+        watchBtn.setAttribute('aria-label', `Watch video: ${wf.title}`);
+        watchBtn.title = `Watch video: ${wf.title}`;
+        watchBtn.dataset.workflowVideoId = videoId;
+
+        const thumbImg = document.createElement('img');
+        thumbImg.className = 'help-wf-video-thumb-img';
+        thumbImg.src = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/mqdefault.jpg`;
+        thumbImg.alt = `${wf.title} video thumbnail`;
+        thumbImg.width = 320;
+        thumbImg.height = 180;
+        thumbImg.loading = 'lazy';
+        thumbImg.decoding = 'async';
+        thumbImg.onerror = () => {
+          thumbImg.onerror = null;
+          thumbImg.src = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+        };
+        watchBtn.appendChild(thumbImg);
+
+        const overlay = document.createElement('span');
+        overlay.className = 'help-wf-video-thumb-overlay';
+        overlay.setAttribute('aria-hidden', 'true');
+
+        const playBadge = document.createElement('span');
+        playBadge.className = 'help-wf-video-thumb-play';
+        playBadge.appendChild(createPlayIconSvg());
+        overlay.appendChild(playBadge);
+
+        watchBtn.appendChild(overlay);
+        watchBtn.addEventListener('click', () => this.openHelpWorkflowVideoModal(wf, videoId));
+        header.appendChild(watchBtn);
+      }
+
+      card.appendChild(header);
+
+      if (Array.isArray(wf.steps) && wf.steps.length > 0) {
+        const ol = document.createElement('ol');
+        ol.className = 'help-wf-steps';
+
+        wf.steps.forEach((stepText, idx) => {
+          const li = document.createElement('li');
+          li.className = 'help-wf-step';
+
+          const num = document.createElement('span');
+          num.className = 'help-wf-step-num';
+          num.textContent = String(idx + 1);
+          li.appendChild(num);
+
+          const text = document.createElement('span');
+          text.className = 'help-wf-step-text';
+          text.textContent = stepText;
+          li.appendChild(text);
+
+          ol.appendChild(li);
+        });
+
+        card.appendChild(ol);
+      }
+
+      if (Array.isArray(wf.tools) && wf.tools.length > 0) {
+        const footer = document.createElement('div');
+        footer.className = 'help-wf-tools';
+
+        const label = document.createElement('span');
+        label.className = 'help-wf-tools-label';
+        label.textContent = 'Tools:';
+        footer.appendChild(label);
+
+        wf.tools.forEach((toolName) => {
+          const chip = document.createElement('span');
+          chip.className = 'help-wf-tool-chip';
+          chip.textContent = toolName;
+          footer.appendChild(chip);
+        });
+
+        card.appendChild(footer);
+      }
+
+      return card;
+    };
+
+    const renderList = (): void => {
+      const filtered = MESH_EDITOR_WORKFLOWS.filter(matchesWorkflow);
+      listContainer.innerHTML = '';
+
+      countEl.textContent =
+        filtered.length === MESH_EDITOR_WORKFLOWS.length
+          ? `${MESH_EDITOR_WORKFLOWS.length} workflows`
+          : `Showing ${filtered.length} of ${MESH_EDITOR_WORKFLOWS.length} workflows`;
+
+      if (filtered.length === 0) {
+        emptyEl.hidden = false;
+        return;
+      }
+      emptyEl.hidden = true;
+
+      const grouped = new Map<string, WorkflowEntry[]>();
+      for (const cat of categories) {
+        grouped.set(cat, []);
+      }
+      for (const wf of filtered) {
+        const key = wf.category || 'General';
+        if (!grouped.has(key)) grouped.set(key, []);
+        grouped.get(key)!.push(wf);
+      }
+
+      for (const [cat, items] of grouped.entries()) {
+        if (items.length === 0) continue;
+
+        const groupSection = document.createElement('section');
+        groupSection.className = 'help-wf-group';
+
+        const groupHeader = document.createElement('div');
+        groupHeader.className = 'help-wf-group-header';
+
+        const h4 = document.createElement('h4');
+        h4.className = 'help-wf-group-title';
+        h4.textContent = cat;
+        groupHeader.appendChild(h4);
+
+        const badge = document.createElement('span');
+        badge.className = 'help-wf-group-count';
+        badge.textContent = `${items.length} ${items.length === 1 ? 'flow' : 'flows'}`;
+        groupHeader.appendChild(badge);
+
+        groupSection.appendChild(groupHeader);
+
+        const grid = document.createElement('div');
+        grid.className = 'help-wf-grid';
+        for (const wf of items) {
+          grid.appendChild(buildWorkflowCard(wf));
+        }
+
+        groupSection.appendChild(grid);
+        listContainer.appendChild(groupSection);
+      }
+    };
+
+    const renderPills = (): void => {
+      pillsContainer.innerHTML = '';
+
+      const makePill = (
+        label: string,
+        count: number,
+        isActive: boolean,
+        onClick: () => void,
+        extraClass?: string,
+        dataAttr?: { key: string; value: string }
+      ): HTMLButtonElement => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `help-wf-pill${isActive ? ' active' : ''}${extraClass ? ` ${extraClass}` : ''}`;
+        btn.setAttribute('aria-pressed', String(isActive));
+        if (dataAttr) {
+          btn.setAttribute(dataAttr.key, dataAttr.value);
+        }
+
+        const labelSpan = document.createElement('span');
+        labelSpan.textContent = label;
+        btn.appendChild(labelSpan);
+
+        const countSpan = document.createElement('span');
+        countSpan.className = 'help-wf-pill-count';
+        countSpan.textContent = String(count);
+        btn.appendChild(countSpan);
+
+        btn.addEventListener('click', onClick);
+        return btn;
+      };
+
+      pillsContainer.appendChild(
+        makePill(
+          'All',
+          MESH_EDITOR_WORKFLOWS.length,
+          this.workflowActiveCategory === 'All' && !this.workflowVideosOnly,
+          () => {
+            this.workflowActiveCategory = 'All';
+            this.workflowVideosOnly = false;
+            renderAll();
+          },
+          undefined,
+          { key: 'data-wf-category', value: 'All' }
+        )
+      );
+
+      for (const cat of categories) {
+        const catCount = MESH_EDITOR_WORKFLOWS.filter((w) => w.category === cat).length;
+        pillsContainer.appendChild(
+          makePill(
+            cat,
+            catCount,
+            this.workflowActiveCategory === cat,
+            () => {
+              this.workflowActiveCategory = this.workflowActiveCategory === cat ? 'All' : cat;
+              renderAll();
+            },
+            undefined,
+            { key: 'data-wf-category', value: cat }
+          )
+        );
+      }
+
+      if (totalWithVideos > 0) {
+        pillsContainer.appendChild(
+          makePill(
+            'With Video',
+            totalWithVideos,
+            this.workflowVideosOnly,
+            () => {
+              this.workflowVideosOnly = !this.workflowVideosOnly;
+              renderAll();
+            },
+            'help-wf-pill-video',
+            { key: 'data-wf-filter', value: 'video' }
+          )
+        );
+      }
+    };
+
+    const renderAll = (): void => {
+      renderPills();
+      renderList();
+    };
+
+    searchInput?.addEventListener('input', () => {
+      this.workflowSearchQuery = searchInput.value.trim().toLowerCase();
+      renderList();
+    });
+
+    resetBtn?.addEventListener('click', () => {
+      this.workflowActiveCategory = 'All';
+      this.workflowVideosOnly = false;
+      this.workflowSearchQuery = '';
+      if (searchInput) searchInput.value = '';
+      renderAll();
+      searchInput?.focus();
+    });
+
+    this.initHelpWorkflowVideoModalEvents();
+    renderAll();
+  }
+
+  private initHelpWorkflowVideoModalEvents(): void {
+    const videoModal = (this.app.getElement('helpWorkflowVideoModal') ||
+      document.getElementById('helpWorkflowVideoModal')) as HTMLDialogElement | null;
+    if (!videoModal || this.hasInitializedWorkflowVideoModal) return;
+    this.hasInitializedWorkflowVideoModal = true;
+
+    const modalIframe = videoModal.querySelector<HTMLIFrameElement>('#helpWfVideoModalIframe');
+    const closeBtn = videoModal.querySelector<HTMLButtonElement>('#btnCloseHelpWorkflowVideo');
+
+    closeBtn?.addEventListener('click', (e) => {
+      if (typeof videoModal.close !== 'function') {
+        e.preventDefault();
+        this.closeHelpWorkflowVideoModal();
+      }
+    });
+
+    videoModal.addEventListener('cancel', () => {
+      this.lastEscapeClosedAt = Date.now();
+    });
+
+    videoModal.addEventListener('close', () => {
+      if (modalIframe) modalIframe.src = '';
+      if ('returnValue' in videoModal) {
+        videoModal.returnValue = '';
+      }
+      videoModal.classList.remove('active');
+    });
+
+    // Fallback for browsers without native closedby="any" support (e.g. Safari)
+    if (typeof HTMLDialogElement === 'undefined' || !('closedBy' in HTMLDialogElement.prototype)) {
+      const isOutside = (e: PointerEvent | MouseEvent) => {
+        const rect = videoModal.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return e.target === videoModal;
+        return e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
+      };
+      let pressedOutside = false;
+      videoModal.addEventListener('pointerdown', (e) => {
+        pressedOutside = isOutside(e as PointerEvent);
+      });
+      videoModal.addEventListener('pointerup', (e) => {
+        if (pressedOutside && isOutside(e as PointerEvent)) {
+          this.closeHelpWorkflowVideoModal();
+        }
+        pressedOutside = false;
+      });
+    }
+  }
+
+  private openHelpWorkflowVideoModal(wf: WorkflowEntry, videoId: string): void {
+    const videoModal = (this.app.getElement('helpWorkflowVideoModal') ||
+      document.getElementById('helpWorkflowVideoModal')) as HTMLDialogElement | null;
+    if (!videoModal) return;
+
+    this.initHelpWorkflowVideoModalEvents();
+
+    const modalTitle = videoModal.querySelector<HTMLElement>('#helpWfVideoModalTitle');
+    const modalCategory = videoModal.querySelector<HTMLElement>('#helpWfVideoModalCategory');
+    const modalYtLink = videoModal.querySelector<HTMLAnchorElement>('#helpWfVideoModalYtLink');
+    const modalIframe = videoModal.querySelector<HTMLIFrameElement>('#helpWfVideoModalIframe');
+    const modalFallback = videoModal.querySelector<HTMLAnchorElement>('#helpWfVideoModalFallback');
+    const modalThumb = videoModal.querySelector<HTMLImageElement>('#helpWfVideoModalThumb');
+
+    const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+    if (modalTitle) modalTitle.textContent = wf.title;
+    if (modalCategory) modalCategory.textContent = wf.category || 'Workflow';
+    if (modalYtLink) modalYtLink.href = watchUrl;
+
+    const isFileProtocol = typeof window !== 'undefined' && window.location?.protocol === 'file:';
+    if (isFileProtocol) {
+      if (modalIframe) {
+        modalIframe.hidden = true;
+        modalIframe.src = '';
+      }
+      if (modalFallback) {
+        modalFallback.href = watchUrl;
+        modalFallback.hidden = false;
+      }
+      if (modalThumb) {
+        modalThumb.onerror = () => {
+          modalThumb.onerror = null;
+          modalThumb.src = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+        };
+        modalThumb.src = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/maxresdefault.jpg`;
+      }
+    } else {
+      if (modalFallback) modalFallback.hidden = true;
+      if (modalIframe) {
+        modalIframe.hidden = false;
+        modalIframe.src = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&rel=0`;
+      }
+    }
+
+    if (typeof videoModal.showModal === 'function') {
+      try {
+        if (!videoModal.open) {
+          videoModal.showModal();
+        }
+      } catch {
+        videoModal.setAttribute('open', '');
+      }
+    } else {
+      videoModal.setAttribute('open', '');
+    }
+    videoModal.classList.add('active');
+    this.app.refreshIcons(videoModal);
+  }
+
+  public closeHelpWorkflowVideoModal(): void {
+    const videoModal = (this.app.getElement('helpWorkflowVideoModal') ||
+      document.getElementById('helpWorkflowVideoModal')) as HTMLDialogElement | null;
+    if (!videoModal) return;
+
+    const modalIframe = videoModal.querySelector<HTMLIFrameElement>('#helpWfVideoModalIframe');
+    if (modalIframe) modalIframe.src = '';
+
+    if (typeof videoModal.close === 'function') {
+      try {
+        if (videoModal.open) {
+          videoModal.close();
+        }
+      } catch {
+        videoModal.removeAttribute('open');
+      }
+    } else {
+      videoModal.removeAttribute('open');
+    }
+    videoModal.classList.remove('active');
   }
 
   /* =========================================================================

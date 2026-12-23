@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MeshEditorApp } from '../../src/MeshEditorApp';
 import { HELP_ASSISTANT_STORAGE_KEY } from '../../src/services/HelpModalService';
 import { HELP_ASSISTANT_TOPICS, HELP_TOUR_STEPS } from '../../src/services/helpAssistantContent';
+import { MESH_EDITOR_WORKFLOWS } from '../../src/services/workflowsData';
 
 describe('Help Assistant & Guided Tour Integration Tests', () => {
   let container: HTMLDivElement;
@@ -63,7 +64,7 @@ describe('Help Assistant & Guided Tour Integration Tests', () => {
     container2.remove();
   });
 
-  it('renders all 9 goal-oriented task topics and switches tabs cleanly', () => {
+  it('renders all goal-oriented task topics including Workflows and switches tabs cleanly', () => {
     app = new MeshEditorApp({
       container,
       engine,
@@ -280,5 +281,68 @@ describe('Help Assistant & Guided Tour Integration Tests', () => {
     chk.checked = false;
     chk.dispatchEvent(new Event('change', { bubbles: true }));
     expect(localStorage.getItem(HELP_ASSISTANT_STORAGE_KEY)).toBe('1');
+  });
+
+  it('renders interactive Workflows & Use Cases library with filtering, video modal, and global search', () => {
+    app = new MeshEditorApp({
+      container,
+      engine,
+      autoShowHelpOnFirstVisit: false,
+    });
+
+    app.openHelpModal('workflows');
+    const helpModal = container.querySelector('#helpModal') as HTMLElement;
+    const workflowsTab = helpModal.querySelector('#helpTab-workflows') as HTMLButtonElement;
+    expect(workflowsTab.getAttribute('aria-selected')).toBe('true');
+
+    // Renders all workflows synced from docs/workflows-data.js
+    const cards = helpModal.querySelectorAll('.help-wf-card');
+    expect(cards.length).toBe(MESH_EDITOR_WORKFLOWS.length);
+    const countEl = helpModal.querySelector('#helpWorkflowCount') as HTMLElement;
+    expect(countEl.textContent).toBe(`${MESH_EDITOR_WORKFLOWS.length} workflows`);
+
+    // Filter by "With Video" pill
+    const videoPill = helpModal.querySelector('[data-wf-filter="video"]') as HTMLButtonElement;
+    expect(videoPill).not.toBeNull();
+    videoPill.click();
+    const videoCards = helpModal.querySelectorAll('.help-wf-card');
+    expect(videoCards.length).toBeGreaterThan(0);
+    expect(videoCards.length).toBeLessThan(MESH_EDITOR_WORKFLOWS.length);
+
+    // Open video lightbox from a workflow thumbnail button
+    const thumbBtn = helpModal.querySelector('.help-wf-video-thumb-btn') as HTMLButtonElement;
+    expect(thumbBtn).not.toBeNull();
+    thumbBtn.click();
+
+    const videoModal = container.querySelector('#helpWorkflowVideoModal') as HTMLDialogElement;
+    expect(videoModal).not.toBeNull();
+    expect(videoModal.open || videoModal.hasAttribute('open') || videoModal.classList.contains('active')).toBe(true);
+    const iframe = videoModal.querySelector('#helpWfVideoModalIframe') as HTMLIFrameElement;
+    expect(iframe.src).toContain('youtube.com/embed/');
+
+    // Closing video modal clears iframe src
+    app.helpModals.closeHelpWorkflowVideoModal();
+    expect(iframe.getAttribute('src')).toBe('');
+
+    // Filter by local workflow search input + empty state + reset
+    const wfSearch = helpModal.querySelector('#helpWorkflowSearchInput') as HTMLInputElement;
+    wfSearch.value = 'zzznomatchingworkflow';
+    wfSearch.dispatchEvent(new Event('input', { bubbles: true }));
+    const emptyEl = helpModal.querySelector('#helpWorkflowEmpty') as HTMLElement;
+    expect(emptyEl.hidden).toBe(false);
+
+    const resetBtn = helpModal.querySelector('#btnHelpWorkflowReset') as HTMLButtonElement;
+    resetBtn.click();
+    expect(emptyEl.hidden).toBe(true);
+    expect(helpModal.querySelectorAll('.help-wf-card').length).toBe(MESH_EDITOR_WORKFLOWS.length);
+
+    // Global Help Assistant search also matches workflow recipes
+    const globalSearch = helpModal.querySelector('#helpAssistantSearchInput') as HTMLInputElement;
+    const resultsPane = helpModal.querySelector('#helpSearchResultsPane') as HTMLElement;
+    globalSearch.value = 'photogrammetry';
+    globalSearch.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(resultsPane.style.display).toBe('block');
+    expect(resultsPane.textContent).toContain('Workflows & Use Cases');
+    expect(resultsPane.querySelector('[data-jump-topic="workflows"]')).not.toBeNull();
   });
 });

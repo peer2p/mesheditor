@@ -6,6 +6,10 @@ import {
   VertexBuffer,
 } from '@babylonjs/core';
 import {
+  applyVertexPaintRegions,
+  VertexPaintRegion,
+} from '../../geometry/organicGeometry';
+import {
   applyCanonicalPbrPreset,
   attachPbrTextureSetToMaterial,
   ColorGradientSpec,
@@ -112,6 +116,11 @@ export interface ScriptVertexGradientOptions {
   noise?: number;
   aoBottom?: number;
   seed?: number;
+  /**
+   * When true, ensures the mesh's PBRMaterial uses a white albedoColor (cloning the material
+   * if it is shared by other meshes) so vertex colors are not darkened by double multiplication.
+   */
+  resetAlbedo?: boolean;
 }
 
 function seededRand(seed: number): () => number {
@@ -249,6 +258,38 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
     const pattern = opts.pattern || preset?.defaultTextureType;
 
     if (texturesEnabled && pattern) {
+      const presetName = preset?.name || '';
+      const isGlossySmooth =
+        presetName === 'candy_coat' ||
+        presetName === 'painted_metal' ||
+        presetName === 'polished_steel' ||
+        presetName === 'glossy_plastic' ||
+        presetName === 'glazed_ceramic' ||
+        presetName === 'clear_glass' ||
+        presetName === 'architectural_glass' ||
+        presetName === 'gemstone' ||
+        (!presetName && (pattern === 'candy_coat' || pattern === 'painted_metal' || pattern === 'ceramic'));
+      const isSatinFine =
+        !isGlossySmooth &&
+        (presetName === 'brushed_steel' ||
+          presetName === 'aluminium' ||
+          presetName === 'copper' ||
+          presetName === 'brass' ||
+          presetName === 'gold' ||
+          presetName === 'matte_plastic' ||
+          presetName === 'frosted_glass' ||
+          presetName === 'rubber' ||
+          presetName === 'skin' ||
+          (!presetName && (pattern === 'metal' || pattern === 'skin' || pattern === 'noise')));
+
+      const defaultNormalStrength = isGlossySmooth ? 0.12 : isSatinFine ? 0.35 : 1.0;
+      const defaultBumpLevel = isGlossySmooth ? 0.08 : isSatinFine ? 0.18 : 0.6;
+      const defaultAoStrength = isGlossySmooth ? 0.12 : isSatinFine ? 0.22 : 0.65;
+
+      const resolvedNormalStrength = normalMapsEnabled ? (opts.bumpLevel ?? defaultNormalStrength) : 0;
+      const resolvedBumpLevel = normalMapsEnabled ? (opts.bumpLevel ?? defaultBumpLevel) : 0;
+      const resolvedAoStrength = opts.aoStrength ?? defaultAoStrength;
+
       try {
         const texSet = generatePbrTextureSet({
           type: pattern,
@@ -257,20 +298,22 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
           accentColor: opts.accentColor,
           palette: opts.palette,
           colorGradient: opts.colorGradient,
-          scale: opts.scale ?? 1.0,
+          scale: 1.0,
           size: opts.size ?? 256,
           baseRoughness: resolvedRoughness,
           metallic: resolvedMetallic,
-          normalStrength: normalMapsEnabled ? (opts.bumpLevel ?? 1.0) : 0,
-          aoStrength: opts.aoStrength ?? 0.65,
+          normalStrength: resolvedNormalStrength,
+          aoStrength: resolvedAoStrength,
           seed: opts.seed,
         });
         attachPbrTextureSetToMaterial(mat, texSet, name, {
           uScale: opts.uScale ?? opts.scale ?? 1,
           vScale: opts.vScale ?? opts.scale ?? 1,
-          bumpLevel: normalMapsEnabled ? (opts.bumpLevel ?? 0.6) : 0,
-          aoStrength: opts.aoStrength ?? 0.65,
+          bumpLevel: resolvedBumpLevel,
+          aoStrength: resolvedAoStrength,
         });
+        // Prevent double-multiplying mat.albedoColor * albedoTexture (pigment is already in albedoTexture)
+        mat.albedoColor = Color3.White();
         if (!normalMapsEnabled && mat.bumpTexture) {
           mat.bumpTexture.dispose();
           mat.bumpTexture = null;
@@ -522,6 +565,23 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
     return createPBRMaterial(name, { preset: opts.preset || 'natural_stone', scale: opts.uScale ?? 1 });
   };
 
+  const ensureWhiteAlbedoForVertexColors = (mesh: Mesh) => {
+    if (!(mesh.material instanceof PBRMaterial)) return;
+    const mat = mesh.material;
+    const isShared = context.scene.meshes.some(
+      (other) => other !== mesh && !other.isDisposed() && other.material === mat
+    );
+    if (isShared) {
+      const cloned = mat.clone(`${mat.name}_${mesh.name}_vcol`);
+      if (cloned) {
+        cloned.albedoColor = Color3.White();
+        mesh.material = cloned;
+      }
+    } else {
+      mat.albedoColor = Color3.White();
+    }
+  };
+
   const paintVertexGradient = (mesh: Mesh, opts: ScriptVertexGradientOptions = {}): Mesh => {
     if (!mesh || mesh.isDisposed()) return mesh;
     const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
@@ -573,6 +633,32 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
 
     mesh.setVerticesData(VertexBuffer.ColorKind, colors, false);
     mesh.useVertexColors = true;
+    if (opts.resetAlbedo === true) {
+      ensureWhiteAlbedoForVertexColors(mesh);
+    }
+    return mesh;
+  };
+
+  const paintVertexRegions = (
+    mesh: Mesh,
+    regions: VertexPaintRegion[],
+    baseColorOrOpts?: string | { baseColor?: string; resetAlbedo?: boolean }
+  ): Mesh => {
+    if (!mesh || mesh.isDisposed() || !Array.isArray(regions) || regions.length === 0) return mesh;
+    const baseColor =
+      typeof baseColorOrOpts === 'string'
+        ? baseColorOrOpts
+        : baseColorOrOpts?.baseColor ||
+          (mesh.material instanceof PBRMaterial ? mesh.material.albedoColor?.toHexString?.() : undefined) ||
+          '#d9b38c';
+    const resetAlbedo =
+      typeof baseColorOrOpts === 'object' && baseColorOrOpts !== null
+        ? baseColorOrOpts.resetAlbedo !== false
+        : true;
+    applyVertexPaintRegions(mesh, regions, baseColor);
+    if (resetAlbedo) {
+      ensureWhiteAlbedoForVertexColors(mesh);
+    }
     return mesh;
   };
 
@@ -625,6 +711,7 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
     createWaterMaterial,
     generatePBRTexture,
     paintVertexGradient,
+    paintVertexRegions,
     applyWorldUV,
   };
 }
