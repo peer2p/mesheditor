@@ -1230,7 +1230,9 @@ export class CharacterAnimationService {
 
     // Detect target skeleton's world-space LeftArm X sign and Forward Facing Z sign.
     // Built-in procedural clips are authored in source frame: LeftArm at +X, facing +Z.
-    let dstLeftArmSignX = 1;
+    // Standard Babylon left-handed upright humanoid facing +Z has LeftArm at -X.
+    let dstLeftArmSignX = -1;
+    let dstLeftArmDetected = false;
     const upperLNode = findMatchingBone(skeleton, 'UpperArm_L')?.getTransformNode();
     const hipsNodeCheck = findMatchingBone(skeleton, 'Hips')?.getTransformNode();
     if (upperLNode && hipsNodeCheck) {
@@ -1239,6 +1241,7 @@ export class CharacterAnimationService {
       const dx = upperLNode.getAbsolutePosition().x - hipsNodeCheck.getAbsolutePosition().x;
       if (Math.abs(dx) > 1e-4) {
         dstLeftArmSignX = dx < 0 ? -1 : 1;
+        dstLeftArmDetected = true;
       }
     }
 
@@ -1274,7 +1277,8 @@ export class CharacterAnimationService {
       }
     }
     if (dstFacingSignZ === 0) {
-      dstFacingSignZ = 1;
+      // Standard Babylon left-handed upright humanoid: LeftArm at -X faces +Z, LeftArm at +X faces -Z
+      dstFacingSignZ = dstLeftArmDetected ? -dstLeftArmSignX : 1;
     }
 
     // Exact 3D alignment from procedural source frame (+X left arm, +Z facing) to target (sX, sZ):

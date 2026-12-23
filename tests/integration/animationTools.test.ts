@@ -565,4 +565,157 @@ Frame Time: 0.033333
     scene.dispose();
     engine.dispose();
   });
+
+  it('places Left limbs at -X and Right limbs at +X across all Auto-Rig presets and aligns retargeted/procedural animations without 180-degree flip', async () => {
+    const { engine, scene, service } = createMockService();
+    new FreeCamera('c', new Vector3(0, 1, 3), scene);
+    service.recordAction = () => {};
+    service.runWithoutRecording = (fn: () => void) => fn();
+    service.isEditorHelper = () => false;
+    service.isGizmoMesh = () => false;
+
+    const wpc = new WeightPaintController(service);
+    service.weightPaintController = wpc;
+    const charSvc = new CharacterAnimationService(service);
+    service.characterAnimationService = charSvc;
+
+    // 1. Check all Auto-Rig presets follow Babylon.js left-handed +Z-facing anatomy (Left = -X, Right = +X)
+    const presetChecks: Array<{
+      preset: 'mixamo_65' | 'humanoid' | 'chibi' | 'quadruped';
+      useContourFit?: boolean;
+      leftBone: string;
+      rightBone: string;
+    }> = [
+      { preset: 'mixamo_65', useContourFit: false, leftBone: 'mixamorig:LeftArm', rightBone: 'mixamorig:RightArm' },
+      { preset: 'humanoid', useContourFit: false, leftBone: 'UpperArm_L', rightBone: 'UpperArm_R' },
+      { preset: 'humanoid', useContourFit: true, leftBone: 'UpperArm_L', rightBone: 'UpperArm_R' },
+      { preset: 'chibi', useContourFit: false, leftBone: 'UpperArm_L', rightBone: 'UpperArm_R' },
+      { preset: 'quadruped', useContourFit: false, leftBone: 'FrontLeg_L', rightBone: 'FrontLeg_R' },
+    ];
+
+    for (const cfg of presetChecks) {
+      const m = MeshBuilder.CreateBox(`Hero_${cfg.preset}_${cfg.useContourFit ? 'cf' : 'std'}`, { width: 1.4, height: 1.8, depth: 0.4 }, scene);
+      m.position.y = 0.9;
+      service.importedMeshes = [m];
+      service.selectedMesh = m;
+      service.selectedNodes = [m];
+
+      const skel = wpc.createAutoRig(m, cfg.preset, {
+        weightMethod: 'envelope',
+        useContourFit: cfg.useContourFit,
+      });
+      const leftNode = skel.bones.find((b) => b.name === cfg.leftBone)?.getTransformNode()!;
+      const rightNode = skel.bones.find((b) => b.name === cfg.rightBone)?.getTransformNode()!;
+      expect(leftNode).toBeDefined();
+      expect(rightNode).toBeDefined();
+      leftNode.computeWorldMatrix(true);
+      rightNode.computeWorldMatrix(true);
+      expect(leftNode.getAbsolutePosition().x).toBeLessThan(-0.05);
+      expect(rightNode.getAbsolutePosition().x).toBeGreaterThan(0.05);
+    }
+
+    // 2. Retarget a standard +Z-facing motion pack (leftArmWorldSignX = -1, like Quaternius/Mixamo)
+    // onto BOTH 20-bone humanoid (no Toe bone!) and 65-bone mixamo_65 Auto-Rig and verify forward +Z bend
+    const sittingPack = {
+      format: 'mesheditor-motion-v1' as const,
+      name: 'TestSitForward',
+      fps: 30,
+      frameCount: 2,
+      loop: true,
+      worldSpaceDeltas: true,
+      leftArmWorldSignX: -1,
+      tracks: [
+        // -86 deg around X swings thigh (-Y) forward toward +Z in Babylon left-handed space
+        { bone: 'DEF-thigh.L', rotations: [-0.6768, 0, 0, 0.7361, -0.6768, 0, 0, 0.7361] },
+        { bone: 'DEF-shin.L', rotations: [0.6435, 0, 0, 0.7654, 0.6435, 0, 0, 0.7654] },
+        // +80 deg around Y bends -X left forearm forward toward +Z
+        { bone: 'DEF-forearm.L', rotations: [0, 0.6412, 0, 0.7673, 0, 0.6412, 0, 0.7673] },
+      ],
+    };
+
+    for (const preset of ['humanoid', 'mixamo_65'] as const) {
+      const m = MeshBuilder.CreateBox(`AnimTest_${preset}`, { width: 1.4, height: 1.8, depth: 0.4 }, scene);
+      m.position.y = 0.9;
+      service.importedMeshes = [m];
+      service.selectedMesh = m;
+      service.selectedNodes = [m];
+
+      const skel = wpc.createAutoRig(m, preset, { weightMethod: 'envelope', useContourFit: false });
+
+      const retargeted = await applyMotionPackToSkeleton(service, skel, sittingPack, {
+        clipName: `RetargetSit_${preset}`,
+        autoPlay: true,
+      });
+      retargeted.animationGroup.goToFrame(0);
+      scene.render();
+
+      const upLegName = preset === 'mixamo_65' ? 'mixamorig:LeftUpLeg' : 'UpLeg_L';
+      const legName = preset === 'mixamo_65' ? 'mixamorig:LeftLeg' : 'Leg_L';
+      const foreArmName = preset === 'mixamo_65' ? 'mixamorig:LeftForeArm' : 'ForeArm_L';
+      const handName = preset === 'mixamo_65' ? 'mixamorig:LeftHand' : 'Hand_L';
+
+      const upLegNode = skel.bones.find((b) => b.name === upLegName)!.getTransformNode()!;
+      const legNode = skel.bones.find((b) => b.name === legName)!.getTransformNode()!;
+      const foreArmNode = skel.bones.find((b) => b.name === foreArmName)!.getTransformNode()!;
+      const handNode = skel.bones.find((b) => b.name === handName)!.getTransformNode()!;
+      upLegNode.computeWorldMatrix(true);
+      legNode.computeWorldMatrix(true);
+      foreArmNode.computeWorldMatrix(true);
+      handNode.computeWorldMatrix(true);
+
+      // Knee and hand must swing forward toward +Z (NOT 180 deg backward toward -Z!)
+      expect(legNode.getAbsolutePosition().z - upLegNode.getAbsolutePosition().z).toBeGreaterThan(0.15);
+      expect(handNode.getAbsolutePosition().z - foreArmNode.getAbsolutePosition().z).toBeGreaterThan(0.05);
+
+      // Also verify built-in procedural 'sit' clip bends knee forward in +Z
+      const procSit = charSvc.applyClipToCharacter('sit', `ProcSit_${preset}`, m);
+      procSit.goToFrame(0);
+      scene.render();
+      upLegNode.computeWorldMatrix(true);
+      legNode.computeWorldMatrix(true);
+      expect(legNode.getAbsolutePosition().z - upLegNode.getAbsolutePosition().z).toBeGreaterThan(0.15);
+    }
+
+    // 3. Verify Mixamo X-Mirror weight painting mirrors mixamorig:LeftArm <-> mixamorig:RightArm
+    const mirrorMesh = MeshBuilder.CreateSphere('MixamoMirrorHero', { diameterX: 1.4, diameterY: 1.8, diameterZ: 0.5, segments: 12 }, scene);
+    mirrorMesh.position.y = 0.9;
+    service.importedMeshes = [mirrorMesh];
+    service.selectedMesh = mirrorMesh;
+    service.selectedNodes = [mirrorMesh];
+    const mixSkel = wpc.createAutoRig(mirrorMesh, 'mixamo_65', { weightMethod: 'envelope', useContourFit: false });
+    const leftArmIdx = mixSkel.bones.findIndex((b) => b.name === 'mixamorig:LeftArm');
+    const rightArmIdx = mixSkel.bones.findIndex((b) => b.name === 'mixamorig:RightArm');
+    expect(leftArmIdx).toBeGreaterThanOrEqual(0);
+    expect(rightArmIdx).toBeGreaterThanOrEqual(0);
+    wpc.symmetryX = true;
+    wpc.brushMode = 'replace';
+    wpc.targetWeight = 1.0;
+    wpc.radius = 0.6;
+    wpc.strength = 1.0;
+    const leftArmNode = mixSkel.bones[leftArmIdx].getTransformNode()!;
+    leftArmNode.computeWorldMatrix(true);
+    const leftArmPos = leftArmNode.getAbsolutePosition().clone();
+    const modified = wpc.applyWeightBrushStroke(mirrorMesh, leftArmPos, leftArmIdx);
+    expect(modified).toBeGreaterThan(0);
+    // Confirm right-side (+X) vertices received weight for mixamorig:RightArm via X-mirror
+    const mIndices = mirrorMesh.getVerticesData(VertexBuffer.MatricesIndicesKind)!;
+    const mWeights = mirrorMesh.getVerticesData(VertexBuffer.MatricesWeightsKind)!;
+    const pos = mirrorMesh.getVerticesData(VertexBuffer.PositionKind)!;
+    let rightSideHasRightArmWeight = false;
+    for (let i = 0; i < pos.length / 3; i++) {
+      if (pos[i * 3] > 0.2) {
+        for (let k = 0; k < 4; k++) {
+          if (Math.round(mIndices[i * 4 + k]) === rightArmIdx && mWeights[i * 4 + k] > 0.25) {
+            rightSideHasRightArmWeight = true;
+          }
+        }
+      }
+    }
+    expect(rightSideHasRightArmWeight).toBe(true);
+
+    charSvc.dispose();
+    wpc.dispose();
+    scene.dispose();
+    engine.dispose();
+  });
 });

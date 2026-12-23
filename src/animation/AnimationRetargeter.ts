@@ -429,7 +429,7 @@ export async function applyMotionPackToSkeleton(
     if (h > 0.05) targetHipsHeight = h;
   }
 
-  let dstLeftArmSignX = 1;
+  let dstLeftArmSignX = -1;
   const dstLeftArmNode = skeleton.bones
     .find((b) => resolveCanonicalBoneKey(b.name) === 'UpperArm_L')
     ?.getTransformNode();

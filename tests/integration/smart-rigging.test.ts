@@ -20,20 +20,21 @@ function createSyntheticBipedMeshes(scene: Scene): {
   eyes: Mesh;
   buttons: Mesh;
 } {
+  // Babylon.js left-handed (+Z facing, eyes at +Z): Left limbs are at -X, Right limbs at +X
   const legL = MeshBuilder.CreateCylinder('Leg_L_Mesh', { diameter: 0.22, height: 0.72, tessellation: 12, subdivisions: 6 }, scene);
-  legL.position.set(0.22, 0.36, 0);
+  legL.position.set(-0.22, 0.36, 0);
 
   const legR = MeshBuilder.CreateCylinder('Leg_R_Mesh', { diameter: 0.22, height: 0.72, tessellation: 12, subdivisions: 6 }, scene);
-  legR.position.set(-0.22, 0.36, 0);
+  legR.position.set(0.22, 0.36, 0);
 
   const torso = MeshBuilder.CreateCylinder('Torso_Mesh', { diameter: 0.54, height: 0.62, tessellation: 16, subdivisions: 6 }, scene);
   torso.position.set(0, 1.03, 0);
 
   const armL = MeshBuilder.CreateBox('Arm_L_Mesh', { width: 0.68, height: 0.16, depth: 0.16 }, scene);
-  armL.position.set(0.62, 1.24, 0);
+  armL.position.set(-0.62, 1.24, 0);
 
   const armR = MeshBuilder.CreateBox('Arm_R_Mesh', { width: 0.68, height: 0.16, depth: 0.16 }, scene);
-  armR.position.set(-0.62, 1.24, 0);
+  armR.position.set(0.62, 1.24, 0);
 
   const head = MeshBuilder.CreateSphere('Head_Skin', { diameter: 0.42, segments: 10 }, scene);
   head.position.set(0, 1.56, 0);
@@ -280,10 +281,10 @@ describe('Smart Rigging: Contour Fitting, Geodesic Weights & AI Smart Rig', () =
       expect(wristCuff.position.equalsWithEpsilon(Vector3.Zero(), 1e-4)).toBe(true);
       expect(wristCuff.scaling.equalsWithEpsilon(Vector3.One(), 1e-4)).toBe(true);
 
-      // 3. Rotate the -X upper arm bone by 75 deg around Y and verify wristCuff stays attached to the arm
+      // 3. Rotate the -X upper arm bone (UpperArm_L) by 75 deg around Y and verify wristCuff stays attached to the arm
       //    without flying behind the elbow or shearing!
-      const upperArmR = skel.bones.find((b) => b.name === 'UpperArm_R')!;
-      const upperArmNode = upperArmR.getTransformNode()!;
+      const upperArmL = skel.bones.find((b) => b.name === 'UpperArm_L')!;
+      const upperArmNode = upperArmL.getTransformNode()!;
       upperArmNode.computeWorldMatrix(true);
       const pivot = upperArmNode.getAbsolutePosition().clone();
 

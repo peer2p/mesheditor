@@ -487,27 +487,27 @@ export class WeightPaintController {
       addBone('Neck', 'Chest', 0, 0.80, 0, 0, 0.86, 0);
       addBone('Head', 'Neck', 0, 0.86, 0, 0, 0.99, 0);
 
-      // Left Arm
-      addBone('Shoulder_L', 'Chest', 0.08, 0.78, 0, 0.24, 0.78, 0);
-      addBone('UpperArm_L', 'Shoulder_L', 0.24, 0.78, 0, 0.55, 0.76, 0);
-      addBone('ForeArm_L', 'UpperArm_L', 0.55, 0.76, 0, 0.82, 0.75, 0);
-      addBone('Hand_L', 'ForeArm_L', 0.82, 0.75, 0, 0.96, 0.75, 0);
+      // Left Arm (Babylon.js left-handed: character facing +Z has Left at -X, Right at +X)
+      addBone('Shoulder_L', 'Chest', -0.08, 0.78, 0, -0.24, 0.78, 0);
+      addBone('UpperArm_L', 'Shoulder_L', -0.24, 0.78, 0, -0.55, 0.76, 0);
+      addBone('ForeArm_L', 'UpperArm_L', -0.55, 0.76, 0, -0.82, 0.75, 0);
+      addBone('Hand_L', 'ForeArm_L', -0.82, 0.75, 0, -0.96, 0.75, 0);
 
       // Right Arm
-      addBone('Shoulder_R', 'Chest', -0.08, 0.78, 0, -0.24, 0.78, 0);
-      addBone('UpperArm_R', 'Shoulder_R', -0.24, 0.78, 0, -0.55, 0.76, 0);
-      addBone('ForeArm_R', 'UpperArm_R', -0.55, 0.76, 0, -0.82, 0.75, 0);
-      addBone('Hand_R', 'ForeArm_R', -0.82, 0.75, 0, -0.96, 0.75, 0);
+      addBone('Shoulder_R', 'Chest', 0.08, 0.78, 0, 0.24, 0.78, 0);
+      addBone('UpperArm_R', 'Shoulder_R', 0.24, 0.78, 0, 0.55, 0.76, 0);
+      addBone('ForeArm_R', 'UpperArm_R', 0.55, 0.76, 0, 0.82, 0.75, 0);
+      addBone('Hand_R', 'ForeArm_R', 0.82, 0.75, 0, 0.96, 0.75, 0);
 
       // Left Leg
-      addBone('UpLeg_L', 'Hips', 0.18, 0.48, 0, 0.19, 0.26, 0);
-      addBone('Leg_L', 'UpLeg_L', 0.19, 0.26, 0, 0.19, 0.05, 0);
-      addBone('Foot_L', 'Leg_L', 0.19, 0.05, 0, 0.19, 0.01, 0.25);
+      addBone('UpLeg_L', 'Hips', -0.18, 0.48, 0, -0.19, 0.26, 0);
+      addBone('Leg_L', 'UpLeg_L', -0.19, 0.26, 0, -0.19, 0.05, 0);
+      addBone('Foot_L', 'Leg_L', -0.19, 0.05, 0, -0.19, 0.01, 0.25);
 
       // Right Leg
-      addBone('UpLeg_R', 'Hips', -0.18, 0.48, 0, -0.19, 0.26, 0);
-      addBone('Leg_R', 'UpLeg_R', -0.19, 0.26, 0, -0.19, 0.05, 0);
-      addBone('Foot_R', 'Leg_R', -0.19, 0.05, 0, -0.19, 0.01, 0.25);
+      addBone('UpLeg_R', 'Hips', 0.18, 0.48, 0, 0.19, 0.26, 0);
+      addBone('Leg_R', 'UpLeg_R', 0.19, 0.26, 0, 0.19, 0.05, 0);
+      addBone('Foot_R', 'Leg_R', 0.19, 0.05, 0, 0.19, 0.01, 0.25);
     } else if (preset === 'chibi') {
       // 20-Bone Chibi / Cartoon / Stylized Biped (Large Head, Low Shoulder/Arm Axis, Short Legs)
       // Perfectly proportioned for Mario, mascot figures, dwarfs & stylized heroes
@@ -518,27 +518,27 @@ export class WeightPaintController {
       addBone('Neck', 'Chest', 0, 0.59, 0, 0, 0.65, 0);
       addBone('Head', 'Neck', 0, 0.65, 0, 0, 0.99, 0);
 
-      // Left Arm (horizontal line through sleeves at ~0.58-0.59)
-      addBone('Shoulder_L', 'Chest', 0.08, 0.59, 0, 0.22, 0.58, 0);
-      addBone('UpperArm_L', 'Shoulder_L', 0.22, 0.58, 0, 0.52, 0.58, 0);
-      addBone('ForeArm_L', 'UpperArm_L', 0.52, 0.58, 0, 0.78, 0.57, 0);
-      addBone('Hand_L', 'ForeArm_L', 0.78, 0.57, 0, 0.95, 0.57, 0);
+      // Left Arm (horizontal line through sleeves at ~0.58-0.59; Left at -X for +Z facing)
+      addBone('Shoulder_L', 'Chest', -0.08, 0.59, 0, -0.22, 0.58, 0);
+      addBone('UpperArm_L', 'Shoulder_L', -0.22, 0.58, 0, -0.52, 0.58, 0);
+      addBone('ForeArm_L', 'UpperArm_L', -0.52, 0.58, 0, -0.78, 0.57, 0);
+      addBone('Hand_L', 'ForeArm_L', -0.78, 0.57, 0, -0.95, 0.57, 0);
 
       // Right Arm
-      addBone('Shoulder_R', 'Chest', -0.08, 0.59, 0, -0.22, 0.58, 0);
-      addBone('UpperArm_R', 'Shoulder_R', -0.22, 0.58, 0, -0.52, 0.58, 0);
-      addBone('ForeArm_R', 'UpperArm_R', -0.52, 0.58, 0, -0.78, 0.57, 0);
-      addBone('Hand_R', 'ForeArm_R', -0.78, 0.57, 0, -0.95, 0.57, 0);
+      addBone('Shoulder_R', 'Chest', 0.08, 0.59, 0, 0.22, 0.58, 0);
+      addBone('UpperArm_R', 'Shoulder_R', 0.22, 0.58, 0, 0.52, 0.58, 0);
+      addBone('ForeArm_R', 'UpperArm_R', 0.52, 0.58, 0, 0.78, 0.57, 0);
+      addBone('Hand_R', 'ForeArm_R', 0.78, 0.57, 0, 0.95, 0.57, 0);
 
       // Left Leg
-      addBone('UpLeg_L', 'Hips', 0.18, 0.36, 0, 0.19, 0.20, 0);
-      addBone('Leg_L', 'UpLeg_L', 0.19, 0.20, 0, 0.19, 0.05, 0);
-      addBone('Foot_L', 'Leg_L', 0.19, 0.05, 0, 0.19, 0.01, 0.25);
+      addBone('UpLeg_L', 'Hips', -0.18, 0.36, 0, -0.19, 0.20, 0);
+      addBone('Leg_L', 'UpLeg_L', -0.19, 0.20, 0, -0.19, 0.05, 0);
+      addBone('Foot_L', 'Leg_L', -0.19, 0.05, 0, -0.19, 0.01, 0.25);
 
       // Right Leg
-      addBone('UpLeg_R', 'Hips', -0.18, 0.36, 0, -0.19, 0.20, 0);
-      addBone('Leg_R', 'UpLeg_R', -0.19, 0.20, 0, -0.19, 0.05, 0);
-      addBone('Foot_R', 'Leg_R', -0.19, 0.05, 0, -0.19, 0.01, 0.25);
+      addBone('UpLeg_R', 'Hips', 0.18, 0.36, 0, 0.19, 0.20, 0);
+      addBone('Leg_R', 'UpLeg_R', 0.19, 0.20, 0, 0.19, 0.05, 0);
+      addBone('Foot_R', 'Leg_R', 0.19, 0.05, 0, 0.19, 0.01, 0.25);
     } else if (preset === 'mixamo_65') {
       // Exact 65-Bone Mixamo Standard Humanoid Rig (1:1 compatible with Mixamo animations & retargeting)
       // Automatically fits to the mesh contour when Contour-Fit Bones is enabled (supports both realistic & chibi proportions!)
@@ -600,8 +600,9 @@ export class WeightPaintController {
           addBone(`${p}Hand${f.name}4`, `${p}Hand${f.name}3`, sgn * f4, wristY + f.yOff, az + f.zOff, sgn * fTip, wristY + f.yOff, az + f.zOff);
         }
       };
-      addMixamoArmAndHand('Left', 1);
-      addMixamoArmAndHand('Right', -1);
+      // Babylon.js left-handed: character facing +Z has Left at -X and Right at +X
+      addMixamoArmAndHand('Left', -1);
+      addMixamoArmAndHand('Right', 1);
 
       // Legs & Feet (2 * 5 = 10 bones -> total 7 + 48 + 10 = 65 bones)
       const addMixamoLeg = (side: 'Left' | 'Right', sgn: number) => {
@@ -612,8 +613,8 @@ export class WeightPaintController {
         addBone(`${p}ToeBase`, `${p}Foot`, sgn * legX, 0.02, 0.14, sgn * legX, 0.01, 0.24);
         addBone(`${p}Toe_End`, `${p}ToeBase`, sgn * legX, 0.01, 0.24, sgn * legX, 0.01, 0.30);
       };
-      addMixamoLeg('Left', 1);
-      addMixamoLeg('Right', -1);
+      addMixamoLeg('Left', -1);
+      addMixamoLeg('Right', 1);
     } else if (preset === 'quadruped') {
       addBone('Root', null, 0, 0.0, 0, 0, 0.55, -0.4);
       addBone('Pelvis', 'Root', 0, 0.55, -0.4, 0, 0.58, -0.1);
@@ -623,11 +624,11 @@ export class WeightPaintController {
       addBone('Head', 'Neck', 0, 0.78, 0.75, 0, 0.82, 0.96);
       addBone('Tail', 'Pelvis', 0, 0.55, -0.4, 0, 0.45, -0.95);
 
-      // Front & Back Legs
-      addBone('FrontLeg_L', 'Chest', 0.35, 0.55, 0.45, 0.35, 0.02, 0.48);
-      addBone('FrontLeg_R', 'Chest', -0.35, 0.55, 0.45, -0.35, 0.02, 0.48);
-      addBone('BackLeg_L', 'Pelvis', 0.35, 0.55, -0.40, 0.35, 0.02, -0.42);
-      addBone('BackLeg_R', 'Pelvis', -0.35, 0.55, -0.40, -0.35, 0.02, -0.42);
+      // Front & Back Legs (facing +Z: Left at -X, Right at +X)
+      addBone('FrontLeg_L', 'Chest', -0.35, 0.55, 0.45, -0.35, 0.02, 0.48);
+      addBone('FrontLeg_R', 'Chest', 0.35, 0.55, 0.45, 0.35, 0.02, 0.48);
+      addBone('BackLeg_L', 'Pelvis', -0.35, 0.55, -0.40, -0.35, 0.02, -0.42);
+      addBone('BackLeg_R', 'Pelvis', 0.35, 0.55, -0.40, 0.35, 0.02, -0.42);
     } else {
       // 5-Bone Articulated Spine / Prop Chain
       addBone('Root', null, 0, 0.0, 0, 0, 0.2, 0);
@@ -1232,7 +1233,8 @@ export class WeightPaintController {
       return 0;
     }
 
-    // Identify mirrored bone index if symmetryX is enabled (e.g. UpperArm_L <-> UpperArm_R)
+    // Identify mirrored bone index if symmetryX is enabled
+    // Supports _L/_R, .L/.R, .l/.r, and Mixamo Left/Right naming conventions
     let mirrorBoneIndex = boneIndex;
     if (this.symmetryX && mesh.skeleton) {
       const activeBoneName = mesh.skeleton.bones[boneIndex]?.name || '';
@@ -1241,6 +1243,18 @@ export class WeightPaintController {
         mirrorName = activeBoneName.slice(0, -2) + '_R';
       } else if (activeBoneName.endsWith('_R')) {
         mirrorName = activeBoneName.slice(0, -2) + '_L';
+      } else if (activeBoneName.endsWith('.L')) {
+        mirrorName = activeBoneName.slice(0, -2) + '.R';
+      } else if (activeBoneName.endsWith('.R')) {
+        mirrorName = activeBoneName.slice(0, -2) + '.L';
+      } else if (activeBoneName.endsWith('.l')) {
+        mirrorName = activeBoneName.slice(0, -2) + '.r';
+      } else if (activeBoneName.endsWith('.r')) {
+        mirrorName = activeBoneName.slice(0, -2) + '.l';
+      } else if (/(^|[:._-])Left(?=[A-Z]|$)/.test(activeBoneName)) {
+        mirrorName = activeBoneName.replace(/(^|[:._-])Left(?=[A-Z]|$)/, '$1Right');
+      } else if (/(^|[:._-])Right(?=[A-Z]|$)/.test(activeBoneName)) {
+        mirrorName = activeBoneName.replace(/(^|[:._-])Right(?=[A-Z]|$)/, '$1Left');
       }
       if (mirrorName) {
         const foundIdx = mesh.skeleton.bones.findIndex((b) => b.name === mirrorName);

@@ -415,27 +415,27 @@ export function buildContourFittedBipedSpecs(
   addBone('Neck', 'Chest', 0, chestY, hz * 0.5, 0, neckY, hz);
   addBone('Head', 'Neck', 0, neckY, hz, 0, headTopY, hz);
 
-  // Left Arm
-  addBone('Shoulder_L', 'Chest', 0.08, shoulderY, az * 0.5, shoulderX, shoulderY, az);
-  addBone('UpperArm_L', 'Shoulder_L', shoulderX, shoulderY, az, elbowX, elbowY, az);
-  addBone('ForeArm_L', 'UpperArm_L', elbowX, elbowY, az, wristX, wristY, az);
-  addBone('Hand_L', 'ForeArm_L', wristX, wristY, az, handTipX, wristY, az);
+  // Left Arm (Babylon.js left-handed: character facing +Z has Left at -X, Right at +X)
+  addBone('Shoulder_L', 'Chest', -0.08, shoulderY, az * 0.5, -shoulderX, shoulderY, az);
+  addBone('UpperArm_L', 'Shoulder_L', -shoulderX, shoulderY, az, -elbowX, elbowY, az);
+  addBone('ForeArm_L', 'UpperArm_L', -elbowX, elbowY, az, -wristX, wristY, az);
+  addBone('Hand_L', 'ForeArm_L', -wristX, wristY, az, -handTipX, wristY, az);
 
   // Right Arm
-  addBone('Shoulder_R', 'Chest', -0.08, shoulderY, az * 0.5, -shoulderX, shoulderY, az);
-  addBone('UpperArm_R', 'Shoulder_R', -shoulderX, shoulderY, az, -elbowX, elbowY, az);
-  addBone('ForeArm_R', 'UpperArm_R', -elbowX, elbowY, az, -wristX, wristY, az);
-  addBone('Hand_R', 'ForeArm_R', -wristX, wristY, az, -handTipX, wristY, az);
+  addBone('Shoulder_R', 'Chest', 0.08, shoulderY, az * 0.5, shoulderX, shoulderY, az);
+  addBone('UpperArm_R', 'Shoulder_R', shoulderX, shoulderY, az, elbowX, elbowY, az);
+  addBone('ForeArm_R', 'UpperArm_R', elbowX, elbowY, az, wristX, wristY, az);
+  addBone('Hand_R', 'ForeArm_R', wristX, wristY, az, handTipX, wristY, az);
 
   // Left Leg
-  addBone('UpLeg_L', 'Hips', legX, hipsY, 0, legX, kneeY, 0);
-  addBone('Leg_L', 'UpLeg_L', legX, kneeY, 0, legX, ankleY, 0);
-  addBone('Foot_L', 'Leg_L', legX, ankleY, 0, legX, 0.01, 0.25);
+  addBone('UpLeg_L', 'Hips', -legX, hipsY, 0, -legX, kneeY, 0);
+  addBone('Leg_L', 'UpLeg_L', -legX, kneeY, 0, -legX, ankleY, 0);
+  addBone('Foot_L', 'Leg_L', -legX, ankleY, 0, -legX, 0.01, 0.25);
 
   // Right Leg
-  addBone('UpLeg_R', 'Hips', -legX, hipsY, 0, -legX, kneeY, 0);
-  addBone('Leg_R', 'UpLeg_R', -legX, kneeY, 0, -legX, ankleY, 0);
-  addBone('Foot_R', 'Leg_R', -legX, ankleY, 0, -legX, 0.01, 0.25);
+  addBone('UpLeg_R', 'Hips', legX, hipsY, 0, legX, kneeY, 0);
+  addBone('Leg_R', 'UpLeg_R', legX, kneeY, 0, legX, ankleY, 0);
+  addBone('Foot_R', 'Leg_R', legX, ankleY, 0, legX, 0.01, 0.25);
 
   return specs;
 }
@@ -587,7 +587,7 @@ export function computeGeodesicSkinWeights(
   }
 
   // Precompute bone metadata (actual world X side sign, length) so side gating works
-  // identically for Auto-Rig (+X=_L), Mixamo (-X=Left), and Blender (.L/.R) conventions
+  // identically for Auto-Rig (-X=_L), Mixamo (-X=Left), and Blender (.L/.R) conventions
   const boneMeta = specs.map((seg) => {
     const isRootHelper = /^root$/i.test(seg.name);
     const len = Vector3.Distance(seg.headWorldPos, seg.tailWorldPos);
