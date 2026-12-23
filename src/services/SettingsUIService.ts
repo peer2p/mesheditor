@@ -1679,6 +1679,7 @@ export class SettingsUIService {
         const enabled = !!enableEl.checked;
         if (bodyEl) bodyEl.style.display = enabled ? 'flex' : 'none';
         this.app.service.aiAgent.saveConfig({ neural3DProviders: readNeuralProvidersFromDOM() });
+        this.app.renderAISkills();
         this.app.refreshAIEndpointBadge();
       });
 

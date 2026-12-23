@@ -49,21 +49,33 @@ export class AIAgentUIService {
     skillsList.innerHTML = '';
     for (const skill of skills) {
       const checked = skill.enabled;
+      const isAutoManaged = this.app.service.aiAgent.isSkillAutoManaged(skill.id);
       const label = document.createElement('label');
-      label.className = 'ai-skill-item';
-      label.title = skill.description;
+      label.className = isAutoManaged
+        ? `ai-skill-item is-auto-managed${checked ? '' : ' is-auto-inactive'}`
+        : 'ai-skill-item';
+      label.title = isAutoManaged
+        ? `${skill.description} Automatically controlled by your Neural 3D Generator configuration.`
+        : skill.description;
+      const autoBadge = isAutoManaged
+        ? `<span class="ai-skill-auto-badge${checked ? ' is-active' : ''}">${
+            checked ? 'Auto · Neural 3D Active' : 'Auto · Requires Neural 3D Generator'
+          }</span>`
+        : '';
       label.innerHTML = `
-        <input type="checkbox" data-skill-id="${skill.id}" ${checked ? 'checked' : ''} />
+        <input type="checkbox" data-skill-id="${skill.id}" ${checked ? 'checked' : ''} ${isAutoManaged ? 'disabled' : ''} />
         <span class="ai-skill-info">
-          <span class="ai-skill-name">${skill.name}</span>
+          <span class="ai-skill-name">${skill.name}${autoBadge}</span>
           <span class="ai-skill-desc">${skill.description}</span>
         </span>
       `;
-      const checkbox = label.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
-      checkbox?.addEventListener('change', () => {
-        this.app.service.aiAgent.setSkillEnabled(skill.id, !!checkbox.checked);
-        this.syncPipelineCardsToCustom();
-      });
+      if (!isAutoManaged) {
+        const checkbox = label.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
+        checkbox?.addEventListener('change', () => {
+          this.app.service.aiAgent.setSkillEnabled(skill.id, !!checkbox.checked);
+          this.syncPipelineCardsToCustom();
+        });
+      }
       skillsList.appendChild(label);
     }
   }

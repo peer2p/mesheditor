@@ -116,7 +116,7 @@ describe('AI Mesh Agent (Text-to-Mesh, Image-to-Mesh & Mesh Update) Integration 
       expect(skills.find((s) => s.id === 'figure-sculptor')?.enabled).toBe(true);
       expect(skills.find((s) => s.id === 'gaussian-splatting')?.enabled).toBe(false);
       expect(skills.find((s) => s.id === 'voxel-painter')?.enabled).toBe(false);
-      expect(skills.find((s) => s.id === 'neural-3d-generator')?.enabled).toBe(true);
+      expect(skills.find((s) => s.id === 'neural-3d-generator')?.enabled).toBe(false);
 
       const sysPrompt = service.aiAgent.buildSystemPrompt();
       expect(sysPrompt).toContain('Script-First Babylon.js Modeler');
@@ -125,12 +125,46 @@ describe('AI Mesh Agent (Text-to-Mesh, Image-to-Mesh & Mesh Update) Integration 
       expect(sysPrompt).toContain('Mesh Updater & Scene Sculptor');
       expect(sysPrompt).toContain('Image to 3D Mesh Vision Analyzer');
       expect(sysPrompt).toContain('Figure Sculptor & Game Retopology');
-      expect(sysPrompt).toContain('Neural 3D Generator Delegation');
+      expect(sysPrompt).not.toContain('Neural 3D Generator Delegation');
 
       // Enable voxel-painter and verify system prompt updates
       service.aiAgent.setSkillEnabled('voxel-painter', true);
       const updatedPrompt = service.aiAgent.buildSystemPrompt();
       expect(updatedPrompt).toContain('Voxel & Block Modeler');
+    });
+
+    it('derives neural-3d-generator skill strictly from enabled Neural 3D Generators regardless of saved skill states or pipeline', () => {
+      // Even if saved skillStates, pipelines, or setSkillEnabled try to enable it without a provider, it stays inactive
+      service.aiAgent.saveConfig({
+        skillStates: { 'neural-3d-generator': true },
+      });
+      service.aiAgent.applyPipeline('full');
+      service.aiAgent.setSessionPipeline('neural');
+      service.aiAgent.setSkillEnabled('neural-3d-generator', true);
+
+      expect(service.aiAgent.hasEnabledNeural3DProvider()).toBe(false);
+      expect(service.aiAgent.getSkills().find((s) => s.id === 'neural-3d-generator')?.enabled).toBe(false);
+      expect(service.aiAgent.buildSystemPrompt()).not.toContain('Neural 3D Generator Delegation');
+      expect(
+        service.aiAgent.buildSystemPrompt({ prompt: 'Generate a dragon with hunyuan3d', hasImages: false, sceneMeshCount: 0 })
+      ).not.toContain('Neural 3D Generator Delegation');
+
+      // Even if saved skillStates had it disabled, enabling a Neural 3D provider automatically activates the skill
+      service.aiAgent.saveConfig({
+        skillStates: { 'neural-3d-generator': false },
+      });
+      service.aiAgent.setNeural3DProviderConfig('trellis', { enabled: true });
+      service.aiAgent.setSkillEnabled('neural-3d-generator', false);
+
+      expect(service.aiAgent.hasEnabledNeural3DProvider()).toBe(true);
+      expect(service.aiAgent.getSkills().find((s) => s.id === 'neural-3d-generator')?.enabled).toBe(true);
+      expect(service.aiAgent.buildSystemPrompt()).toContain('Neural 3D Generator Delegation');
+
+      // Disabling the provider automatically deactivates the skill again
+      service.aiAgent.setNeural3DProviderConfig('trellis', { enabled: false });
+      expect(service.aiAgent.hasEnabledNeural3DProvider()).toBe(false);
+      expect(service.aiAgent.getSkills().find((s) => s.id === 'neural-3d-generator')?.enabled).toBe(false);
+      expect(service.aiAgent.buildSystemPrompt()).not.toContain('Neural 3D Generator Delegation');
     });
 
     it('discovers skills from /skills directory and parses markdown with YAML frontmatter', () => {
@@ -850,6 +884,7 @@ Build low-poly trees using cylinder trunks and icosphere foliage.`;
       const skillsBar = assistantBubble?.querySelector('.ai-active-skills-bar');
       expect(skillsBar).toBeTruthy();
       expect(skillsBar?.textContent).toContain('Skills:');
+      expect(skillsBar?.textContent).not.toContain('Neural 3D Generator Delegation');
 
       const toolStep = assistantBubble?.querySelector('.ai-tool-step.is-success');
       expect(toolStep).toBeTruthy();
@@ -1334,9 +1369,57 @@ Build low-poly trees using cylinder trunks and icosphere foliage.`;
 
       const sysPrompt = service.aiAgent.buildSystemPrompt();
       expect(sysPrompt).toContain('Active Neural 3D Generators');
+      expect(sysPrompt).toContain('Neural 3D Generator Delegation');
       expect(sysPrompt).toContain('mlx-community/TRELLIS.2-4B');
       expect(sysPrompt).toContain('mlx-community/Hunyuan3D-2.1');
       expect(sysPrompt).toContain('mlx-community/Hi3D-V3.0');
+    });
+
+    it('synchronizes the Settings Agent Skills UI checkbox when toggling Neural 3D Generators', () => {
+      localStorage.clear();
+      localStorage.setItem(
+        'mesheditor_ai_agent_config',
+        JSON.stringify({
+          pipeline: 'fast',
+          skillStates: { 'neural-3d-generator': true },
+        })
+      );
+
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const engine = new NullEngine();
+      const app = new MeshEditorApp({ container, engine });
+
+      (container.querySelector('#btnSettings') as HTMLButtonElement).click();
+      (container.querySelector('#settingsTabBtnAI') as HTMLButtonElement).click();
+
+      const getNeuralSkillCheckbox = () =>
+        container.querySelector(
+          '#aiSkillsList input[type="checkbox"][data-skill-id="neural-3d-generator"]'
+        ) as HTMLInputElement;
+      const trellisToggle = container.querySelector('#aiNeuralEnabled_trellis') as HTMLInputElement;
+
+      // Initially unchecked & disabled despite stale skillStates['neural-3d-generator'] = true
+      expect(getNeuralSkillCheckbox().checked).toBe(false);
+      expect(getNeuralSkillCheckbox().disabled).toBe(true);
+
+      // Enabling TRELLIS 2 immediately checks the auto-managed skill checkbox
+      trellisToggle.checked = true;
+      trellisToggle.dispatchEvent(new Event('change'));
+      expect(getNeuralSkillCheckbox().checked).toBe(true);
+      expect(getNeuralSkillCheckbox().disabled).toBe(true);
+      expect(app.service.aiAgent.getSkills().find((s) => s.id === 'neural-3d-generator')?.enabled).toBe(true);
+
+      // Disabling TRELLIS 2 immediately unchecks the auto-managed skill checkbox
+      trellisToggle.checked = false;
+      trellisToggle.dispatchEvent(new Event('change'));
+      expect(getNeuralSkillCheckbox().checked).toBe(false);
+      expect(getNeuralSkillCheckbox().disabled).toBe(true);
+      expect(app.service.aiAgent.getSkills().find((s) => s.id === 'neural-3d-generator')?.enabled).toBe(false);
+
+      app.dispose();
+      engine.dispose();
+      container.remove();
     });
 
     it('delegates organic hero subtasks to TRELLIS 2 / Hunyuan3D / Hi3D via modeler_generate_neural_mesh and bottom-aligns on pedestals', async () => {

@@ -68,7 +68,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Select parts and run Actions → Merge Meshes (or Group) → Export'
     ],
     tools: ['Import', 'Transform Gizmos', 'Actions → Merge Meshes'],
-    youtube: ''
+    youtube: 'https://youtu.be/mTSdQSWnGXU'
   },
   {
     id: 'fix-pivot-scale-orientation',

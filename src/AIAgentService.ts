@@ -279,6 +279,7 @@ import { BUILT_IN_AGENT_SKILLS, discoverSkills, parseSkillMarkdown } from './bui
    AI AGENT SERVICE
    ========================================================================= */
 export class AIAgentService {
+  public static readonly NEURAL_3D_SKILL_ID = 'neural-3d-generator';
   public service: MeshEditorService;
   public config: AIAgentEndpointConfig;
   private hostConfigOverrides: Partial<AIAgentEndpointConfig> = {};
@@ -346,6 +347,10 @@ export class AIAgentService {
       const preset = AI_3D_PIPELINES.fast;
       const nextSkillStates: Record<string, boolean> = {};
       for (const skill of this.skills) {
+        if (this.isSkillAutoManaged(skill.id)) {
+          skill.enabled = this.hasEnabledNeural3DProvider();
+          continue;
+        }
         const enabled = preset.skillIds === 'all' ? true : preset.skillIds.includes(skill.id);
         skill.enabled = enabled;
         nextSkillStates[skill.id] = enabled;
@@ -383,12 +388,17 @@ export class AIAgentService {
     const preset = pipelineId !== 'custom' ? AI_3D_PIPELINES[pipelineId] : undefined;
 
     for (const skill of this.skills) {
+      if (this.isSkillAutoManaged(skill.id)) {
+        skill.enabled = this.hasEnabledNeural3DProvider();
+        continue;
+      }
       if (hasExplicitStates && typeof states[skill.id] === 'boolean') {
         skill.enabled = states[skill.id];
       } else if (!hasExplicitStates && preset) {
         skill.enabled = preset.skillIds === 'all' ? true : preset.skillIds.includes(skill.id);
       }
     }
+    this.syncDependentSkillStates();
   }
 
   public syncExternalImageGenerator(): void {
@@ -741,6 +751,8 @@ export class AIAgentService {
     }
     if (cleaned.skillStates) {
       this.applySavedSkillStates();
+    } else {
+      this.syncDependentSkillStates();
     }
     this.syncExternalImageGeneratorFromConfig(cleaned);
     return this.getConfig();
@@ -776,6 +788,8 @@ export class AIAgentService {
 
     if (newConfig.skillStates || this.hostConfigOverrides.skillStates) {
       this.applySavedSkillStates();
+    } else {
+      this.syncDependentSkillStates();
     }
 
     // Keep externalImageGenerator service synchronized with active backend if specified
@@ -842,6 +856,21 @@ export class AIAgentService {
       .filter((p) => p && p.enabled);
   }
 
+  public hasEnabledNeural3DProvider(): boolean {
+    return this.getEnabledNeural3DProviders().length > 0;
+  }
+
+  public isSkillAutoManaged(skillId: string): boolean {
+    return skillId === AIAgentService.NEURAL_3D_SKILL_ID;
+  }
+
+  private syncDependentSkillStates(): void {
+    const neuralSkill = this.skills.find((s) => s.id === AIAgentService.NEURAL_3D_SKILL_ID);
+    if (neuralSkill) {
+      neuralSkill.enabled = this.hasEnabledNeural3DProvider();
+    }
+  }
+
   public getActiveExternalImageGenerator(): ImageGeneratorProviderConfig | null {
     if (!this.config.imageGeneratorEnabled) {
       return null;
@@ -892,10 +921,15 @@ export class AIAgentService {
   }
 
   public getSkills(): AIAgentSkillDefinition[] {
+    this.syncDependentSkillStates();
     return this.skills;
   }
 
   public setSkillEnabled(skillId: string, enabled: boolean): void {
+    if (this.isSkillAutoManaged(skillId)) {
+      this.syncDependentSkillStates();
+      return;
+    }
     const skill = this.skills.find((s) => s.id === skillId);
     if (skill) {
       skill.enabled = enabled;
@@ -925,6 +959,7 @@ export class AIAgentService {
     } else {
       this.skills.push({ ...skill });
     }
+    this.syncDependentSkillStates();
   }
 
   /**
@@ -959,6 +994,7 @@ export class AIAgentService {
       }
     }
     this.skills = freshSkills;
+    this.syncDependentSkillStates();
     return this.skills;
   }
 
@@ -990,6 +1026,7 @@ export class AIAgentService {
     } catch {
       // Ignore network errors and keep currently loaded skills
     }
+    this.syncDependentSkillStates();
     return this.skills;
   }
 
@@ -1706,6 +1743,7 @@ export class AIAgentService {
     hasImages?: boolean;
     sceneMeshCount?: number;
   }): AIAgentSkillDefinition[] {
+    this.syncDependentSkillStates();
     const enabled = this.skills.filter((s) => s.enabled);
     if (!context) return enabled;
 
@@ -1976,6 +2014,10 @@ ${executionRulesSection}`;
 
     const nextSkillStates: Record<string, boolean> = {};
     for (const skill of this.skills) {
+      if (this.isSkillAutoManaged(skill.id)) {
+        skill.enabled = this.hasEnabledNeural3DProvider();
+        continue;
+      }
       const enabled = preset.skillIds === 'all' ? true : preset.skillIds.includes(skill.id);
       skill.enabled = enabled;
       nextSkillStates[skill.id] = enabled;
@@ -1995,6 +2037,7 @@ ${executionRulesSection}`;
     this.sessionVisualCritique = preset.visualCritique;
     this.sessionCheckZFighting = preset.checkZFighting;
     this.sessionMaxIterations = preset.maxIterations;
+    this.syncDependentSkillStates();
   }
 
   public applyPipeline(pipelineId: Exclude<AI3DPipelineId, 'custom'>): void {
@@ -2005,6 +2048,10 @@ ${executionRulesSection}`;
 
     const nextSkillStates: Record<string, boolean> = {};
     for (const skill of this.skills) {
+      if (this.isSkillAutoManaged(skill.id)) {
+        skill.enabled = this.hasEnabledNeural3DProvider();
+        continue;
+      }
       const enabled = preset.skillIds === 'all' ? true : preset.skillIds.includes(skill.id);
       skill.enabled = enabled;
       nextSkillStates[skill.id] = enabled;
@@ -3037,6 +3084,7 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
         for (const skill of this.skills) {
           skill.enabled = prevSessionSnapshot.enabledSkillIds.has(skill.id);
         }
+        this.syncDependentSkillStates();
       }
       if (mode !== 'replace_scene') {
         (this.service as any).clearModel = originalClearModel;

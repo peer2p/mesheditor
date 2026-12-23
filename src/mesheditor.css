@@ -5815,6 +5815,18 @@ progress.loading-spinner:indeterminate {
   border-color: var(--border-color);
 }
 
+.ai-skill-item.is-auto-managed {
+  cursor: default;
+}
+
+.ai-skill-item.is-auto-managed:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.ai-skill-item.is-auto-managed.is-auto-inactive {
+  opacity: 0.72;
+}
+
 .ai-skill-item input[type="checkbox"] {
   margin-top: 3px;
   cursor: pointer;
@@ -5830,9 +5842,31 @@ progress.loading-spinner:indeterminate {
 }
 
 .ai-skill-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   font-size: 11.5px;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.ai-skill-auto-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-color);
+}
+
+.ai-skill-auto-badge.is-active {
+  color: var(--success-color, #3fb950);
+  background: rgba(63, 185, 80, 0.12);
+  border-color: rgba(63, 185, 80, 0.35);
 }
 
 .ai-skill-desc {
