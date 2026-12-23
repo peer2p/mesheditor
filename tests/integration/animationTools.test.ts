@@ -522,4 +522,47 @@ Frame Time: 0.033333
     scene.dispose();
     engine.dispose();
   });
+
+  it('supports Arm Space range from -90 to +90 degrees in UI template and CharacterAnimateTool', async () => {
+    const { CharacterAnimationEditorTool } = await import('../../src/tools/editor/CharacterAnimationEditorTool');
+    const { CharacterAnimateTool } = await import('../../src/tools/builtin/AnimateMeshTool');
+
+    // 1. UI slider min/max check
+    const toolViewHtml = new CharacterAnimationEditorTool().getViewTemplate();
+    expect(toolViewHtml).toMatch(/id="charAnimArmSpace"[^>]*min="-90"[^>]*max="90"/);
+
+    // 2. AI tool parameter description & clamping check
+    const { engine, scene, service } = createMockService();
+    const mesh = MeshBuilder.CreateBox('ShrekHero', { size: 1 }, scene);
+    mesh.skeleton = createHumanoidSkeleton(scene);
+    service.selectedMesh = mesh;
+    const charSvc = new CharacterAnimationService(service);
+    service.characterAnimationService = charSvc;
+
+    const animTool = new CharacterAnimateTool();
+    expect(animTool.parameters.properties.armSpace.description).toContain('-90 to 90');
+
+    const ctx: any = {
+      service,
+      scene,
+      findMeshByNameOrId: () => mesh,
+    };
+
+    animTool.execute({ clipIds: ['idle'], armSpace: -85 }, ctx);
+    expect(charSvc.params.armSpace).toBe(-85);
+
+    animTool.execute({ clipIds: ['idle'], armSpace: 88 }, ctx);
+    expect(charSvc.params.armSpace).toBe(88);
+
+    // Clamps beyond [-90, 90]
+    animTool.execute({ clipIds: ['idle'], armSpace: -140 }, ctx);
+    expect(charSvc.params.armSpace).toBe(-90);
+
+    animTool.execute({ clipIds: ['idle'], armSpace: 150 }, ctx);
+    expect(charSvc.params.armSpace).toBe(90);
+
+    charSvc.dispose();
+    scene.dispose();
+    engine.dispose();
+  });
 });

@@ -1,5 +1,6 @@
 import {
   Color3,
+  Material,
   Mesh,
   PBRMaterial,
   Texture,
@@ -15,11 +16,15 @@ import {
   ColorGradientSpec,
   extractPbrMapsFromCanvas,
   generatePbrTextureSet,
-  normalizeHexString,
   ProceduralTextureType,
   resolveCanonicalPreset,
 } from '../textureUtils';
 import { ToolExecutionContext } from '../ToolExecutionContext';
+import {
+  resolveScriptColorHex,
+  ScriptWarningFn,
+  validateOptions,
+} from './babylonScriptValidation';
 
 export interface ScriptPBRMaterialOptions {
   color?: string;
@@ -145,17 +150,212 @@ function createSafe2DCanvas(size: number): { canvas: HTMLCanvasElement; ctx: Can
   }
 }
 
-export function createScriptPbrHelpers(context: ToolExecutionContext) {
+export interface ScriptPbrHelperOptions {
+  warn?: ScriptWarningFn;
+  materialsBefore?: Set<Material>;
+}
+
+const PBR_MATERIAL_ALLOWED_KEYS = [
+  'color',
+  'secondaryColor',
+  'accentColor',
+  'palette',
+  'colorGradient',
+  'roughness',
+  'metallic',
+  'emissive',
+  'emissiveIntensity',
+  'alpha',
+  'transmission',
+  'ior',
+  'clearcoat',
+  'clearcoatRoughness',
+  'sheen',
+  'sheenRoughness',
+  'sheenColor',
+  'anisotropy',
+  'anisotropyAngle',
+  'subsurface',
+  'subsurfaceTint',
+  'pattern',
+  'preset',
+  'scale',
+  'uScale',
+  'vScale',
+  'bumpLevel',
+  'aoStrength',
+  'size',
+  'seed',
+  'backFaceCulling',
+] as const;
+
+const PBR_MATERIAL_ALIASES: Readonly<Record<string, string>> = {
+  metalness: 'metallic',
+  albedo: 'color',
+  albedoColor: 'color',
+  baseColor: 'color',
+  diffuseColor: 'color',
+  diffuse: 'color',
+  emissiveColor: 'emissive',
+  opacity: 'alpha',
+  bumpStrength: 'bumpLevel',
+  normalStrength: 'bumpLevel',
+  repeat: 'scale',
+  tiling: 'scale',
+  uvScale: 'scale',
+  materialPreset: 'preset',
+  texture: 'pattern',
+  proceduralTexture: 'pattern',
+};
+
+const CANVAS_PBR_ALLOWED_KEYS = [
+  'roughness',
+  'metallic',
+  'roughnessVariation',
+  'bumpLevel',
+  'aoStrength',
+  'uScale',
+  'vScale',
+  'scale',
+  'delight',
+  'ensureSeamless',
+  'clearcoat',
+  'clearcoatRoughness',
+  'alpha',
+  'emissiveIntensity',
+  'emissiveDrawFn',
+  'backFaceCulling',
+] as const;
+
+const CANVAS_PBR_ALIASES: Readonly<Record<string, string>> = {
+  metalness: 'metallic',
+  opacity: 'alpha',
+  normalStrength: 'bumpLevel',
+  bumpStrength: 'bumpLevel',
+};
+
+const FACADE_ALLOWED_KEYS = [
+  'floors',
+  'bays',
+  'glassColor',
+  'glassAltColor',
+  'frameColor',
+  'spandrelColor',
+  'litColor',
+  'litRatio',
+  'mullionWidth',
+  'spandrelHeight',
+  'roughness',
+  'metallic',
+  'clearcoat',
+  'uScale',
+  'vScale',
+  'size',
+  'seed',
+] as const;
+
+const WATER_ALLOWED_KEYS = [
+  'color',
+  'deepColor',
+  'alpha',
+  'roughness',
+  'ior',
+  'rippleScale',
+  'rippleStrength',
+  'transmission',
+] as const;
+
+const WATER_ALIASES: Readonly<Record<string, string>> = {
+  opacity: 'alpha',
+  albedoColor: 'color',
+};
+
+const VERTEX_GRADIENT_ALLOWED_KEYS = [
+  'fromColor',
+  'toColor',
+  'bottomColor',
+  'topColor',
+  'axis',
+  'min',
+  'max',
+  'noise',
+  'aoBottom',
+  'seed',
+  'resetAlbedo',
+] as const;
+
+const VERTEX_GRADIENT_ALIASES: Readonly<Record<string, string>> = {
+  startColor: 'fromColor',
+  endColor: 'toColor',
+  colorA: 'fromColor',
+  colorB: 'toColor',
+  color1: 'fromColor',
+  color2: 'toColor',
+};
+
+const GENERATE_PBR_ALLOWED_KEYS = [
+  'style',
+  'preset',
+  'uScale',
+  'vScale',
+  'normalStrength',
+  'applyToMesh',
+] as const;
+
+const GENERATE_PBR_ALIASES: Readonly<Record<string, string>> = {
+  materialPreset: 'preset',
+  scale: 'uScale',
+  uvScale: 'uScale',
+};
+
+export function createScriptPbrHelpers(
+  context: ToolExecutionContext,
+  helperOpts: ScriptPbrHelperOptions = {}
+) {
+  const warn = helperOpts.warn;
+  const materialsBefore = helperOpts.materialsBefore;
+
+  /**
+   * Resolves a safe material name so a new script run never silently mutates
+   * a material already owned by pre-existing scene meshes from an earlier run.
+   */
+  const resolveSafeMaterialName = (requestedName: string, caller: string): string => {
+    const baseName = requestedName || 'Mat';
+    if (!materialsBefore || materialsBefore.size === 0) return baseName;
+    const lower = baseName.toLowerCase();
+    const existingPreRun = Array.from(materialsBefore).find(
+      (m) => m && m.name && m.name.toLowerCase() === lower
+    );
+    if (!existingPreRun) return baseName;
+
+    let suffix = 2;
+    const existingNames = new Set(
+      context.scene.materials.map((m) => (m.name || '').toLowerCase())
+    );
+    let candidate = `${baseName}_${suffix}`;
+    while (existingNames.has(candidate.toLowerCase())) {
+      suffix++;
+      candidate = `${baseName}_${suffix}`;
+    }
+    warn?.(
+      `${caller}: material "${baseName}" already existed before this script; created "${candidate}" instead to avoid recoloring existing scene meshes.`
+    );
+    return candidate;
+  };
+
   const createMaterial = (
     name: string,
-    hexColor: string = '#58a6ff',
+    hexColor: any = '#58a6ff',
     roughness: number = 0.45,
     metallic: number = 0.1,
-    emissiveHex?: string
+    emissiveHex?: any
   ): PBRMaterial => {
-    const mat = context.getOrCreateMaterial(name, hexColor, roughness, metallic);
-    if (emissiveHex) {
-      mat.emissiveColor = Color3.FromHexString(normalizeHexString(emissiveHex));
+    const safeName = resolveSafeMaterialName(name, 'createMaterial');
+    const resolvedHex = resolveScriptColorHex(hexColor, '#58a6ff', `createMaterial("${safeName}").color`, warn);
+    const mat = context.getOrCreateMaterial(safeName, resolvedHex, roughness, metallic);
+    if (emissiveHex !== undefined && emissiveHex !== null && emissiveHex !== '') {
+      const emHex = resolveScriptColorHex(emissiveHex, '#000000', `createMaterial("${safeName}").emissive`, warn);
+      mat.emissiveColor = Color3.FromHexString(emHex);
     }
     return mat;
   };
@@ -190,7 +390,8 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
         mat.sheen.roughness = Math.max(0, Math.min(1, opts.sheenRoughness));
       }
       if (opts.sheenColor) {
-        mat.sheen.color = Color3.FromHexString(normalizeHexString(opts.sheenColor));
+        const shHex = resolveScriptColorHex(opts.sheenColor, '#ffffff', `createPBRMaterial("${mat.name}").sheenColor`, warn);
+        mat.sheen.color = Color3.FromHexString(shHex);
       }
     }
     if (typeof opts.anisotropy === 'number' && opts.anisotropy > 0) {
@@ -204,7 +405,13 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
       mat.subSurface.isTranslucencyEnabled = true;
       mat.subSurface.translucencyIntensity = Math.max(0, Math.min(1, opts.subsurface));
       if (opts.subsurfaceTint) {
-        mat.subSurface.tintColor = Color3.FromHexString(normalizeHexString(opts.subsurfaceTint));
+        const tintHex = resolveScriptColorHex(
+          opts.subsurfaceTint,
+          '#ffffff',
+          `createPBRMaterial("${mat.name}").subsurfaceTint`,
+          warn
+        );
+        mat.subSurface.tintColor = Color3.FromHexString(tintHex);
       }
     }
     if (typeof opts.backFaceCulling === 'boolean') {
@@ -214,37 +421,70 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
 
   const createPBRMaterial = (
     name: string,
-    colorOrOpts: string | ScriptPBRMaterialOptions = '#8c96a4',
+    colorOrOpts: any = '#8c96a4',
     roughness?: number,
     metallic?: number,
-    emissiveHex?: string
+    emissiveHex?: any
   ): PBRMaterial => {
-    if (typeof colorOrOpts === 'string' || colorOrOpts === undefined || colorOrOpts === null) {
+    if (
+      typeof colorOrOpts === 'string' ||
+      typeof colorOrOpts === 'number' ||
+      Array.isArray(colorOrOpts) ||
+      colorOrOpts === undefined ||
+      colorOrOpts === null ||
+      (typeof colorOrOpts === 'object' && 'r' in colorOrOpts && 'g' in colorOrOpts && 'b' in colorOrOpts)
+    ) {
       return createMaterial(
         name,
-        typeof colorOrOpts === 'string' ? colorOrOpts : '#8c96a4',
+        colorOrOpts !== undefined && colorOrOpts !== null ? colorOrOpts : '#8c96a4',
         roughness ?? 0.45,
         metallic ?? 0.1,
         emissiveHex
       );
     }
 
-    const opts = colorOrOpts;
+    const opts = validateOptions(
+      `createPBRMaterial("${name || 'Mat'}")`,
+      colorOrOpts as ScriptPBRMaterialOptions,
+      PBR_MATERIAL_ALLOWED_KEYS,
+      PBR_MATERIAL_ALIASES,
+      warn
+    );
+
     const preset = opts.preset ? resolveCanonicalPreset(opts.preset) : null;
-    const resolvedColor = opts.color || preset?.defaultColorHex || '#8c96a4';
+    const defaultCol = preset?.defaultColorHex || '#8c96a4';
+    const resolvedColor =
+      opts.color !== undefined
+        ? resolveScriptColorHex(opts.color, defaultCol, `createPBRMaterial("${name || 'Mat'}").color`, warn)
+        : defaultCol;
+    const resolvedSecondaryColor =
+      opts.secondaryColor !== undefined
+        ? resolveScriptColorHex(opts.secondaryColor, resolvedColor, `createPBRMaterial("${name || 'Mat'}").secondaryColor`, warn)
+        : undefined;
+    const resolvedAccentColor =
+      opts.accentColor !== undefined
+        ? resolveScriptColorHex(opts.accentColor, resolvedColor, `createPBRMaterial("${name || 'Mat'}").accentColor`, warn)
+        : undefined;
+    const resolvedPalette = Array.isArray(opts.palette)
+      ? opts.palette.map((c, idx) =>
+          resolveScriptColorHex(c, resolvedColor, `createPBRMaterial("${name || 'Mat'}").palette[${idx}]`, warn)
+        )
+      : undefined;
     const resolvedRoughness = opts.roughness ?? preset?.roughness ?? 0.5;
     const resolvedMetallic = opts.metallic ?? preset?.metallic ?? 0.05;
     const mat = createMaterial(name, resolvedColor, resolvedRoughness, resolvedMetallic, opts.emissive);
 
     if (opts.preset) {
       applyCanonicalPbrPreset(mat, opts.preset, {
-        baseColorHex: opts.color,
+        baseColorHex: resolvedColor,
         roughness: opts.roughness,
         metallic: opts.metallic,
         clearcoat: opts.clearcoat,
         clearcoatRoughness: opts.clearcoatRoughness,
         sheen: opts.sheen,
-        sheenColorHex: opts.sheenColor,
+        sheenColorHex: opts.sheenColor
+          ? resolveScriptColorHex(opts.sheenColor, '#ffffff', `createPBRMaterial("${name || 'Mat'}").sheenColor`, warn)
+          : undefined,
         sheenRoughness: opts.sheenRoughness,
         anisotropy: opts.anisotropy,
         subsurfaceTranslucency: opts.subsurface,
@@ -294,9 +534,9 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
         const texSet = generatePbrTextureSet({
           type: pattern,
           primaryColor: resolvedColor,
-          secondaryColor: opts.secondaryColor,
-          accentColor: opts.accentColor,
-          palette: opts.palette,
+          secondaryColor: resolvedSecondaryColor,
+          accentColor: resolvedAccentColor,
+          palette: resolvedPalette,
           colorGradient: opts.colorGradient,
           scale: 1.0,
           size: opts.size ?? 256,
@@ -306,7 +546,7 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
           aoStrength: resolvedAoStrength,
           seed: opts.seed,
         });
-        attachPbrTextureSetToMaterial(mat, texSet, name, {
+        attachPbrTextureSetToMaterial(mat, texSet, mat.name, {
           uScale: opts.uScale ?? opts.scale ?? 1,
           vScale: opts.vScale ?? opts.scale ?? 1,
           bumpLevel: resolvedBumpLevel,
@@ -330,8 +570,15 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
     name: string,
     size: number = 512,
     drawFn?: (ctx: CanvasRenderingContext2D, size: number) => void,
-    opts: ScriptCanvasPBROptions = {}
+    rawOpts: ScriptCanvasPBROptions = {}
   ): PBRMaterial => {
+    const opts = validateOptions(
+      `createPBRFromCanvas("${name || 'Canvas_PBR'}")`,
+      rawOpts,
+      CANVAS_PBR_ALLOWED_KEYS,
+      CANVAS_PBR_ALIASES,
+      warn
+    );
     const texSize = Math.max(64, Math.min(1024, Math.round(size) || 512));
     const baseRoughness = opts.roughness ?? 0.4;
     const metallic = opts.metallic ?? 0.1;
@@ -393,14 +640,21 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
     return mat;
   };
 
-  const createFacadeMaterial = (name: string, opts: ScriptFacadeMaterialOptions = {}): PBRMaterial => {
+  const createFacadeMaterial = (name: string, rawOpts: ScriptFacadeMaterialOptions = {}): PBRMaterial => {
+    const opts = validateOptions(
+      `createFacadeMaterial("${name || 'Facade_PBR'}")`,
+      rawOpts,
+      FACADE_ALLOWED_KEYS,
+      {},
+      warn
+    );
     const floors = Math.max(1, Math.min(32, Math.round(opts.floors ?? 8)));
     const bays = Math.max(1, Math.min(32, Math.round(opts.bays ?? 6)));
-    const glassColor = opts.glassColor || '#264f78';
-    const glassAltColor = opts.glassAltColor || '#1c3b5c';
-    const frameColor = opts.frameColor || '#8d99a8';
-    const spandrelColor = opts.spandrelColor || '#182b40';
-    const litColor = opts.litColor || '#ffe4b5';
+    const glassColor = resolveScriptColorHex(opts.glassColor ?? '#264f78', '#264f78', `createFacadeMaterial("${name}").glassColor`, warn);
+    const glassAltColor = resolveScriptColorHex(opts.glassAltColor ?? '#1c3b5c', '#1c3b5c', `createFacadeMaterial("${name}").glassAltColor`, warn);
+    const frameColor = resolveScriptColorHex(opts.frameColor ?? '#8d99a8', '#8d99a8', `createFacadeMaterial("${name}").frameColor`, warn);
+    const spandrelColor = resolveScriptColorHex(opts.spandrelColor ?? '#182b40', '#182b40', `createFacadeMaterial("${name}").spandrelColor`, warn);
+    const litColor = resolveScriptColorHex(opts.litColor ?? '#ffe4b5', '#ffe4b5', `createFacadeMaterial("${name}").litColor`, warn);
     const litRatio = Math.max(0, Math.min(1, opts.litRatio ?? 0.18));
     const mullionFrac = Math.max(0.02, Math.min(0.25, opts.mullionWidth ?? 0.08));
     const spandrelFrac = Math.max(0.05, Math.min(0.45, opts.spandrelHeight ?? 0.22));
@@ -498,10 +752,19 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
     );
   };
 
-  const createWaterMaterial = (name: string, opts: ScriptWaterMaterialOptions = {}): PBRMaterial => {
+  const createWaterMaterial = (name: string, rawOpts: ScriptWaterMaterialOptions = {}): PBRMaterial => {
+    const opts = validateOptions(
+      `createWaterMaterial("${name || 'Water_PBR'}")`,
+      rawOpts,
+      WATER_ALLOWED_KEYS,
+      WATER_ALIASES,
+      warn
+    );
+    const waterColor = resolveScriptColorHex(opts.color ?? '#2c8fa8', '#2c8fa8', `createWaterMaterial("${name}").color`, warn);
+    const waterDeep = resolveScriptColorHex(opts.deepColor ?? '#165268', '#165268', `createWaterMaterial("${name}").deepColor`, warn);
     return createPBRMaterial(name || 'Water_PBR', {
-      color: opts.color || '#2c8fa8',
-      secondaryColor: opts.deepColor || '#165268',
+      color: waterColor,
+      secondaryColor: waterDeep,
       roughness: opts.roughness ?? 0.06,
       metallic: 0.05,
       alpha: opts.alpha ?? 0.82,
@@ -510,7 +773,7 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
       clearcoat: 0.9,
       clearcoatRoughness: 0.04,
       subsurface: 0.35,
-      subsurfaceTint: opts.color || '#45b8d4',
+      subsurfaceTint: opts.color ? waterColor : '#45b8d4',
       pattern: 'noise',
       scale: opts.rippleScale ?? 3.0,
       bumpLevel: opts.rippleStrength ?? 0.16,
@@ -521,7 +784,7 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
   const generatePBRTexture = async (
     name: string,
     prompt: string,
-    opts: {
+    rawOpts: {
       style?: string;
       preset?: string;
       uScale?: number;
@@ -530,6 +793,14 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
       applyToMesh?: string;
     } = {}
   ): Promise<PBRMaterial> => {
+    const opts = validateOptions(
+      `generatePBRTexture("${name || 'Tex_PBR'}")`,
+      rawOpts,
+      GENERATE_PBR_ALLOWED_KEYS,
+      GENERATE_PBR_ALIASES,
+      warn
+    );
+    const safeName = resolveSafeMaterialName(name, 'generatePBRTexture');
     const registry = context.aiAgent?.toolRegistry;
     if (registry) {
       try {
@@ -537,7 +808,7 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
           'modeler_generate_texture',
           {
             prompt,
-            materialName: name,
+            materialName: safeName,
             style: opts.style,
             materialPreset: opts.preset,
             uvScale: opts.uScale ?? opts.vScale ?? 1.0,
@@ -547,7 +818,7 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
           context
         );
         const parsed = JSON.parse(resStr);
-        const matName = parsed?.materialName || name;
+        const matName = parsed?.materialName || safeName;
         const found = context.scene.getMaterialByName(matName);
         if (found && found instanceof PBRMaterial) {
           if (opts.uScale !== undefined && found.albedoTexture instanceof Texture) {
@@ -562,7 +833,7 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
         console.warn(`[ExecuteBabylonCodeTool] generatePBRTexture fallback for "${name}":`, err);
       }
     }
-    return createPBRMaterial(name, { preset: opts.preset || 'natural_stone', scale: opts.uScale ?? 1 });
+    return createPBRMaterial(safeName, { preset: opts.preset || 'natural_stone', scale: opts.uScale ?? 1 });
   };
 
   const ensureWhiteAlbedoForVertexColors = (mesh: Mesh) => {
@@ -582,14 +853,36 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
     }
   };
 
-  const paintVertexGradient = (mesh: Mesh, opts: ScriptVertexGradientOptions = {}): Mesh => {
-    if (!mesh || mesh.isDisposed()) return mesh;
+  const paintVertexGradient = (mesh: Mesh, rawOpts: ScriptVertexGradientOptions = {}): Mesh => {
+    if (!mesh || mesh.isDisposed()) {
+      warn?.('paintVertexGradient() received a null or disposed mesh (no-op).');
+      return mesh;
+    }
+    const opts = validateOptions(
+      'paintVertexGradient',
+      rawOpts,
+      VERTEX_GRADIENT_ALLOWED_KEYS,
+      VERTEX_GRADIENT_ALIASES,
+      warn
+    );
     const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
     if (!positions || positions.length === 0) return mesh;
 
     const axis = opts.axis || 'y';
-    const cFrom = Color3.FromHexString(normalizeHexString(opts.fromColor || opts.bottomColor || '#555555'));
-    const cTo = Color3.FromHexString(normalizeHexString(opts.toColor || opts.topColor || '#ffffff'));
+    const fromHex = resolveScriptColorHex(
+      opts.fromColor ?? opts.bottomColor ?? '#555555',
+      '#555555',
+      'paintVertexGradient.fromColor',
+      warn
+    );
+    const toHex = resolveScriptColorHex(
+      opts.toColor ?? opts.topColor ?? '#ffffff',
+      '#ffffff',
+      'paintVertexGradient.toColor',
+      warn
+    );
+    const cFrom = Color3.FromHexString(fromHex);
+    const cTo = Color3.FromHexString(toHex);
     const noiseAmp = Math.max(0, Math.min(0.4, opts.noise ?? 0));
     const aoBottom = Math.max(0, Math.min(0.85, opts.aoBottom ?? 0));
     const rng = seededRand(opts.seed ?? 101);
@@ -642,20 +935,34 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
   const paintVertexRegions = (
     mesh: Mesh,
     regions: VertexPaintRegion[],
-    baseColorOrOpts?: string | { baseColor?: string; resetAlbedo?: boolean }
+    baseColorOrOpts?: any
   ): Mesh => {
-    if (!mesh || mesh.isDisposed() || !Array.isArray(regions) || regions.length === 0) return mesh;
+    if (!mesh || mesh.isDisposed()) {
+      warn?.('paintVertexRegions() received a null or disposed mesh (no-op).');
+      return mesh;
+    }
+    if (!Array.isArray(regions) || regions.length === 0) return mesh;
+    const isOptsObj =
+      typeof baseColorOrOpts === 'object' &&
+      baseColorOrOpts !== null &&
+      !Array.isArray(baseColorOrOpts) &&
+      !('r' in baseColorOrOpts && 'g' in baseColorOrOpts && 'b' in baseColorOrOpts);
+    const rawBaseColor = isOptsObj
+      ? baseColorOrOpts.baseColor
+      : baseColorOrOpts;
+    const fallbackBase =
+      (mesh.material instanceof PBRMaterial ? mesh.material.albedoColor?.toHexString?.() : undefined) ||
+      '#d9b38c';
     const baseColor =
-      typeof baseColorOrOpts === 'string'
-        ? baseColorOrOpts
-        : baseColorOrOpts?.baseColor ||
-          (mesh.material instanceof PBRMaterial ? mesh.material.albedoColor?.toHexString?.() : undefined) ||
-          '#d9b38c';
-    const resetAlbedo =
-      typeof baseColorOrOpts === 'object' && baseColorOrOpts !== null
-        ? baseColorOrOpts.resetAlbedo !== false
-        : true;
-    applyVertexPaintRegions(mesh, regions, baseColor);
+      rawBaseColor !== undefined
+        ? resolveScriptColorHex(rawBaseColor, fallbackBase, 'paintVertexRegions.baseColor', warn)
+        : fallbackBase;
+    const resetAlbedo = isOptsObj ? baseColorOrOpts.resetAlbedo !== false : true;
+    const normalizedRegions = regions.map((r, idx) => ({
+      ...r,
+      color: resolveScriptColorHex(r?.color ?? baseColor, baseColor, `paintVertexRegions[${idx}].color`, warn),
+    }));
+    applyVertexPaintRegions(mesh, normalizedRegions, baseColor);
     if (resetAlbedo) {
       ensureWhiteAlbedoForVertexColors(mesh);
     }
@@ -663,7 +970,10 @@ export function createScriptPbrHelpers(context: ToolExecutionContext) {
   };
 
   const applyWorldUV = (mesh: Mesh, scale: number = 1.0): Mesh => {
-    if (!mesh || mesh.isDisposed()) return mesh;
+    if (!mesh || mesh.isDisposed()) {
+      warn?.('applyWorldUV() received a null or disposed mesh (no-op).');
+      return mesh;
+    }
     mesh.computeWorldMatrix(true);
     const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
     const normals = mesh.getVerticesData(VertexBuffer.NormalKind);

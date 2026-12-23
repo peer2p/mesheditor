@@ -270,6 +270,37 @@ export class CreateSdfMeshTool extends AbstractTool {
       computeVertexColors: true,
     });
 
+    const cellSize = extracted.resolution.cellSize;
+    const minRecommendedRadius = cellSize * 1.5;
+    const thinPartWarnings: string[] = [];
+    const seenThinLabels = new Set<string>();
+    const unmirroredCompiled = compileSdfParts(rawParts, false);
+    for (let i = 0; i < unmirroredCompiled.length; i++) {
+      const p = unmirroredCompiled[i];
+      if (p.shape === 'plane') continue;
+      let effectiveRadius = p.radius;
+      if (p.shape === 'ellipsoid' || p.shape === 'box') {
+        effectiveRadius = Math.min(p.halfSize.x, p.halfSize.y, p.halfSize.z);
+      } else if (p.shape === 'capsule' || p.shape === 'round_cone') {
+        effectiveRadius = Math.max(p.radius, p.endRadius);
+      } else if (p.shape === 'cylinder') {
+        effectiveRadius = Math.min(p.radius, p.height * 0.5);
+      } else if (p.shape === 'cone') {
+        effectiveRadius = Math.min(Math.max(p.radius, p.endRadius), p.height * 0.5);
+      } else if (p.shape === 'torus') {
+        effectiveRadius = p.thickness;
+      }
+      if (effectiveRadius < minRecommendedRadius) {
+        const key = `${i}:${p.shape}`;
+        if (!seenThinLabels.has(key)) {
+          seenThinLabels.add(key);
+          thinPartWarnings.push(
+            `SDF "${uniqueName}" part[${i}] (${p.shape}, radius=${Number(effectiveRadius.toFixed(4))}m) is thinner than 1.5 voxels (voxelSize=${Number(cellSize.toFixed(4))}m) and may tear or vanish; increase resolution, thicken the part, or build thin fins/straps with createTube/extrudeShape2D.`
+          );
+        }
+      }
+    }
+
     const mesh = new Mesh(uniqueName, context.scene);
     extracted.vertexData.applyToMesh(mesh, true);
 
@@ -352,11 +383,13 @@ export class CreateSdfMeshTool extends AbstractTool {
       meshName: mesh.name,
       partCount: compiledParts.length,
       resolution: extracted.resolution.nx,
+      voxelSize: Number(cellSize.toFixed(4)),
       subdivided: subdividePasses,
       vertices: mesh.getTotalVertices(),
       triangles: Math.floor(mesh.getTotalIndices() / 3),
       hasVertexColors,
       decimated,
+      ...(thinPartWarnings.length > 0 ? { warnings: thinPartWarnings } : {}),
       bounds: {
         min: {
           x: Number(bb.minimumWorld.x.toFixed(3)),

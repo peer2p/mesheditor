@@ -48,6 +48,7 @@ import {
   buildProtocolTestPayload,
   DEFAULT_ANTHROPIC_MAX_TOKENS,
   DEFAULT_AZURE_API_VERSION,
+  DEFAULT_MAX_OUTPUT_TOKENS,
   DEFAULT_OLLAMA_NUM_CTX,
   EndpointPreset,
   extractProtocolErrorMessage,
@@ -64,6 +65,7 @@ export {
   AI_PROTOCOL_INFO,
   DEFAULT_ANTHROPIC_MAX_TOKENS,
   DEFAULT_AZURE_API_VERSION,
+  DEFAULT_MAX_OUTPUT_TOKENS,
   DEFAULT_OLLAMA_NUM_CTX,
   extractProtocolTokenUsage,
   findMatchingPreset,
@@ -102,6 +104,7 @@ import {
   ToolExecutionContext,
   createDefaultToolRegistry,
 } from './tools';
+import { parseColorToHex } from './tools/builtin/babylonScriptValidation';
 import {
   detectZFighting,
   ZFightingCheckOptions,
@@ -249,7 +252,7 @@ export const DEFAULT_AI_AGENT_CONFIG: AIAgentEndpointConfig = {
   model: 'gemini-3.8-flash-medium',
   temperature: 0.2,
   sendTemperature: true,
-  maxTokens: DEFAULT_ANTHROPIC_MAX_TOKENS,
+  maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
   promptCaching: true,
   ollamaNumCtx: DEFAULT_OLLAMA_NUM_CTX,
   azureApiVersion: DEFAULT_AZURE_API_VERSION,
@@ -303,6 +306,8 @@ export class AIAgentService {
   private sessionMaxIterations: number | null = null;
   private sessionTokenUsage: AIAgentTokenUsage = { inputTokens: 0, outputTokens: 0 };
   private modelsWithoutTemperature: Set<string> = new Set();
+  private modelsUsingMaxCompletionTokens: Set<string> = new Set();
+  private modelsWithoutMaxTokens: Set<string> = new Set();
 
   private getTemperatureCacheKey(protocol: string, baseUrl: string | undefined, model: string): string {
     return `${protocol}|${(baseUrl || '').trim().toLowerCase()}|${(model || '').trim().toLowerCase()}`;
@@ -1622,10 +1627,16 @@ export class AIAgentService {
       const splatCount = isSplat ? getSplatCount(m as any) : 0;
       const volumeApprox = Math.max(1e-6, Math.abs(size.x * size.y * size.z));
 
+      const aiScriptRunId =
+        m.metadata && typeof m.metadata === 'object' && typeof m.metadata.aiScriptRunId === 'string'
+          ? m.metadata.aiScriptRunId
+          : undefined;
+
       return {
         name: m.name,
         type: isSplat ? 'GaussianSplattingMesh' : 'Mesh',
         isGaussianSplat: isSplat,
+        ...(aiScriptRunId ? { aiScriptRunId } : {}),
         visible: m.isVisible,
         isSelected: this.service.selectedNodes.includes(m) || this.service.selectedMesh === m,
         parentGroup: m.parent && this.service.isGroupNode(m.parent) ? m.parent.name : null,
@@ -1878,6 +1889,7 @@ When requested to create complex organic figures, creatures, statues, busts, mon
         ? `\n## Scene Mode: Create / Update in Scene (Preserve Existing Meshes)
 - The user has selected **"Create / Update in Scene"** (NOT "Replace Scene"). There are currently **${sceneMeshCount}** existing mesh(es) in the scene.
 - **CRITICAL**: **NEVER delete, dispose, hide, or clear existing scene meshes** (do NOT call \`modeler_delete_mesh\`, \`service.clearModel()\`, or \`.dispose()\` on existing meshes) unless the user **explicitly** asks to delete, remove, or replace a specific mesh.
+- **Iterative Refinement Exception**: If the user asks to modify, tweak, or refine the model you created in a previous script turn (identified by \`aiScriptRunId\` in the scene state and the previous script context), you MAY dispose and rebuild **only those specific meshes** from that script run so you can cleanly edit its parameters — while leaving all unrelated pre-existing meshes intact.
 - If the user asks to create a new object or model while other meshes already exist in the scene, **keep all existing meshes intact** and add the new meshes alongside them (offsetting their position if needed so they do not overlap existing geometry, unless exact coordinates are requested).\n`
         : '';
 
@@ -2173,22 +2185,8 @@ ${executionRulesSection}`;
     return mat;
   }
 
-  public normalizeHex(hex: string): string {
-    if (!hex || typeof hex !== 'string') return '#58a6ff';
-    const trimmed = hex.trim();
-    if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed;
-    if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
-      return (
-        '#' +
-        trimmed
-          .slice(1)
-          .split('')
-          .map((c) => c + c)
-          .join('')
-      );
-    }
-    if (/^[0-9a-fA-F]{6}$/.test(trimmed)) return '#' + trimmed;
-    return '#58a6ff';
+  public normalizeHex(hex: any): string {
+    return parseColorToHex(hex, '#58a6ff').hex;
   }
 
   public parseVec3(v: any, defaultVal: number = 0): Vector3 {
@@ -2504,7 +2502,7 @@ ${executionRulesSection}`;
     while ((match = codeFenceRegex.exec(content)) !== null) {
       const code = match[1].trim();
       if (
-        /\b(?:MeshBuilder\.|new\s+(?:BABYLON\.)?(?:PBRMaterial|StandardMaterial|Mesh)|registerMesh\s*\(|ExtrudePolygon|CreateRibbon|CSG2?\b)/.test(
+        /\b(?:MeshBuilder\.|new\s+(?:BABYLON\.)?(?:PBRMaterial|StandardMaterial|Mesh)|registerMesh\s*\(|ExtrudePolygon|CreateRibbon|CSG2?\b|createPBRMaterial\s*\(|createSDFMesh\s*\(|createTube\s*\(|createLoft\s*\(|createBeveledBox\s*\(|extrudeShape2D\s*\(|createLathe\s*\(|mirrorMesh\s*\(|mergeMeshes\s*\(|getHumanoidLandmarks\s*\(|booleanOp\s*\(|rigMesh\s*\(|subdSmooth\s*\(|solidifyMesh\s*\(|createWallWithOpenings\s*\(|placeRelative\s*\(|placeOnSurface\s*\(|groundMesh\s*\()/.test(
           code
         )
       ) {
@@ -2531,6 +2529,34 @@ ${executionRulesSection}`;
       source: 'none',
       cleanedText: content,
     };
+  }
+
+  private isPureInfoQuestion(promptText: string, hasImages: boolean): boolean {
+    if (hasImages) return false;
+    const trimmed = (promptText || '').trim();
+    if (!trimmed) return false;
+    const hasActionVerb =
+      /\b(create|build|make|generate|add|fix|improve|update|edit|modify|change|adjust|swap|flip|replace|remove|delete|move|rotate|scale|color|recolor|paint|texture|sculpt|smooth|rig|animate|mirror|extrude|carve|merge|separate|retopologize|unwrap|bake|refine|rebuild|repair|continue|proceed|execute|run|baue|erstelle|mache|verbessere|ändere|korrigiere|tausche|vertausche|bewege|drehe|skaliere|färbe|lösche|ersetze|repariere|weiter|mach\s+weiter)\b/i.test(
+        trimmed
+      );
+    if (hasActionVerb) return false;
+    return (
+      /\?$/.test(trimmed) ||
+      /^(what|how|why|which|where|list|show|describe|explain|tell me|count|inspect|check|was|wie|warum|welche|wo|zeige|erkläre|zähle)\b/i.test(
+        trimmed
+      )
+    );
+  }
+
+  private looksLikeUnfinishedIntentOrPlan(text: string): boolean {
+    const trimmed = (text || '').trim();
+    if (!trimmed) return false;
+    if (/\b(cannot|can't|unable to|not supported|don't have access|impossible to)\b/i.test(trimmed)) {
+      return false;
+    }
+    return /\b(i['’]?ll\s+(?!be\s+here\b|let\s+you\s+know\b)|i\s+will\s+(?:now\s+)?(?:build|create|fix|update|modify|rebuild|replace|swap|adjust|improve|edit|run|execute|call|inspect|generate|make|rig|re-?rig|correct|mirror|place|add|remove)|let\s+me\s+(?!know\b)|let['’]?s\s+(?:now\s+)?(?:build|create|fix|update|modify|rebuild|replace|swap|adjust|improve|edit|run|execute)|i\s+(?:am|'m|’m)\s+going\s+to\s+|next[, ]+i['’]?(?:ll|\s+will)|now\s+i['’]?(?:ll|\s+will)|first[, ]+i['’]?(?:ll|\s+will)|i\s+need\s+to\s+(?:fix|update|rebuild|replace|swap|adjust|modify|call|run|execute)|here\s+(?:is|'s)\s+the\s+plan|modeler_execute_babylon_code|execute_babylon_code|execute\s+code|run\s+the\s+script|call\s+the\s+tool|ich\s+werde\s+(?:jetzt\s+)?|lass\s+mich\s+|als\s+nächstes\s+|ich\s+(?:passe|korrigiere|baue|ersetze|tausche|verbessere)\s+jetzt)\b/i.test(
+      trimmed
+    );
   }
 
   /* =========================================================================
@@ -2610,13 +2636,57 @@ ${executionRulesSection}`;
       },
     ];
 
-    // Include up to last 6 conversational turns for context
+    // Include up to last 6 conversational turns for context, attaching the most recent
+    // successful Babylon script code so follow-up turns can perform parametric edits cleanly.
     const recentHistory = this.chatHistory.slice(-7, -1);
-    for (const h of recentHistory) {
+    const MAX_PREV_SCRIPT_CHARS = 24000;
+    let latestScriptMsgIndex = -1;
+    let latestScriptBlock = '';
+    for (let idx = recentHistory.length - 1; idx >= 0; idx--) {
+      const msg = recentHistory[idx];
+      if (msg.role !== 'assistant' || !Array.isArray(msg.toolSteps)) continue;
+      for (let sIdx = msg.toolSteps.length - 1; sIdx >= 0; sIdx--) {
+        const st = msg.toolSteps[sIdx];
+        if (
+          st.toolName === 'modeler_execute_babylon_code' &&
+          !st.isError &&
+          typeof st.args?.code === 'string' &&
+          st.args.code.trim().length > 0
+        ) {
+          let runId = '';
+          let createdNames: string[] = [];
+          try {
+            const parsedRes = JSON.parse(st.result || '{}');
+            if (typeof parsedRes?.scriptRunId === 'string') runId = parsedRes.scriptRunId;
+            if (Array.isArray(parsedRes?.createdMeshes)) {
+              createdNames = parsedRes.createdMeshes.filter((n: any) => typeof n === 'string');
+            }
+          } catch {
+            // ignore non-JSON result
+          }
+          const rawCode = st.args.code;
+          const clippedCode =
+            rawCode.length > MAX_PREV_SCRIPT_CHARS
+              ? `${rawCode.slice(0, MAX_PREV_SCRIPT_CHARS)}\n// ... [truncated at ${MAX_PREV_SCRIPT_CHARS} chars]`
+              : rawCode;
+          const metaParts: string[] = [];
+          if (runId) metaParts.push(`runId: ${runId}`);
+          if (createdNames.length > 0) metaParts.push(`created meshes: ${createdNames.join(', ')}`);
+          latestScriptMsgIndex = idx;
+          latestScriptBlock = `\n\n[Previous Script-First Code${metaParts.length > 0 ? ` (${metaParts.join('; ')})` : ''}]\n\`\`\`javascript\n${clippedCode}\n\`\`\``;
+          break;
+        }
+      }
+      if (latestScriptMsgIndex !== -1) break;
+    }
+
+    for (let idx = 0; idx < recentHistory.length; idx++) {
+      const h = recentHistory[idx];
       if (h.role === 'user') {
         apiMessages.push({ role: 'user', content: h.content });
       } else if (h.role === 'assistant') {
-        apiMessages.push({ role: 'assistant', content: h.content });
+        const content = idx === latestScriptMsgIndex ? `${h.content}${latestScriptBlock}` : h.content;
+        apiMessages.push({ role: 'assistant', content });
       }
     }
 
@@ -2671,6 +2741,14 @@ ${executionRulesSection}`;
     const maxIterations = Math.max(1, Math.min(25, this.getEffectiveMaxIterations()));
     let critiqueCompleted = false;
     let zFightingCheckCompleted = false;
+    let missingToolNudges = 0;
+    const MAX_MISSING_TOOL_NUDGES = 2;
+    const READ_ONLY_TOOLS = new Set([
+      'modeler_get_scene_info',
+      'modeler_plan_model',
+      'modeler_check_z_fighting',
+      'cad_inspect_and_cutlist',
+    ]);
     let finalAssistantText = '';
     let toolsSupported = true;
     const seenFallbackSignatures = new Set<string>();
@@ -2757,6 +2835,7 @@ ${executionRulesSection}`;
         }
 
         const choice = responseData?.choices?.[0];
+        const finishReason = choice?.finish_reason;
         const message = choice?.message;
         if (!message) {
           throw new Error('Invalid response from AI endpoint (no message returned).');
@@ -2802,9 +2881,11 @@ ${executionRulesSection}`;
             const fnName = tc.function?.name || '';
             const rawArgs = tc.function?.arguments || '{}';
             let parsedArgs: Record<string, any> = {};
+            let argsParseError = false;
             try {
               parsedArgs = typeof rawArgs === 'string' ? JSON.parse(rawArgs) : rawArgs;
             } catch {
+              argsParseError = true;
               parsedArgs = { raw: rawArgs };
             }
 
@@ -2813,11 +2894,19 @@ ${executionRulesSection}`;
             let toolResultStr = '';
             let isError = false;
 
-            try {
-              toolResultStr = await this.executeToolCall(fnName, parsedArgs);
-            } catch (err: any) {
+            if (argsParseError && (finishReason === 'length' || fnName === 'modeler_execute_babylon_code')) {
               isError = true;
-              toolResultStr = JSON.stringify({ error: err?.message || String(err) });
+              toolResultStr = JSON.stringify({
+                error:
+                  'Output was truncated at max_tokens (invalid/incomplete JSON tool arguments). Split the build into 2 smaller scripts (e.g., primary body/structure first, secondary details/accessories in a second call).',
+              });
+            } else {
+              try {
+                toolResultStr = await this.executeToolCall(fnName, parsedArgs);
+              } catch (err: any) {
+                isError = true;
+                toolResultStr = JSON.stringify({ error: err?.message || String(err) });
+              }
             }
 
             const step: AIAgentToolExecutionStep = {
@@ -2917,6 +3006,75 @@ ${executionRulesSection}`;
           }
         }
 
+        // Handle responses cut off at max_tokens without completing a valid tool call
+        if (
+          !canExecuteFallback &&
+          finishReason === 'length' &&
+          iteration + 1 < maxIterations
+        ) {
+          if (assistantContent) {
+            apiMessages.push({
+              role: 'assistant',
+              content: assistantContent,
+            });
+          }
+          apiMessages.push({
+            role: 'user',
+            content:
+              '[OUTPUT TRUNCATED AT MAX_TOKENS] Your previous response was cut off before finishing. Split the 3D build into 2 smaller scripts: execute a concise `modeler_execute_babylon_code` call for the primary body/structure first, then add secondary details in a follow-up call.',
+          });
+          continue;
+        }
+
+        // Auto-recover when the model thinks/plans or runs only a read-only/failed step
+        // and stops without calling any mutating modeling tool (e.g. forgetting execute_code).
+        const hadReasoning = Boolean(
+          (message as any).reasoning_content ||
+            (message as any).reasoning ||
+            (message as any)._hadReasoningOnly
+        );
+        const trimmedAssistant = assistantContent.trim();
+        const hasSuccessfulMutation = executedSteps.some(
+          (s) => !s.isError && !READ_ONLY_TOOLS.has(s.toolName)
+        );
+        const lastStepFailed =
+          executedSteps.length > 0 && !!executedSteps[executedSteps.length - 1].isError;
+        const pureInfoQuery = this.isPureInfoQuestion(rawPrompt, images.length > 0);
+        const shouldNudgeMissingTool =
+          !canExecuteFallback &&
+          !hasSuccessfulMutation &&
+          !pureInfoQuery &&
+          missingToolNudges < MAX_MISSING_TOOL_NUDGES &&
+          iteration + 1 < maxIterations &&
+          (trimmedAssistant.length === 0 ||
+            hadReasoning ||
+            executedSteps.length > 0 ||
+            this.looksLikeUnfinishedIntentOrPlan(trimmedAssistant));
+
+        if (shouldNudgeMissingTool) {
+          missingToolNudges++;
+          options.onStatus?.('AI Agent planned without executing — invoking modeling tool...');
+          if (trimmedAssistant) {
+            apiMessages.push({
+              role: 'assistant',
+              content: assistantContent,
+            });
+          }
+          const toolActionInstruction = toolsSupported
+            ? 'Immediately invoke `modeler_execute_babylon_code` (or the appropriate enabled `modeler_*` tool) RIGHT NOW to apply the requested 3D build/fix in the scene.'
+            : 'Immediately output a fenced ```javascript Babylon.js script block (or ```json `{"tool_calls":[...]}` block) RIGHT NOW so the editor executes it in the 3D scene.';
+          const reasonNote = lastStepFailed
+            ? 'The previous tool execution returned an error, and no successful scene change has been applied yet. Fix the error and re-execute the tool.'
+            : executedSteps.length > 0
+              ? 'You only ran a read-only inspection step so far and have NOT applied any 3D scene change yet.'
+              : 'You thought/planned without calling any modeling tool yet — nothing in the 3D scene has changed.';
+          apiMessages.push({
+            role: 'user',
+            content: `[ACTION REQUIRED — NO SCENE CHANGE EXECUTED YET]\n${reasonNote}\nDo NOT just explain or narrate what you plan to do. ${toolActionInstruction}`,
+          });
+          continue;
+        }
+
         // Optional Multi-View Visual Critique & Self-Correction Phase (uses the same active 3D model)
         if (
           enableVisualCritique &&
@@ -2930,6 +3088,7 @@ ${executionRulesSection}`;
           const multiViewUrl = this.captureMultiViewDataUrl();
           const summary = this.buildSceneSummary();
           const maxPoly = typeof this.config.maxPolygons === 'number' ? this.config.maxPolygons : 25000;
+          const isScriptFirstCritique = this.getActivePipeline() === 'fast';
 
           if (assistantContent) {
             apiMessages.push({
@@ -2937,6 +3096,13 @@ ${executionRulesSection}`;
               content: assistantContent,
             });
           }
+
+          const zFightingFixHint = isScriptFirstCritique
+            ? 'fix each overlap using `modeler_execute_babylon_code` (via `facetExtrude`, `facetInset`, or offsetting mesh positions) or `modeler_transform_mesh`.'
+            : 'fix each overlap using `modeler_facet_extrude`, `modeler_facet_inset` (with non-zero `depth`), or `modeler_transform_mesh`.';
+          const actionHint = isScriptFirstCritique
+            ? 'If you detect ANY issues or warnings above, call `modeler_execute_babylon_code` (or `modeler_transform_mesh`) NOW to fix them (e.g. adjust mispositioned parts, offset coplanar Z-fighting faces, replace disproportionate geometry, smooth wooden forms via `subdSmooth`, or decimate overly dense organic meshes via `retopologizeMesh` — avoid decimating crisp parametric architectural parts unless total scene triangles exceed `maxPolygons`).'
+            : 'If you detect ANY issues or warnings above, call the appropriate `modeler_*` tools NOW to fix them (e.g. transform mispositioned parts, extrude/inset coplanar Z-fighting faces, replace disproportionate primitives, smooth/sculpt wooden forms, or retopologize overly dense organic/sculpt meshes — avoid decimating crisp parametric architectural parts unless total scene triangles exceed `maxPolygons`).';
 
           const critiqueText = `[VISUAL CRITIQUE & SELF-CORRECTION PHASE]
 Inspect the attached 4-view render sheet (1. Front, 2. Right Side, 3. 3/4 Perspective, 4. 3/4 Wireframe/Topology) and the 3D Scene Diagnostics below against the user's request: "${prompt || 'Reference image reconstruction'}".
@@ -2963,9 +3129,9 @@ Evaluate all 5 criteria:
 2. Alignment & Grounding: Are any parts floating, detached, or mispositioned in the Front/Side views?
 3. Proportional Polygon Density (Wireframe View): Does any small detail (such as an eye, button, or trim) have more triangles than the torso/main body, or is total triangle count outside the budget?
 4. Completeness: Are all requested features and materials present?
-5. Z-Fighting & Texture Bleeding: Check \`diagnostics.zFightingIssues\` and inspect surfaces for flickering or bleeding coplanar faces. If \`zFightingIssueCount > 0\`, fix each overlap using \`modeler_facet_extrude\`, \`modeler_facet_inset\` (with non-zero \`depth\`), or \`modeler_transform_mesh\`.
+5. Z-Fighting & Texture Bleeding: Check \`diagnostics.zFightingIssues\` and inspect surfaces for flickering or bleeding coplanar faces. If \`zFightingIssueCount > 0\`, ${zFightingFixHint}
 
-If you detect ANY issues or warnings above, call the appropriate \`modeler_*\` tools NOW to fix them (e.g. transform mispositioned parts, extrude/inset coplanar Z-fighting faces, replace disproportionate primitives, smooth/sculpt wooden forms, or retopologize overly dense organic/sculpt meshes — avoid decimating crisp parametric architectural parts unless total scene triangles exceed \`maxPolygons\`). If the model is already clean, well-proportioned, and complete, reply with a concise final summary and no tool calls.`;
+${actionHint} If the model is already clean, well-proportioned, and complete, reply with a concise final summary and no tool calls.`;
 
           if (multiViewUrl) {
             apiMessages.push({
@@ -3197,14 +3363,16 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
     const headers = buildProtocolHeaders(this.config, false);
     const openAITools = includeTools ? this.getOpenAITools() : [];
     const tempCacheKey = this.getTemperatureCacheKey(protocol, this.config.baseUrl, activeModel);
-    const omitTemperature = this.modelsWithoutTemperature.has(tempCacheKey);
+    let omitTemperature = this.modelsWithoutTemperature.has(tempCacheKey);
+    let useMaxCompletionTokens = this.modelsUsingMaxCompletionTokens.has(tempCacheKey);
+    let omitMaxTokens = this.modelsWithoutMaxTokens.has(tempCacheKey);
     const body = buildProtocolChatPayload(
       this.config,
       messages,
       openAITools,
       includeTools,
       activeModel,
-      { omitTemperature }
+      { omitTemperature, useMaxCompletionTokens, omitMaxTokens }
     );
 
     const fetchFn = this.customFetch || globalThis.fetch.bind(globalThis);
@@ -3280,13 +3448,58 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
         !signal?.aborted
       ) {
         this.modelsWithoutTemperature.add(tempCacheKey);
+        omitTemperature = true;
         const retryBody = buildProtocolChatPayload(
           this.config,
           messages,
           openAITools,
           includeTools,
           activeModel,
-          { omitTemperature: true }
+          { omitTemperature, useMaxCompletionTokens, omitMaxTokens }
+        );
+        const retryRes = await this.fetchWithEndpointProxy(
+          fetchFn,
+          url,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(retryBody),
+            signal,
+          },
+          signal
+        );
+        if (retryRes.ok) {
+          return normalizeProtocolResponse(protocol, await retryRes.json(), activeModel);
+        }
+        res = retryRes;
+        errText = await retryRes.text().catch(() => '');
+      }
+
+      // Retry with `max_completion_tokens` or without max-token cap if an endpoint/model rejects `max_tokens`
+      if (
+        !omitMaxTokens &&
+        res.status === 400 &&
+        /max_tokens|max_completion_tokens|max_output_tokens|maxOutputTokens|num_predict/i.test(errText) &&
+        !signal?.aborted
+      ) {
+        if (
+          (protocol === 'openai' || protocol === 'azure_openai') &&
+          !useMaxCompletionTokens &&
+          /max_completion_tokens/i.test(errText)
+        ) {
+          this.modelsUsingMaxCompletionTokens.add(tempCacheKey);
+          useMaxCompletionTokens = true;
+        } else {
+          this.modelsWithoutMaxTokens.add(tempCacheKey);
+          omitMaxTokens = true;
+        }
+        const retryBody = buildProtocolChatPayload(
+          this.config,
+          messages,
+          openAITools,
+          includeTools,
+          activeModel,
+          { omitTemperature, useMaxCompletionTokens, omitMaxTokens }
         );
         const retryRes = await this.fetchWithEndpointProxy(
           fetchFn,

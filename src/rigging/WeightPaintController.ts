@@ -41,6 +41,7 @@ export interface AutoRigOptions {
   smoothingIterations?: number;
   weightMethod?: SkinWeightMethod;
   autoRigidParts?: boolean;
+  targetMeshes?: Mesh[];
 }
 
 export interface BoneNodeSpec {
@@ -291,6 +292,28 @@ export class WeightPaintController {
     return [root];
   }
 
+  private isMatrixNearIdentity(mat: Matrix, eps: number = 1e-4): boolean {
+    const m = mat.m;
+    return (
+      Math.abs(m[0] - 1) <= eps &&
+      Math.abs(m[1]) <= eps &&
+      Math.abs(m[2]) <= eps &&
+      Math.abs(m[3]) <= eps &&
+      Math.abs(m[4]) <= eps &&
+      Math.abs(m[5] - 1) <= eps &&
+      Math.abs(m[6]) <= eps &&
+      Math.abs(m[7]) <= eps &&
+      Math.abs(m[8]) <= eps &&
+      Math.abs(m[9]) <= eps &&
+      Math.abs(m[10] - 1) <= eps &&
+      Math.abs(m[11]) <= eps &&
+      Math.abs(m[12]) <= eps &&
+      Math.abs(m[13]) <= eps &&
+      Math.abs(m[14]) <= eps &&
+      Math.abs(m[15] - 1) <= eps
+    );
+  }
+
   /**
    * Generates a complete hierarchical game-ready Skeleton fitted to `mesh`'s contour/bounding box
    * and binds smooth geodesic or envelope skin weights (4 bone influences per vertex).
@@ -305,9 +328,71 @@ export class WeightPaintController {
     if (options?.smoothingIterations !== undefined) this.smoothingIterations = options.smoothingIterations;
     this.activePartRules = options?.partRules ? [...options.partRules] : [];
 
-    const targets = this.getTargetMeshes(mesh);
-    const prevTargetStates = targets.map((t) => ({
+    const explicitTargets =
+      options?.targetMeshes && options.targetMeshes.length > 0
+        ? options.targetMeshes.filter(
+            (m): m is Mesh =>
+              m instanceof Mesh &&
+              !m.isDisposed() &&
+              !this.service.isEditorHelper(m) &&
+              !this.service.isGizmoMesh(m) &&
+              m.getTotalVertices() > 0
+          )
+        : null;
+    const targets =
+      explicitTargets && explicitTargets.length > 0
+        ? Array.from(new Set(explicitTargets.includes(mesh) ? explicitTargets : [mesh, ...explicitTargets]))
+        : this.getTargetMeshes(mesh);
+
+    // Determine a consistent skeleton root parent shared by all rigged meshes
+    const candidateParent = mesh.parent as Nullable<Node>;
+    const allShareParent =
+      candidateParent !== null &&
+      targets.every((t) => {
+        let cur: Nullable<Node> = t.parent;
+        while (cur) {
+          if (cur === candidateParent) return true;
+          cur = cur.parent;
+        }
+        return false;
+      });
+    const rootParent: Nullable<Node> = allShareParent ? candidateParent : null;
+    let invParentMat: Nullable<Matrix> = null;
+    if (rootParent && 'getWorldMatrix' in rootParent) {
+      (rootParent as any).computeWorldMatrix(true);
+      invParentMat = Matrix.Invert((rootParent as any).getWorldMatrix());
+    }
+
+    // Capture pre-rig & pre-bake transform/geometry state for every target BEFORE mutating hierarchy.
+    // Babylon.js & glTF 2.0 skinning apply bone transforms in mesh local space before mesh.worldMatrix;
+    // any non-identity position, rotation, or non-uniform scaling on a rigged mesh causes severe
+    // detachment, wrong pivot offsets, and shearing as soon as bones animate.
+    const targetSet = new Set<Node>(targets);
+    const bakePlans = targets.map((t) => {
+      t.computeWorldMatrix(true);
+      const worldMat = t.getWorldMatrix().clone();
+      const relMat = invParentMat ? worldMat.multiply(invParentMat) : worldMat;
+      const needsBake = t.parent !== rootParent || !this.isMatrixNearIdentity(relMat);
+      return { mesh: t, relMat, needsBake };
+    });
+
+    const prevTargetStates = bakePlans.map(({ mesh: t, needsBake }) => ({
       mesh: t,
+      baked: needsBake,
+      origParent: t.parent,
+      origPosition: t.position.clone(),
+      origRotation: t.rotation.clone(),
+      origRotationQuaternion: t.rotationQuaternion ? t.rotationQuaternion.clone() : null,
+      origScaling: t.scaling.clone(),
+      origPositions:
+        needsBake && t.getVerticesData(VertexBuffer.PositionKind)
+          ? Array.from(t.getVerticesData(VertexBuffer.PositionKind)!)
+          : null,
+      origNormals:
+        needsBake && t.getVerticesData(VertexBuffer.NormalKind)
+          ? Array.from(t.getVerticesData(VertexBuffer.NormalKind)!)
+          : null,
+      origIndices: needsBake && t.getIndices() ? Array.from(t.getIndices()!) : null,
       skeleton: t.skeleton,
       rigBoneSpecs: t.metadata?.rigBoneSpecs ? JSON.parse(JSON.stringify(t.metadata.rigBoneSpecs)) : undefined,
       bindPosePositions: Array.isArray(t.metadata?.bindPosePositions) ? [...t.metadata.bindPosePositions] : undefined,
@@ -320,6 +405,32 @@ export class WeightPaintController {
         : null,
     }));
     const prevActiveBoneIndex = this.activeBoneIndex;
+
+    // Preserve world transforms of any non-target child nodes before baking target transforms
+    for (const plan of bakePlans) {
+      if (!plan.needsBake) continue;
+      const children = plan.mesh.getChildren(undefined, true);
+      for (const child of children) {
+        if (!targetSet.has(child) && 'setParent' in child && typeof (child as any).setParent === 'function') {
+          (child as any).setParent(rootParent);
+        }
+      }
+    }
+
+    // Bake each target mesh into skeleton bind space (identity transform relative to rootParent)
+    for (const plan of bakePlans) {
+      if (!plan.needsBake) continue;
+      const t = plan.mesh;
+      t.makeGeometryUnique();
+      t.bakeTransformIntoVertices(plan.relMat);
+      t.parent = rootParent;
+      t.position.set(0, 0, 0);
+      t.rotation.set(0, 0, 0);
+      t.rotationQuaternion = null;
+      t.scaling.set(1, 1, 1);
+      t.computeWorldMatrix(true);
+      t.refreshBoundingInfo();
+    }
 
     let minW = new Vector3(Infinity, Infinity, Infinity);
     let maxW = new Vector3(-Infinity, -Infinity, -Infinity);
@@ -530,13 +641,6 @@ export class WeightPaintController {
     const createdBones: Bone[] = [];
     const createdNodes: TransformNode[] = [];
 
-    const rootParent = mesh.parent as Nullable<Node>;
-    let invParentMat: Nullable<Matrix> = null;
-    if (rootParent && 'getWorldMatrix' in rootParent) {
-      (rootParent as any).computeWorldMatrix(true);
-      invParentMat = Matrix.Invert((rootParent as any).getWorldMatrix());
-    }
-
     for (let i = 0; i < specs.length; i++) {
       const spec = specs[i];
       const parentBone = spec.parentIndex >= 0 ? createdBones[spec.parentIndex] : null;
@@ -597,8 +701,18 @@ export class WeightPaintController {
     this.activeBoneIndex = Math.min(1, specs.length - 1);
     const nextActiveBoneIndex = this.activeBoneIndex;
 
-    const nextTargetStates = targets.map((t) => ({
+    const nextTargetStates = bakePlans.map(({ mesh: t, needsBake }) => ({
       mesh: t,
+      baked: needsBake,
+      bakedPositions:
+        needsBake && t.getVerticesData(VertexBuffer.PositionKind)
+          ? Array.from(t.getVerticesData(VertexBuffer.PositionKind)!)
+          : null,
+      bakedNormals:
+        needsBake && t.getVerticesData(VertexBuffer.NormalKind)
+          ? Array.from(t.getVerticesData(VertexBuffer.NormalKind)!)
+          : null,
+      bakedIndices: needsBake && t.getIndices() ? Array.from(t.getIndices()!) : null,
       rigBoneSpecs: JSON.parse(JSON.stringify(serializedSpecs)),
       bindPosePositions: Array.isArray(t.metadata?.bindPosePositions) ? [...t.metadata.bindPosePositions] : undefined,
       bindPoseNormals: Array.isArray(t.metadata?.bindPoseNormals) ? [...t.metadata.bindPoseNormals] : undefined,
@@ -618,6 +732,18 @@ export class WeightPaintController {
         }
         for (const st of prevTargetStates) {
           if (st.mesh.isDisposed()) continue;
+          if (st.baked) {
+            if (st.origPositions) st.mesh.setVerticesData(VertexBuffer.PositionKind, [...st.origPositions], true);
+            if (st.origNormals) st.mesh.setVerticesData(VertexBuffer.NormalKind, [...st.origNormals], true);
+            if (st.origIndices) st.mesh.setIndices([...st.origIndices]);
+            st.mesh.parent = st.origParent;
+            st.mesh.position.copyFrom(st.origPosition);
+            st.mesh.rotation.copyFrom(st.origRotation);
+            st.mesh.rotationQuaternion = st.origRotationQuaternion ? st.origRotationQuaternion.clone() : null;
+            st.mesh.scaling.copyFrom(st.origScaling);
+            st.mesh.computeWorldMatrix(true);
+            st.mesh.refreshBoundingInfo();
+          }
           st.mesh.skeleton = st.skeleton;
           if (!st.mesh.metadata) st.mesh.metadata = {};
           if (st.rigBoneSpecs !== undefined) st.mesh.metadata.rigBoneSpecs = JSON.parse(JSON.stringify(st.rigBoneSpecs));
@@ -649,6 +775,18 @@ export class WeightPaintController {
         }
         for (const st of nextTargetStates) {
           if (st.mesh.isDisposed()) continue;
+          if (st.baked) {
+            if (st.bakedPositions) st.mesh.setVerticesData(VertexBuffer.PositionKind, [...st.bakedPositions], true);
+            if (st.bakedNormals) st.mesh.setVerticesData(VertexBuffer.NormalKind, [...st.bakedNormals], true);
+            if (st.bakedIndices) st.mesh.setIndices([...st.bakedIndices]);
+            st.mesh.parent = rootParent;
+            st.mesh.position.set(0, 0, 0);
+            st.mesh.rotation.set(0, 0, 0);
+            st.mesh.rotationQuaternion = null;
+            st.mesh.scaling.set(1, 1, 1);
+            st.mesh.computeWorldMatrix(true);
+            st.mesh.refreshBoundingInfo();
+          }
           st.mesh.skeleton = skeleton;
           if (!st.mesh.metadata) st.mesh.metadata = {};
           st.mesh.metadata.rigBoneSpecs = JSON.parse(JSON.stringify(st.rigBoneSpecs));

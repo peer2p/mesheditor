@@ -488,6 +488,47 @@ export function buildTaperedSweepVertexData(options: TaperedSweepOptions): Verte
   const normalsOut = new Array<number>(positions.length).fill(0);
   VertexData.ComputeNormals(positions, indices, normalsOut);
 
+  // Weld coincident UV-seam normals (j=0 and j=radialSegs) on each ring so smooth tubes have no visible seam line
+  for (let r = 0; r < ringStarts.length; r++) {
+    const s = ringStarts[r];
+    const a3 = s * 3;
+    const b3 = (s + radialSegs) * 3;
+    const nx = normalsOut[a3] + normalsOut[b3];
+    const ny = normalsOut[a3 + 1] + normalsOut[b3 + 1];
+    const nz = normalsOut[a3 + 2] + normalsOut[b3 + 2];
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 1e-8) {
+      normalsOut[a3] = normalsOut[b3] = nx / len;
+      normalsOut[a3 + 1] = normalsOut[b3 + 1] = ny / len;
+      normalsOut[a3 + 2] = normalsOut[b3 + 2] = nz / len;
+    }
+  }
+  // If the tube path itself is closed and the first/last rings coincide, weld across the path seam too
+  if (closed && ringStarts.length >= 2) {
+    const sFirst = ringStarts[0];
+    const sLast = ringStarts[ringStarts.length - 1];
+    for (let j = 0; j <= radialSegs; j++) {
+      const a3 = (sFirst + j) * 3;
+      const b3 = (sLast + j) * 3;
+      const dist = Math.hypot(
+        positions[a3] - positions[b3],
+        positions[a3 + 1] - positions[b3 + 1],
+        positions[a3 + 2] - positions[b3 + 2]
+      );
+      if (dist < 1e-4) {
+        const nx = normalsOut[a3] + normalsOut[b3];
+        const ny = normalsOut[a3 + 1] + normalsOut[b3 + 1];
+        const nz = normalsOut[a3 + 2] + normalsOut[b3 + 2];
+        const len = Math.hypot(nx, ny, nz);
+        if (len > 1e-8) {
+          normalsOut[a3] = normalsOut[b3] = nx / len;
+          normalsOut[a3 + 1] = normalsOut[b3 + 1] = ny / len;
+          normalsOut[a3 + 2] = normalsOut[b3 + 2] = nz / len;
+        }
+      }
+    }
+  }
+
   const vd = new VertexData();
   vd.positions = positions;
   vd.indices = indices;

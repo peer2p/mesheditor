@@ -119,7 +119,7 @@ describe('AI Mesh Agent (Text-to-Mesh, Image-to-Mesh & Mesh Update) Integration 
       expect(skills.find((s) => s.id === 'neural-3d-generator')?.enabled).toBe(false);
 
       const sysPrompt = service.aiAgent.buildSystemPrompt();
-      expect(sysPrompt).toContain('Script-First Babylon.js Modeler');
+      expect(sysPrompt).toContain('Script-First Modeler');
       expect(sysPrompt).not.toContain('Procedural Modeler (MeshBuilder, CSG2, Extrude, Lathe)');
       expect(sysPrompt).not.toContain('Voxel & Block Modeler');
       expect(sysPrompt).toContain('Mesh Updater & Scene Sculptor');
@@ -3263,7 +3263,7 @@ Build low-poly trees using cylinder trunks and icosphere foliage.`;
         hasImages: false,
         sceneMeshCount: 0,
       });
-      expect(contextualPrompt).toContain('SKILL: Script-First Babylon.js Modeler');
+      expect(contextualPrompt).toContain('SKILL: Script-First Modeler');
       expect(contextualPrompt).toContain('Key Execution Rules (Script-First)');
       expect(contextualPrompt).not.toContain('modeler_plan_model');
       expect(contextualPrompt).not.toContain('SKILL: Procedural Modeler');

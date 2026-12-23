@@ -39,6 +39,7 @@ import { ToolExecutionContext } from '../ToolExecutionContext';
 import { isGaussianSplatMesh } from '../../splatting/GaussianSplatUtils';
 import { createScriptPbrHelpers } from './babylonScriptPbrHelpers';
 import { createScriptGeometryHelpers } from './babylonScriptGeometryHelpers';
+import { parseColorToHex } from './babylonScriptValidation';
 
 function createFallback2DContext(): Record<string, any> {
   const noop = () => {};
@@ -231,7 +232,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       code: {
         type: 'string',
         description:
-          'JavaScript function body (supports async/await; PBR-only). Scope includes Babylon classes (scene, service, BABYLON, MeshBuilder, Mesh, TransformNode, Vector2, Vector3, Color3, Color4, Quaternion, Matrix, Curve3, Path3D, Axis, Space, Angle, Tools, PolygonMeshBuilder, GlowLayer, PBRMaterial, MultiMaterial, Texture, DynamicTexture, VertexData, VertexBuffer, CSG, CSG2, earcut), PBR helpers (createPBRMaterial, createMaterial, createPBRFromCanvas, createFacadeMaterial, createWaterMaterial, await generatePBRTexture, paintVertexGradient, paintVertexRegions, applyWorldUV, autoUV), Geometry/Architecture helpers (createBeveledBox, bevelMesh, extrudeShape2D, createWallWithOpenings, createSweptProfile, await createArch, await createStairs, await createColumn, await createRoof, await createMolding, createLathe, createTube, createLoft, solidifyMesh, facetExtrude, facetInset, facetArc, facetCutThrough, subdivideMesh, await createTextMesh, await placeDecal, await createHeightmap), Organic/Nature/Post helpers (await createSDFMesh, applyStandProud, subdSmooth, deformMesh, createTree, createFoliageCluster, createTerrainPatch, await retopologizeMesh, await uvUnwrap, await bakeTextures, await rigMesh, separateMesh), Layout/Scene/Boolean helpers (mergeMeshes, mirrorMesh, arrayAlongPath, radialArray, gridArray, scatterOnMesh, groundMesh, placeOnTop, placeRelative, getMesh, getBounds, await booleanOp, registerMesh, getPolyCount). Return a summary string or object.',
+          'JavaScript function body (supports async/await; PBR-only). Scope includes Babylon classes (scene, service, BABYLON, MeshBuilder, Mesh, TransformNode, Vector2, Vector3, Color3, Color4, Quaternion, Matrix, Curve3, Path3D, Axis, Space, Angle, Tools, PolygonMeshBuilder, GlowLayer, PBRMaterial, MultiMaterial, Texture, DynamicTexture, VertexData, VertexBuffer, CSG, CSG2, earcut), PBR helpers (createPBRMaterial, createMaterial, createPBRFromCanvas, createFacadeMaterial, createWaterMaterial, await generatePBRTexture, paintVertexGradient, paintVertexRegions, applyWorldUV, autoUV), Geometry/Architecture/2D Profile helpers (createBeveledBox, bevelMesh, extrudeShape2D, roundedRect, circle, slot, filletPolygon, createWallWithOpenings, createSweptProfile, await createArch, await createStairs, await createColumn, await createRoof, await createMolding, createLathe, createTube, createLoft, solidifyMesh, facetExtrude, facetInset, facetArc, facetCutThrough, subdivideMesh, await createTextMesh, await placeDecal, await createHeightmap), Organic/Nature/Post helpers (await createSDFMesh, getHumanoidLandmarks, applyStandProud, subdSmooth, deformMesh, createTree, createFoliageCluster, createTerrainPatch, await retopologizeMesh, await uvUnwrap, await bakeTextures, await rigMesh, separateMesh), Layout/Scene/Boolean helpers (mergeMeshes, mirrorMesh, arrayAlongPath, radialArray, gridArray, scatterOnMesh, groundMesh, placeOnTop, placeRelative, placeOnSurface, getMesh, getBounds, await booleanOp, registerMesh, getPolyCount). Return a summary string or object.',
       },
     },
     required: ['code'],
@@ -252,6 +253,12 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
     const effectLayersBefore = new Set(context.service.scene.effectLayers || []);
     const explicitlyRegistered: Mesh[] = [];
     const runtimeWarnings: string[] = [];
+    const seenWarnings = new Set<string>();
+    const pushWarning = (msg: string) => {
+      if (!msg || seenWarnings.has(msg)) return;
+      seenWarnings.add(msg);
+      runtimeWarnings.push(msg);
+    };
 
     const registerMesh = (m: Mesh) => {
       if (m && m instanceof Mesh && !m.isDisposed()) {
@@ -261,8 +268,33 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       return m;
     };
 
-    const pbrHelpers = createScriptPbrHelpers(context);
-    const geomHelpers = createScriptGeometryHelpers(context, registerMesh);
+    const registerPendingScriptMeshes = (): Mesh[] => {
+      const newlyRegistered: Mesh[] = [];
+      for (const m of context.service.scene.meshes) {
+        if (
+          !meshesBefore.has(m) &&
+          m instanceof Mesh &&
+          !m.isDisposed() &&
+          m.isEnabled() &&
+          !context.service.isEditorHelper(m) &&
+          !context.service.isGizmoMesh(m) &&
+          m.getTotalVertices() > 0
+        ) {
+          context.registerCreatedMesh(m);
+          newlyRegistered.push(m);
+        }
+      }
+      return newlyRegistered;
+    };
+
+    const pbrHelpers = createScriptPbrHelpers(context, {
+      warn: pushWarning,
+      materialsBefore,
+    });
+    const geomHelpers = createScriptGeometryHelpers(context, registerMesh, {
+      warn: pushWarning,
+      registerPendingMeshes: registerPendingScriptMeshes,
+    });
 
     const resolveMeshArg = async (arg: any): Promise<Mesh | null> => {
       const resolved = await Promise.resolve(arg);
@@ -279,7 +311,11 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
 
     const booleanOp = async (
       baseMesh: Mesh | string | Promise<Mesh | null>,
-      toolMesh: Mesh | string | Promise<Mesh | null>,
+      toolMesh:
+        | Mesh
+        | string
+        | Promise<Mesh | null>
+        | Array<Mesh | string | Promise<Mesh | null>>,
       op: 'union' | 'subtract' | 'intersect' = 'subtract',
       newNameOrOpts?:
         | string
@@ -303,13 +339,6 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
           }
     ) => {
       const resolvedBase = await resolveMeshArg(baseMesh);
-      const resolvedTool = await resolveMeshArg(toolMesh);
-      if (!resolvedBase || !resolvedTool) {
-        throw new Error(
-          `booleanOp requires two valid meshes (received base=${typeof baseMesh === 'string' ? baseMesh : resolvedBase?.name || String(baseMesh)}, tool=${typeof toolMesh === 'string' ? toolMesh : resolvedTool?.name || String(toolMesh)}). Note: booleanOp is async, use await booleanOp(...).`
-        );
-      }
-
       const optsObj: {
         name?: string;
         newName?: string;
@@ -345,6 +374,168 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
             }
           : undefined;
 
+      // Multi-cutter array support: combine cutters cleanly and perform CSG with a single final bevel
+      if (Array.isArray(toolMesh)) {
+        if (!resolvedBase) {
+          throw new Error(
+            `booleanOp requires a valid base mesh (received base=${typeof baseMesh === 'string' ? baseMesh : String(baseMesh)}).`
+          );
+        }
+        const resolvedTools: Mesh[] = [];
+        for (let i = 0; i < toolMesh.length; i++) {
+          const t = await resolveMeshArg(toolMesh[i]);
+          if (t && !t.isDisposed() && t.getTotalVertices() > 0) {
+            resolvedTools.push(t);
+          } else {
+            pushWarning(`booleanOp("${resolvedBase.name}", tools[${i}], "${op}") skipped a null or empty cutter.`);
+          }
+        }
+        if (resolvedTools.length === 0) {
+          pushWarning(`booleanOp("${resolvedBase.name}", [], "${op}") received no valid cutters; returning base mesh unchanged.`);
+          return resolvedBase;
+        }
+        if (resolvedTools.length === 1) {
+          const singleRes = await context.service.performCSGOperation(
+            resolvedBase,
+            resolvedTools[0],
+            op,
+            keepTool,
+            csgOptions
+          );
+          if (singleRes) {
+            if (newName) singleRes.name = newName;
+            registerMesh(singleRes);
+          } else {
+            pushWarning(
+              `booleanOp("${resolvedBase.name}", "${resolvedTools[0].name}", "${op}") returned null (CSG failed).`
+            );
+          }
+          return singleRes;
+        }
+
+        if (op === 'subtract' || op === 'union') {
+          // Check whether cutter AABBs are pairwise disjoint (fast 1-pass merge) or overlapping (CSG union first)
+          const cutterBounds = resolvedTools.map((t) => {
+            t.computeWorldMatrix(true);
+            t.refreshBoundingInfo({});
+            const bb = t.getBoundingInfo().boundingBox;
+            return { min: bb.minimumWorld, max: bb.maximumWorld };
+          });
+          let anyOverlap = false;
+          const eps = 0.002;
+          for (let i = 0; i < cutterBounds.length && !anyOverlap; i++) {
+            for (let j = i + 1; j < cutterBounds.length; j++) {
+              const a = cutterBounds[i];
+              const b = cutterBounds[j];
+              if (
+                a.min.x - eps <= b.max.x &&
+                a.max.x + eps >= b.min.x &&
+                a.min.y - eps <= b.max.y &&
+                a.max.y + eps >= b.min.y &&
+                a.min.z - eps <= b.max.z &&
+                a.max.z + eps >= b.min.z
+              ) {
+                anyOverlap = true;
+                break;
+              }
+            }
+          }
+
+          let combinedCutter: Mesh | null = null;
+          if (!anyOverlap) {
+            const mergeInputs = keepTool
+              ? resolvedTools.map((t, idx) => {
+                  const c = t.clone(`__csg_cutter_clone_${idx}`, null, true) as Mesh;
+                  c.makeGeometryUnique();
+                  return c;
+                })
+              : resolvedTools;
+            combinedCutter = geomHelpers.mergeMeshes(mergeInputs, '__csg_combined_cutters', {
+              multiMaterial: false,
+              disposeSource: true,
+            });
+          } else {
+            const workingCutters = keepTool
+              ? resolvedTools.map((t, idx) => {
+                  const c = t.clone(`__csg_cutter_clone_${idx}`, null, true) as Mesh;
+                  c.makeGeometryUnique();
+                  return c;
+                })
+              : resolvedTools;
+            combinedCutter = workingCutters[0];
+            for (let i = 1; i < workingCutters.length; i++) {
+              const nextUnion = await context.service.performCSGOperation(
+                combinedCutter,
+                workingCutters[i],
+                'union',
+                false
+              );
+              if (nextUnion) {
+                combinedCutter = nextUnion;
+              } else {
+                // Fallback: merge remaining cutter if union failed
+                const fallbackMerged = geomHelpers.mergeMeshes([combinedCutter, workingCutters[i]], '__csg_combined_cutters', {
+                  multiMaterial: false,
+                  disposeSource: true,
+                });
+                if (fallbackMerged) combinedCutter = fallbackMerged;
+              }
+            }
+          }
+
+          if (combinedCutter && !combinedCutter.isDisposed()) {
+            const res = await context.service.performCSGOperation(
+              resolvedBase,
+              combinedCutter,
+              op,
+              false,
+              csgOptions
+            );
+            if (!combinedCutter.isDisposed()) {
+              combinedCutter.dispose(false, false);
+            }
+            if (res) {
+              if (newName) res.name = newName;
+              registerMesh(res);
+            } else {
+              pushWarning(
+                `booleanOp("${resolvedBase.name}", [${resolvedTools.length} cutters], "${op}") returned null (CSG failed).`
+              );
+            }
+            return res;
+          }
+        }
+
+        // Sequential fallback (e.g. for 'intersect')
+        let current: Mesh | null = resolvedBase;
+        for (let i = 0; i < resolvedTools.length && current; i++) {
+          const isLast = i === resolvedTools.length - 1;
+          current = await context.service.performCSGOperation(
+            current,
+            resolvedTools[i],
+            op,
+            keepTool,
+            isLast ? csgOptions : undefined
+          );
+        }
+        if (current) {
+          if (newName) current.name = newName;
+          registerMesh(current);
+        } else {
+          pushWarning(
+            `booleanOp("${resolvedBase.name}", [${resolvedTools.length} cutters], "${op}") returned null (CSG failed).`
+          );
+        }
+        return current;
+      }
+
+      const resolvedTool = await resolveMeshArg(toolMesh);
+      if (!resolvedBase || !resolvedTool) {
+        throw new Error(
+          `booleanOp requires two valid meshes (received base=${typeof baseMesh === 'string' ? baseMesh : resolvedBase?.name || String(baseMesh)}, tool=${typeof toolMesh === 'string' ? toolMesh : resolvedTool?.name || String(toolMesh)}). Note: booleanOp is async, use await booleanOp(...).`
+        );
+      }
+
       const res = await context.service.performCSGOperation(
         resolvedBase,
         resolvedTool,
@@ -356,21 +547,111 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
         if (newName) res.name = newName;
         registerMesh(res);
       } else {
-        runtimeWarnings.push(
+        pushWarning(
           `booleanOp("${resolvedBase.name}", "${resolvedTool.name}", "${op}") returned null (CSG failed).`
         );
       }
       return res;
     };
 
+    // Scoped PBRMaterial subclass catching common Three.js / Blender property aliases with warnings
+    class SafePBRMaterial extends PBRMaterial {
+      public get color(): Color3 {
+        return this.albedoColor;
+      }
+      public set color(val: any) {
+        pushWarning(
+          `PBRMaterial "${this.name}": use "albedoColor" instead of "color" (mapped automatically).`
+        );
+        this._assignAliasedAlbedo(val);
+      }
+      public get diffuseColor(): Color3 {
+        return this.albedoColor;
+      }
+      public set diffuseColor(val: any) {
+        pushWarning(
+          `PBRMaterial "${this.name}": use "albedoColor" instead of "diffuseColor" (mapped automatically).`
+        );
+        this._assignAliasedAlbedo(val);
+      }
+      public get metalness(): number | null {
+        return this.metallic;
+      }
+      public set metalness(val: number | null) {
+        pushWarning(
+          `PBRMaterial "${this.name}": use "metallic" instead of "metalness" (mapped automatically).`
+        );
+        this.metallic = val;
+      }
+      private _assignAliasedAlbedo(val: any) {
+        if (val instanceof Color3) {
+          this.albedoColor = val;
+        } else {
+          const parsed = parseColorToHex(val, '#888888');
+          if (!parsed.valid) {
+            pushWarning(`PBRMaterial "${this.name}": invalid aliased color value "${String(val)}".`);
+          }
+          this.albedoColor = Color3.FromHexString(parsed.hex);
+        }
+      }
+    }
+
+    // Scoped MeshBuilder proxy catching "radius" mistakes on diameter-only builders
+    const diameterOnlyRadiusMaps: Record<string, Array<[string, string]>> = {
+      CreateSphere: [
+        ['radius', 'diameter'],
+        ['radiusX', 'diameterX'],
+        ['radiusY', 'diameterY'],
+        ['radiusZ', 'diameterZ'],
+      ],
+      CreateCylinder: [
+        ['radius', 'diameter'],
+        ['radiusTop', 'diameterTop'],
+        ['radiusBottom', 'diameterBottom'],
+      ],
+      CreateHemisphere: [['radius', 'diameter']],
+      CreateTorus: [['radius', 'diameter']],
+    };
+
+    const SafeMeshBuilder = new Proxy(MeshBuilder, {
+      get(target, prop, receiver) {
+        const orig = Reflect.get(target, prop, receiver);
+        if (typeof prop === 'string' && prop in diameterOnlyRadiusMaps && typeof orig === 'function') {
+          const mappings = diameterOnlyRadiusMaps[prop];
+          return (name: string, options?: Record<string, any>, sc?: Scene) => {
+            if (options && typeof options === 'object') {
+              let patched: Record<string, any> | null = null;
+              for (const [badKey, goodKey] of mappings) {
+                if (typeof options[badKey] === 'number' && options[goodKey] === undefined) {
+                  if (!patched) patched = { ...options };
+                  const converted = options[badKey] * 2;
+                  patched[goodKey] = converted;
+                  pushWarning(
+                    `MeshBuilder.${prop}("${name}"): "${badKey}" is ignored by stock Babylon.js; converted to ${goodKey}=${Number(converted.toFixed(4))}. Use "${goodKey}".`
+                  );
+                }
+              }
+              return orig.call(target, name, patched || options, sc);
+            }
+            return orig.call(target, name, options, sc);
+          };
+        }
+        return typeof orig === 'function' ? orig.bind(target) : orig;
+      },
+    });
+
     const BABYLON_NS = {
       ...BABYLON_CORE,
+      MeshBuilder: SafeMeshBuilder,
+      PBRMaterial: SafePBRMaterial,
       DynamicTexture: SafeDynamicTexture,
       GlowLayer: SafeGlowLayer,
     };
 
     const formatScriptError = (err: any, source: string): Error => {
       const msg = err?.message || String(err);
+      const isTruncatedSyntax =
+        err instanceof SyntaxError && /unexpected end of input/i.test(msg);
       const stack = String(err?.stack || '');
       const lines = source.split('\n');
       let lineNum: number | null = null;
@@ -395,14 +676,17 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
         }
         snippet = `\nNear line ${lineNum}:\n${excerpt.join('\n')}`;
       }
-      return new Error(`Babylon script failed (scene rolled back cleanly): ${msg}${snippet}`);
+      const truncHint = isTruncatedSyntax
+        ? ' (Script appears truncated at max_tokens — split complex models into 2 smaller scripts.)'
+        : '';
+      return new Error(`Babylon script failed (scene rolled back cleanly): ${msg}${truncHint}${snippet}`);
     };
 
     const scopeEntries: Array<[string, any]> = [
       ['scene', context.scene],
       ['service', context.service],
       ['BABYLON', BABYLON_NS],
-      ['MeshBuilder', MeshBuilder],
+      ['MeshBuilder', SafeMeshBuilder],
       ['Mesh', Mesh],
       ['TransformNode', TransformNode],
       ['Vector2', Vector2],
@@ -419,7 +703,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       ['Tools', Tools],
       ['PolygonMeshBuilder', PolygonMeshBuilder],
       ['GlowLayer', SafeGlowLayer],
-      ['PBRMaterial', PBRMaterial],
+      ['PBRMaterial', SafePBRMaterial],
       ['StandardMaterial', StandardMaterial],
       ['MultiMaterial', MultiMaterial],
       ['Texture', Texture],
@@ -445,6 +729,10 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       ['createRoundedBox', geomHelpers.createBeveledBox],
       ['bevelMesh', geomHelpers.bevelMesh],
       ['extrudeShape2D', geomHelpers.extrudeShape2D],
+      ['roundedRect', geomHelpers.roundedRect],
+      ['circle', geomHelpers.circle],
+      ['slot', geomHelpers.slot],
+      ['filletPolygon', geomHelpers.filletPolygon],
       ['createWallWithOpenings', geomHelpers.createWallWithOpenings],
       ['createSweptProfile', geomHelpers.createSweptProfile],
       ['createArch', geomHelpers.createArch],
@@ -465,6 +753,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       ['createTube', geomHelpers.createTube],
       ['createLoft', geomHelpers.createLoft],
       ['createSDFMesh', geomHelpers.createSDFMesh],
+      ['getHumanoidLandmarks', geomHelpers.getHumanoidLandmarks],
       ['applyStandProud', geomHelpers.applyStandProud],
       ['subdSmooth', geomHelpers.subdSmooth],
       ['solidifyMesh', geomHelpers.solidifyMesh],
@@ -487,6 +776,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       ['groundMesh', geomHelpers.groundMesh],
       ['placeOnTop', geomHelpers.placeOnTop],
       ['placeRelative', geomHelpers.placeRelative],
+      ['placeOnSurface', geomHelpers.placeOnSurface],
       ['autoUV', geomHelpers.autoUV],
       ['getPolyCount', geomHelpers.getPolyCount],
       ['booleanOp', booleanOp],
@@ -523,7 +813,10 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
     }
 
     // Automatically register any new enabled, non-disposed meshes added to the scene during script execution
+    const scriptRunId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const newlyAdded: string[] = [];
+    const newActiveMeshes: Mesh[] = [];
+    const seenNewMeshIds = new Set<number>();
     const emptyNewMeshes: string[] = [];
     const nonPbrNewMeshes: string[] = [];
     for (const m of context.service.scene.meshes) {
@@ -537,7 +830,15 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
         const isSplat = isGaussianSplatMesh(m);
         if (m.getTotalVertices() > 0 || isSplat) {
           context.registerCreatedMesh(m);
+          m.metadata = {
+            ...(m.metadata && typeof m.metadata === 'object' ? m.metadata : {}),
+            aiScriptRunId: scriptRunId,
+          };
           newlyAdded.push(m.name);
+          if (!seenNewMeshIds.has(m.uniqueId)) {
+            seenNewMeshIds.add(m.uniqueId);
+            newActiveMeshes.push(m);
+          }
           if (!isSplat && Math.floor(m.getTotalIndices() / 3) === 0) {
             emptyNewMeshes.push(m.name);
           }
@@ -553,7 +854,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
     // Remove any disposed meshes from importedMeshes
     context.service.importedMeshes = context.service.importedMeshes.filter((m) => !m.isDisposed());
 
-    // Compute scene polygon telemetry, combined world bounds, and sanity warnings
+    // Compute scene polygon telemetry, combined world bounds, per-part bounds, and sanity warnings
     const activeSceneMeshes = context.service.importedMeshes.filter(
       (m) => !m.isDisposed() && m.isEnabled() && !context.service.isEditorHelper(m)
     );
@@ -567,6 +868,10 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
     const maxPolygons = context.aiAgent?.config?.maxPolygons ?? 25000;
     const budgetStatus = totalTriangles > maxPolygons ? 'exceeds_maximum' : 'within_budget';
 
+    const meshBoundsMap = new Map<
+      number,
+      { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number }
+    >();
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     for (const m of activeSceneMeshes) {
@@ -574,6 +879,14 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       m.refreshBoundingInfo({});
       const bb = m.getBoundingInfo()?.boundingBox;
       if (bb && Number.isFinite(bb.minimumWorld.x) && Number.isFinite(bb.maximumWorld.x)) {
+        meshBoundsMap.set(m.uniqueId, {
+          minX: bb.minimumWorld.x,
+          minY: bb.minimumWorld.y,
+          minZ: bb.minimumWorld.z,
+          maxX: bb.maximumWorld.x,
+          maxY: bb.maximumWorld.y,
+          maxZ: bb.maximumWorld.z,
+        });
         if (bb.minimumWorld.x < minX) minX = bb.minimumWorld.x;
         if (bb.minimumWorld.y < minY) minY = bb.minimumWorld.y;
         if (bb.minimumWorld.z < minZ) minZ = bb.minimumWorld.z;
@@ -583,6 +896,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       }
     }
 
+    const round2 = (n: number) => Number(n.toFixed(2));
     const round3 = (n: number) => Number(n.toFixed(3));
     const sceneBounds = Number.isFinite(minX)
       ? {
@@ -592,39 +906,91 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
         }
       : undefined;
 
+    // Compact per-part world bounds for newly created meshes so the agent can verify alignment directly
+    const parts = newActiveMeshes
+      .slice(0, 40)
+      .map((m) => {
+        const b = meshBoundsMap.get(m.uniqueId);
+        const tris = isGaussianSplatMesh(m) ? 0 : Math.floor(m.getTotalIndices() / 3);
+        return b
+          ? {
+              name: m.name,
+              min: [round2(b.minX), round2(b.minY), round2(b.minZ)],
+              max: [round2(b.maxX), round2(b.maxY), round2(b.maxZ)],
+              tris,
+            }
+          : { name: m.name, tris };
+      });
+
+    // Detached-part heuristic: flag floating new meshes that neither rest near Y=0 nor touch any other mesh within 2cm
+    if (newActiveMeshes.length >= 2) {
+      const eps = 0.02;
+      const detachedParts: string[] = [];
+      for (const m of newActiveMeshes) {
+        if (isGaussianSplatMesh(m)) continue;
+        const a = meshBoundsMap.get(m.uniqueId);
+        if (!a || a.minY <= 0.05) continue;
+        let touchesAny = false;
+        for (const other of activeSceneMeshes) {
+          if (other.uniqueId === m.uniqueId) continue;
+          const b = meshBoundsMap.get(other.uniqueId);
+          if (!b) continue;
+          if (
+            a.minX - eps <= b.maxX &&
+            a.maxX + eps >= b.minX &&
+            a.minY - eps <= b.maxY &&
+            a.maxY + eps >= b.minY &&
+            a.minZ - eps <= b.maxZ &&
+            a.maxZ + eps >= b.minZ
+          ) {
+            touchesAny = true;
+            break;
+          }
+        }
+        if (!touchesAny) {
+          detachedParts.push(m.name);
+        }
+      }
+      if (detachedParts.length > 0) {
+        pushWarning(
+          `Potentially detached/floating part(s) (not touching ground or any adjacent mesh within 2cm): ${detachedParts.slice(0, 6).join(', ')}. Check alignment or use placeRelative(..., { gap: -0.02 }).`
+        );
+      }
+    }
+
     if (emptyNewMeshes.length > 0) {
-      runtimeWarnings.push(
+      pushWarning(
         `Degenerate 0-triangle mesh(es) detected: ${emptyNewMeshes.slice(0, 5).join(', ')}.`
       );
     }
     if (nonPbrNewMeshes.length > 0) {
-      runtimeWarnings.push(
+      pushWarning(
         `StandardMaterial used on ${nonPbrNewMeshes.slice(0, 5).join(', ')}; prefer createPBRMaterial(...) for 100% PBR output.`
       );
     }
     if (budgetStatus === 'exceeds_maximum') {
       const topMesh = meshPolyStats[0];
-      runtimeWarnings.push(
+      pushWarning(
         `Polygon budget exceeded (${totalTriangles} > ${maxPolygons} tris${topMesh ? `; heaviest: "${topMesh.name}" with ${topMesh.triangles} tris` : ''}).`
       );
     }
     if (sceneBounds) {
       if (sceneBounds.min.y < -0.15) {
-        runtimeWarnings.push(
+        pushWarning(
           `Scene extends below Y=0 (min.y = ${sceneBounds.min.y}); call groundMesh(mesh, 0) if the model should stand on the ground.`
         );
       } else if (!hadUserMeshesBefore && sceneBounds.min.y > 0.25) {
-        runtimeWarnings.push(
+        pushWarning(
           `All created meshes float above Y=0 (min.y = ${sceneBounds.min.y}); call groundMesh(mesh, 0) if the model should rest on the ground.`
         );
       }
       const maxExtent = Math.max(sceneBounds.size.x, sceneBounds.size.y, sceneBounds.size.z);
       if (maxExtent > 0 && maxExtent < 0.02) {
-        runtimeWarnings.push(
+        pushWarning(
           `Scene size is very small (${maxExtent}m); check whether dimensions were accidentally written in meters vs millimeters.`
         );
       } else if (maxExtent > 200) {
-        runtimeWarnings.push(
+        pushWarning(
           `Scene size is very large (${maxExtent}m); check whether dimensions were accidentally written in millimeters instead of meters.`
         );
       }
@@ -632,12 +998,14 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
 
     return JSON.stringify({
       status: 'ok',
+      scriptRunId,
       createdMeshes: Array.from(
         new Set([
           ...explicitlyRegistered.filter((m) => !m.isDisposed() && m.isEnabled()).map((m) => m.name),
           ...newlyAdded,
         ])
       ),
+      ...(parts.length > 0 ? { parts } : {}),
       totalTriangles,
       maxPolygons,
       budgetStatus,

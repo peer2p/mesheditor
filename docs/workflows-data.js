@@ -128,7 +128,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Download the lightweight web-ready GLB'
     ],
     tools: ['Actions → Optimize Model', 'File → Export'],
-    youtube: ''
+    youtube: 'https://youtu.be/ERM2Xw16Kts'
   },
   {
     id: 'convert-3d-formats',
@@ -142,7 +142,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Save the converted file directly to disk'
     ],
     tools: ['File → Open 3D Model', 'File → Export'],
-    youtube: ''
+    youtube: 'https://youtu.be/_pW24brfvq8'
   },
   {
     id: 'decimate-and-create-lods',
@@ -156,7 +156,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Verify shading and export as GLB / OBJ'
     ],
     tools: ['Actions → Optimize Model', 'Figure Sculpt & Retopo'],
-    youtube: ''
+    youtube: 'https://youtu.be/zrlTwk98pmY'
   },
   {
     id: 'bake-normal-and-ao-maps',
@@ -272,7 +272,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Optionally boolean-merge onto a base plate or export directly'
     ],
     tools: ['3D Text', 'Material & Texture'],
-    youtube: ''
+    youtube: 'https://youtu.be/xXRcBuHwxeI'
   },
   {
     id: 'generate-heightmap-terrain',

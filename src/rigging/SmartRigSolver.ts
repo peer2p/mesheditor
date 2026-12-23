@@ -171,7 +171,8 @@ export function analyzeMeshContour(targets: Mesh[]): ContourAnalysis {
     });
   }
 
-  const centerBand = Math.max(0.035 * width, 0.02);
+  // Scale center band by min(width, height) so wide T-pose arm spans do not swallow the thigh gap
+  const centerBand = Math.max(Math.min(0.022 * height, 0.022 * width), 0.015);
   const numPts = Math.floor(worldPoints.length / 3);
   for (let i = 0; i < numPts; i++) {
     const x = worldPoints[i * 3];
@@ -442,30 +443,90 @@ export function buildContourFittedBipedSpecs(
 /**
  * Infers semantic rigid-part binding for common character accessories/details
  * (eyes, hats, caps, hair, mustaches, emblems, buttons) when no explicit AI rule is given.
+ * Spatially verifies that the mesh actually sits near the candidate bone so limb parts
+ * (e.g. "Shoulder_cap", "Knee_cap", "Captain_badge", "Chess_rook_emblem") are never
+ * mistakenly pinned to the Head or Chest bone.
  */
 export function inferHeuristicPartRule(
   mesh: Mesh,
   specs: BoneNodeSpec[]
 ): SemanticPartRule | null {
   const name = (mesh.name || '').toLowerCase();
-  const findBone = (pattern: RegExp): string | null => {
-    const found = specs.find((s) => pattern.test(s.name.toLowerCase()));
-    return found ? found.name : null;
+  const findBoneSpec = (pattern: RegExp): BoneNodeSpec | null => {
+    return specs.find((s) => pattern.test(s.name.toLowerCase())) || null;
   };
 
+  mesh.computeWorldMatrix(true);
+  mesh.refreshBoundingInfo();
+  const center = mesh.getBoundingInfo().boundingBox.centerWorld;
+  const hasCenter =
+    Number.isFinite(center.x) && Number.isFinite(center.y) && Number.isFinite(center.z);
+
+  const minDeformingBoneDist = (): number => {
+    if (!hasCenter) return Infinity;
+    let best = Infinity;
+    for (const s of specs) {
+      if (/^root$/i.test(s.name) && specs.length > 5) continue;
+      const d = distancePointToSegment(center, s.headWorldPos, s.tailWorldPos);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  const isLimbOrTorsoPartName =
+    /(^|[^a-z])(shoulder|knee|elbow|toe|boot|cleat|arm|leg|wrist|ankle|shin|armband|sleeve|glove|hand|foot|shorts|chest|torso|pelvis|hip|cuff|guard|pad)([^a-z]|$)/i.test(
+      name
+    );
+
   // Rigid head accessories & facial features
-  if (/(^|[^a-z])(eye|eyes|pupil|iris|cap|hat|helmet|crown|emblem|hair|mustache|moustache|beard|eyebrow|glasses|visor|ear|horn|nose|teeth|tongue)([^a-z]|$)/i.test(name)) {
-    const headBone = findBone(/^head$/);
-    if (headBone) {
-      return { meshName: mesh.name, bone: headBone, rigid: true };
+  if (
+    !isLimbOrTorsoPartName &&
+    /(^|[^a-z])(eye|eyes|pupil|iris|cap|hat|helmet|crown|hair|mustache|moustache|beard|eyebrow|glasses|visor|ear|horn|nose|teeth|tongue)([^a-z]|$)/i.test(
+      name
+    )
+  ) {
+    const headSpec = findBoneSpec(/^head$/);
+    if (headSpec) {
+      if (!hasCenter) {
+        return { meshName: mesh.name, bone: headSpec.name, rigid: true };
+      }
+      const headLen = Math.max(0.12, Vector3.Distance(headSpec.headWorldPos, headSpec.tailWorldPos));
+      const distHead = distancePointToSegment(center, headSpec.headWorldPos, headSpec.tailWorldPos);
+      const minDist = minDeformingBoneDist();
+      const nearHeadY = center.y >= headSpec.headWorldPos.y - Math.max(headLen * 0.45, 0.08);
+      if (nearHeadY && distHead <= Math.max(minDist * 1.45, 0.06)) {
+        return { meshName: mesh.name, bone: headSpec.name, rigid: true };
+      }
     }
   }
 
-  // Small torso buttons/badges/buckles
-  if (/(^|[^a-z])(button|buttons|badge|buckle|medallion|brooch)([^a-z]|$)/i.test(name)) {
-    const chestBone = findBone(/^chest$/) || findBone(/^spine$/);
-    if (chestBone) {
-      return { meshName: mesh.name, bone: chestBone, rigid: true };
+  // Rigid emblems, buttons, badges, buckles — pick the spatially closest trunk/head bone
+  // ONLY if the mesh actually sits on the head or torso (never pin sleeve/armband badges to Chest!)
+  if (/(^|[^a-z])(button|buttons|badge|buckle|medallion|brooch|emblem)([^a-z]|$)/i.test(name)) {
+    const candidates = [
+      findBoneSpec(/^head$/),
+      findBoneSpec(/^chest$/),
+      findBoneSpec(/^spine$/),
+    ].filter((s): s is BoneNodeSpec => s !== null);
+
+    if (candidates.length > 0) {
+      if (!hasCenter) {
+        const fallback = findBoneSpec(/^chest$/) || findBoneSpec(/^spine$/) || candidates[0];
+        return { meshName: mesh.name, bone: fallback.name, rigid: true };
+      }
+      const minDist = minDeformingBoneDist();
+      let bestSpec: BoneNodeSpec | null = null;
+      let bestDist = Infinity;
+      for (const c of candidates) {
+        const d = distancePointToSegment(center, c.headWorldPos, c.tailWorldPos);
+        if (d < bestDist) {
+          bestDist = d;
+          bestSpec = c;
+        }
+      }
+      if (bestSpec && bestDist <= Math.max(minDist * 1.35, 0.05)) {
+        return { meshName: mesh.name, bone: bestSpec.name, rigid: true };
+      }
     }
   }
 
@@ -525,13 +586,15 @@ export function computeGeodesicSkinWeights(
     skelCenterX = rootSpec.headWorldPos.x;
   }
 
-  // Precompute bone metadata (side, length, radius scale)
+  // Precompute bone metadata (actual world X side sign, length) so side gating works
+  // identically for Auto-Rig (+X=_L), Mixamo (-X=Left), and Blender (.L/.R) conventions
   const boneMeta = specs.map((seg) => {
-    const isLeft = /(_l|left)$/i.test(seg.name);
-    const isRight = /(_r|right)$/i.test(seg.name);
     const isRootHelper = /^root$/i.test(seg.name);
     const len = Vector3.Distance(seg.headWorldPos, seg.tailWorldPos);
-    return { isLeft, isRight, isRootHelper, len };
+    const midX = (seg.headWorldPos.x + seg.tailWorldPos.x) * 0.5;
+    const dxBone = midX - skelCenterX;
+    const sideSign = dxBone > 0.02 ? 1 : dxBone < -0.02 ? -1 : 0;
+    return { sideSign, isRootHelper, len };
   });
 
   // 2. Transform vertices to world space & compute sharp seeded weights (with side gating)
@@ -566,10 +629,10 @@ export function computeGeodesicSkinWeights(
 
       let dist = distancePointToSegment(vWorld, specs[b].headWorldPos, specs[b].tailWorldPos);
 
-      // Strong side gating so Left limbs never pull Right limb vertices across the center gap
-      if (meta.isLeft && dxFromCenter < -0.015) {
+      // Strong side gating so +X limb bones never pull -X limb vertices across the center gap (and vice versa)
+      if (meta.sideSign > 0 && dxFromCenter < -0.015) {
         dist += Math.abs(dxFromCenter) * 4.5 + 0.15;
-      } else if (meta.isRight && dxFromCenter > 0.015) {
+      } else if (meta.sideSign < 0 && dxFromCenter > 0.015) {
         dist += Math.abs(dxFromCenter) * 4.5 + 0.15;
       }
 

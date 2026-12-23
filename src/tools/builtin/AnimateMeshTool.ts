@@ -202,7 +202,7 @@ export class CharacterAnimateTool extends AbstractTool {
       },
       armSpace: {
         type: 'number',
-        description: 'Arm abduction angle offset in degrees (-30 to 45, default 0).',
+        description: 'Arm abduction angle offset in degrees (-90 to 90, default 0).',
       },
       posture: {
         type: 'number',
@@ -237,7 +237,7 @@ export class CharacterAnimateTool extends AbstractTool {
     if (typeof args.intensity === 'number')
       svc.params.intensity = Math.max(0.2, Math.min(1.8, args.intensity));
     if (typeof args.armSpace === 'number')
-      svc.params.armSpace = Math.max(-30, Math.min(45, args.armSpace));
+      svc.params.armSpace = Math.max(-90, Math.min(90, args.armSpace));
     if (typeof args.posture === 'number')
       svc.params.posture = Math.max(-25, Math.min(35, args.posture));
     if (typeof args.mirror === 'boolean') svc.params.mirror = args.mirror;

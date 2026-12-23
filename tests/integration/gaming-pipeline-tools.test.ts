@@ -508,14 +508,22 @@ describe('Gaming Pipeline Tools: Non-Destructive CSG Bevel, Retopo Shrinkwrap/Qu
       service.importedMeshes.push(p1, p2);
       service.selectMesh(p1);
 
+      p1.computeWorldMatrix(true);
+      p1.refreshBoundingInfo();
+      const origP1Center = p1.getBoundingInfo().boundingBox.centerWorld.clone();
+      const origP1MinY = p1.getBoundingInfo().boundingBox.minimumWorld.y;
       const origP1Pos = p1.position.clone();
       const skel = service.weightPaintController.createAutoRig(p1, 'humanoid');
       expect(skel).toBeDefined();
       expect(p1.skeleton).toBe(skel);
       expect(p2.skeleton).toBe(skel);
 
-      // Verify mesh did not jump
-      expect(p1.position.equalsWithEpsilon(origP1Pos, 0.001)).toBe(true);
+      // Verify mesh world bounds did not jump while local transform was baked into skeleton bind space
+      p1.computeWorldMatrix(true);
+      p1.refreshBoundingInfo();
+      expect(p1.getBoundingInfo().boundingBox.centerWorld.equalsWithEpsilon(origP1Center, 0.001)).toBe(true);
+      expect(p1.getBoundingInfo().boundingBox.minimumWorld.y).toBeCloseTo(origP1MinY, 3);
+      expect(p1.position.equalsWithEpsilon(Vector3.Zero(), 0.001)).toBe(true);
 
       // Verify bone overlay is within world bounds
       service.weightPaintController.refreshBoneOverlay(p1);
@@ -523,6 +531,11 @@ describe('Gaming Pipeline Tools: Non-Destructive CSG Bevel, Retopo Shrinkwrap/Qu
       expect(marker).toBeDefined();
       expect(marker!.position.y).toBeGreaterThanOrEqual(0.0);
       expect(marker!.position.y).toBeLessThanOrEqual(1.0);
+
+      // Undo restores pre-bake local transform cleanly
+      service.undo();
+      expect(p1.skeleton).toBeNull();
+      expect(p1.position.equalsWithEpsilon(origP1Pos, 0.001)).toBe(true);
     });
   });
 });

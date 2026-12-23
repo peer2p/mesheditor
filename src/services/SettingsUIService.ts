@@ -2,8 +2,8 @@ import {
   AI_ENDPOINT_PRESETS,
   AI_PROTOCOL_INFO,
   DEFAULT_AI_AGENT_CONFIG,
-  DEFAULT_ANTHROPIC_MAX_TOKENS,
   DEFAULT_AZURE_API_VERSION,
+  DEFAULT_MAX_OUTPUT_TOKENS,
   DEFAULT_OLLAMA_NUM_CTX,
   findMatchingPreset,
   NEURAL_3D_PROTOCOL_DEFAULTS,
@@ -996,11 +996,10 @@ export class SettingsUIService {
     const apiKeyReqBadge = this.app.getElement<HTMLElement>('aiApiKeyRequirementBadge');
     const protocolOptionsContainer = this.app.getElement<HTMLElement>('aiProtocolOptionsContainer');
     const anthropicCachingCheck = this.app.getElement<HTMLInputElement>('aiAnthropicCachingCheck');
-    const anthropicMaxTokensInput = this.app.getElement<HTMLInputElement>('aiAnthropicMaxTokensInput');
+    const maxTokensInput = this.app.getElement<HTMLInputElement>('aiMaxTokensInput');
     const ollamaNumCtxSelect = this.app.getElement<HTMLSelectElement>('aiOllamaNumCtxSelect');
     const azureApiVersionInput = this.app.getElement<HTMLInputElement>('aiAzureApiVersionInput');
     const reasoningEffortSelect = this.app.getElement<HTMLSelectElement>('aiReasoningEffortSelect');
-    const responsesMaxTokensInput = this.app.getElement<HTMLInputElement>('aiResponsesMaxTokensInput');
     const sendTemperatureCheck = this.app.getElement<HTMLInputElement>('aiSendTemperatureCheck');
     const temperatureInput = this.app.getElement<HTMLInputElement>('aiTemperatureInput');
     const inputTokenPriceInput = this.app.getElement<HTMLInputElement>('aiInputTokenPriceInput');
@@ -1157,12 +1156,7 @@ export class SettingsUIService {
         (isCustomVisible ? modelInput?.value.trim() : modelSelect?.value.trim()) ||
         modelInput?.value.trim() ||
         '';
-      const maxTokensRaw =
-        protocol === 'anthropic'
-          ? Number(anthropicMaxTokensInput?.value)
-          : protocol === 'openai_responses'
-            ? Number(responsesMaxTokensInput?.value)
-            : NaN;
+      const maxTokensRaw = maxTokensInput ? Number(maxTokensInput.value) : NaN;
       const tempRaw = temperatureInput ? Number(temperatureInput.value) : NaN;
       return {
         protocol,
@@ -1173,7 +1167,10 @@ export class SettingsUIService {
         temperature:
           Number.isFinite(tempRaw) ? Math.max(0, Math.min(2, tempRaw)) : undefined,
         promptCaching: anthropicCachingCheck ? !!anthropicCachingCheck.checked : undefined,
-        maxTokens: Number.isFinite(maxTokensRaw) && maxTokensRaw > 0 ? maxTokensRaw : undefined,
+        maxTokens:
+          Number.isFinite(maxTokensRaw) && maxTokensRaw > 0
+            ? Math.max(256, Math.min(128000, Math.round(maxTokensRaw)))
+            : undefined,
         ollamaNumCtx: ollamaNumCtxSelect ? Number(ollamaNumCtxSelect.value) || DEFAULT_OLLAMA_NUM_CTX : undefined,
         azureApiVersion: azureApiVersionInput ? azureApiVersionInput.value.trim() : undefined,
         reasoningEffort: (reasoningEffortSelect?.value || '') as AIAgentReasoningEffort,
@@ -1252,8 +1249,8 @@ export class SettingsUIService {
       if (anthropicCachingCheck) {
         anthropicCachingCheck.checked = cfg.promptCaching !== false;
       }
-      if (anthropicMaxTokensInput) {
-        anthropicMaxTokensInput.value = String(cfg.maxTokens || DEFAULT_ANTHROPIC_MAX_TOKENS);
+      if (maxTokensInput) {
+        maxTokensInput.value = String(cfg.maxTokens || DEFAULT_MAX_OUTPUT_TOKENS);
       }
       if (ollamaNumCtxSelect) {
         const ctxVal = String(cfg.ollamaNumCtx || DEFAULT_OLLAMA_NUM_CTX);
@@ -1270,12 +1267,6 @@ export class SettingsUIService {
       }
       if (reasoningEffortSelect) {
         reasoningEffortSelect.value = cfg.reasoningEffort || '';
-      }
-      if (responsesMaxTokensInput) {
-        responsesMaxTokensInput.value =
-          protocol === 'openai_responses' && cfg.maxTokens && cfg.maxTokens !== DEFAULT_ANTHROPIC_MAX_TOKENS
-            ? String(cfg.maxTokens)
-            : '';
       }
     };
 
@@ -1388,9 +1379,12 @@ export class SettingsUIService {
       this.app.service.aiAgent.saveConfig({ promptCaching: !!anthropicCachingCheck.checked });
     });
 
-    anthropicMaxTokensInput?.addEventListener('change', () => {
-      const parsed = Math.max(256, Math.min(64000, Number(anthropicMaxTokensInput.value) || DEFAULT_ANTHROPIC_MAX_TOKENS));
-      anthropicMaxTokensInput.value = String(parsed);
+    maxTokensInput?.addEventListener('change', () => {
+      const parsed = Math.max(
+        256,
+        Math.min(128000, Math.round(Number(maxTokensInput.value) || DEFAULT_MAX_OUTPUT_TOKENS))
+      );
+      maxTokensInput.value = String(parsed);
       this.app.service.aiAgent.saveConfig({ maxTokens: parsed });
     });
 
@@ -1410,17 +1404,6 @@ export class SettingsUIService {
       this.app.service.aiAgent.saveConfig({
         reasoningEffort: (reasoningEffortSelect.value || '') as AIAgentReasoningEffort,
       });
-    });
-
-    responsesMaxTokensInput?.addEventListener('change', () => {
-      const raw = responsesMaxTokensInput.value.trim();
-      if (!raw) {
-        this.app.service.aiAgent.saveConfig({ maxTokens: undefined });
-      } else {
-        const parsed = Math.max(256, Math.min(64000, Number(raw) || DEFAULT_ANTHROPIC_MAX_TOKENS));
-        responsesMaxTokensInput.value = String(parsed);
-        this.app.service.aiAgent.saveConfig({ maxTokens: parsed });
-      }
     });
 
     sendTemperatureCheck?.addEventListener('change', () => {

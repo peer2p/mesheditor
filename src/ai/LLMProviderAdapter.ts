@@ -14,7 +14,8 @@ export interface AIProtocolInfo {
 }
 
 export const DEFAULT_AZURE_API_VERSION = '2024-10-21';
-export const DEFAULT_ANTHROPIC_MAX_TOKENS = 8192;
+export const DEFAULT_MAX_OUTPUT_TOKENS = 16384;
+export const DEFAULT_ANTHROPIC_MAX_TOKENS = DEFAULT_MAX_OUTPUT_TOKENS;
 export const DEFAULT_OLLAMA_NUM_CTX = 32768;
 
 export const AI_PROTOCOL_INFO: Record<AIAgentProtocol, AIProtocolInfo> = {
@@ -924,6 +925,36 @@ export function modelRejectsCustomTemperature(model: string): boolean {
 }
 
 /**
+ * Returns true for OpenAI Chat Completions model families that expect
+ * `max_completion_tokens` instead of legacy `max_tokens`.
+ */
+export function modelUsesMaxCompletionTokens(model: string): boolean {
+  const normalized = (model || '').trim().toLowerCase().replace(/^openai\//, '');
+  if (!normalized) return false;
+  if (/^o[134](?:$|[-._:])/.test(normalized)) return true;
+  if (/^gpt-5(?:$|[-._:])/.test(normalized)) return true;
+  return false;
+}
+
+/**
+ * Resolves the effective Max Output Tokens setting from config or explicit override,
+ * falling back to DEFAULT_MAX_OUTPUT_TOKENS (16384).
+ */
+export function resolveMaxOutputTokens(
+  cfg: Partial<AIAgentEndpointConfig>,
+  override?: number
+): number {
+  if (typeof override === 'number' && Number.isFinite(override) && override > 0) {
+    return Math.max(1, Math.round(override));
+  }
+  const configured = Number(cfg.maxTokens);
+  if (Number.isFinite(configured) && configured > 0) {
+    return Math.max(1, Math.round(configured));
+  }
+  return DEFAULT_MAX_OUTPUT_TOKENS;
+}
+
+/**
  * Converts OpenAI-style chat messages + tools into Anthropic Messages API payload.
  */
 export function buildAnthropicPayload(
@@ -1029,7 +1060,7 @@ export function buildAnthropicPayload(
   }
 
   const useCache = cfg.promptCaching !== false && !options?.disableCacheControl;
-  const maxTokens = options?.maxTokensOverride || Math.max(1, Number(cfg.maxTokens) || DEFAULT_ANTHROPIC_MAX_TOKENS);
+  const maxTokens = resolveMaxOutputTokens(cfg, options?.maxTokensOverride);
   const body: Record<string, any> = {
     model: activeModel,
     max_tokens: maxTokens,
@@ -1076,7 +1107,7 @@ export function buildGeminiNativePayload(
   messages: any[],
   openAITools: any[],
   includeTools: boolean,
-  options?: { maxOutputTokensOverride?: number; omitTemperature?: boolean }
+  options?: { maxOutputTokensOverride?: number; omitTemperature?: boolean; omitMaxTokens?: boolean }
 ): Record<string, any> {
   const systemParts: string[] = [];
   const rawContents: Array<{ role: 'user' | 'model'; parts: any[] }> = [];
@@ -1210,9 +1241,8 @@ export function buildGeminiNativePayload(
   ) {
     generationConfig.temperature = cfg.temperature;
   }
-  const maxOut = options?.maxOutputTokensOverride || (cfg.maxTokens ? Number(cfg.maxTokens) : undefined);
-  if (maxOut && Number.isFinite(maxOut) && maxOut > 0) {
-    generationConfig.maxOutputTokens = maxOut;
+  if (!options?.omitMaxTokens) {
+    generationConfig.maxOutputTokens = resolveMaxOutputTokens(cfg, options?.maxOutputTokensOverride);
   }
   if (Object.keys(generationConfig).length > 0) {
     body.generationConfig = generationConfig;
@@ -1249,7 +1279,7 @@ export function buildOpenAIResponsesPayload(
   openAITools: any[],
   includeTools: boolean,
   activeModel: string,
-  options?: { maxOutputTokensOverride?: number; omitTemperature?: boolean }
+  options?: { maxOutputTokensOverride?: number; omitTemperature?: boolean; omitMaxTokens?: boolean }
 ): Record<string, any> {
   const systemParts: string[] = [];
   const inputItems: any[] = [];
@@ -1339,9 +1369,8 @@ export function buildOpenAIResponsesPayload(
     body.temperature = cfg.temperature;
   }
 
-  const maxOut = options?.maxOutputTokensOverride || (cfg.maxTokens ? Number(cfg.maxTokens) : undefined);
-  if (maxOut && Number.isFinite(maxOut) && maxOut > 0) {
-    body.max_output_tokens = maxOut;
+  if (!options?.omitMaxTokens) {
+    body.max_output_tokens = resolveMaxOutputTokens(cfg, options?.maxOutputTokensOverride);
   }
 
   if (includeTools && Array.isArray(openAITools) && openAITools.length > 0) {
@@ -1368,7 +1397,7 @@ export function buildOllamaNativePayload(
   openAITools: any[],
   includeTools: boolean,
   activeModel: string,
-  options?: { numPredictOverride?: number; omitTemperature?: boolean }
+  options?: { numPredictOverride?: number; omitTemperature?: boolean; omitMaxTokens?: boolean }
 ): Record<string, any> {
   const ollamaMessages: any[] = [];
 
@@ -1443,8 +1472,8 @@ export function buildOllamaNativePayload(
   if (!options?.omitTemperature && cfg.sendTemperature !== false) {
     ollamaOptions.temperature = cfg.temperature ?? 0.2;
   }
-  if (options?.numPredictOverride) {
-    ollamaOptions.num_predict = options.numPredictOverride;
+  if (!options?.omitMaxTokens) {
+    ollamaOptions.num_predict = resolveMaxOutputTokens(cfg, options?.numPredictOverride);
   }
 
   const body: Record<string, any> = {
@@ -1470,7 +1499,12 @@ export function buildProtocolChatPayload(
   openAITools: any[],
   includeTools: boolean,
   activeModel: string,
-  options?: { disableCacheControl?: boolean; omitTemperature?: boolean }
+  options?: {
+    disableCacheControl?: boolean;
+    omitTemperature?: boolean;
+    omitMaxTokens?: boolean;
+    useMaxCompletionTokens?: boolean;
+  }
 ): Record<string, any> {
   const protocol = resolveProtocol(cfg);
 
@@ -1490,6 +1524,14 @@ export function buildProtocolChatPayload(
         model: activeModel,
         messages,
       };
+      if (!options?.omitMaxTokens) {
+        const maxTokens = resolveMaxOutputTokens(cfg);
+        if (options?.useMaxCompletionTokens || modelUsesMaxCompletionTokens(activeModel)) {
+          body.max_completion_tokens = maxTokens;
+        } else {
+          body.max_tokens = maxTokens;
+        }
+      }
       if (
         !options?.omitTemperature &&
         cfg.sendTemperature !== false &&
@@ -1693,11 +1735,14 @@ export function normalizeProtocolResponse(
       const blocks: any[] = Array.isArray(data.content) ? data.content : [];
       const textParts: string[] = [];
       const toolCalls: any[] = [];
+      let hadThinkingBlock = false;
 
       for (let i = 0; i < blocks.length; i++) {
         const block = blocks[i];
         if (!block) continue;
-        if (block.type === 'text' && typeof block.text === 'string') {
+        if (block.type === 'thinking') {
+          hadThinkingBlock = true;
+        } else if (block.type === 'text' && typeof block.text === 'string') {
           textParts.push(block.text);
         } else if (block.type === 'tool_use') {
           toolCalls.push({
@@ -1711,6 +1756,7 @@ export function normalizeProtocolResponse(
         }
       }
 
+      const anthropicContent = textParts.join('\n');
       return {
         id: data.id,
         model: data.model || fallbackModel,
@@ -1719,10 +1765,18 @@ export function normalizeProtocolResponse(
             index: 0,
             message: {
               role: 'assistant',
-              content: textParts.join('\n'),
+              content: anthropicContent,
               ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+              ...(hadThinkingBlock && !anthropicContent.trim() && toolCalls.length === 0
+                ? { _hadReasoningOnly: true }
+                : {}),
             },
-            finish_reason: data.stop_reason === 'tool_use' ? 'tool_calls' : 'stop',
+            finish_reason:
+              data.stop_reason === 'tool_use'
+                ? 'tool_calls'
+                : data.stop_reason === 'max_tokens'
+                  ? 'length'
+                  : 'stop',
           },
         ],
         usage: data.usage,
@@ -1735,10 +1789,14 @@ export function normalizeProtocolResponse(
       const parts: any[] = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
       const textParts: string[] = [];
       const toolCalls: any[] = [];
+      let hadThoughtPart = false;
 
       for (let i = 0; i < parts.length; i++) {
         const part = parts[i];
         if (!part) continue;
+        if (part.thought) {
+          hadThoughtPart = true;
+        }
         if (typeof part.text === 'string' && !part.thought) {
           textParts.push(part.text);
         }
@@ -1758,6 +1816,7 @@ export function normalizeProtocolResponse(
         }
       }
 
+      const geminiContent = textParts.join('\n');
       return {
         model: data.modelVersion || fallbackModel,
         choices: [
@@ -1765,10 +1824,18 @@ export function normalizeProtocolResponse(
             index: 0,
             message: {
               role: 'assistant',
-              content: textParts.join('\n'),
+              content: geminiContent,
               ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+              ...(hadThoughtPart && !geminiContent.trim() && toolCalls.length === 0
+                ? { _hadReasoningOnly: true }
+                : {}),
             },
-            finish_reason: toolCalls.length > 0 ? 'tool_calls' : 'stop',
+            finish_reason:
+              candidate?.finishReason === 'MAX_TOKENS'
+                ? 'length'
+                : toolCalls.length > 0
+                  ? 'tool_calls'
+                  : 'stop',
           },
         ],
         usage: data.usageMetadata,
@@ -1809,6 +1876,11 @@ export function normalizeProtocolResponse(
         textParts.push(data.output_text);
       }
 
+      const responsesTruncated =
+        data.status === 'incomplete' &&
+        (data.incomplete_details?.reason === 'max_output_tokens' ||
+          data.incomplete_details?.reason === 'length');
+
       return {
         id: data.id,
         model: data.model || fallbackModel,
@@ -1820,7 +1892,11 @@ export function normalizeProtocolResponse(
               content: textParts.join('\n'),
               ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
             },
-            finish_reason: toolCalls.length > 0 ? 'tool_calls' : 'stop',
+            finish_reason: responsesTruncated
+              ? 'length'
+              : toolCalls.length > 0
+                ? 'tool_calls'
+                : 'stop',
           },
         ],
         usage: data.usage,
@@ -1855,7 +1931,12 @@ export function normalizeProtocolResponse(
               content: typeof msg.content === 'string' ? msg.content : '',
               ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
             },
-            finish_reason: toolCalls.length > 0 ? 'tool_calls' : 'stop',
+            finish_reason:
+              data.done_reason === 'length'
+                ? 'length'
+                : toolCalls.length > 0
+                  ? 'tool_calls'
+                  : 'stop',
           },
         ],
         ...(tokenUsage ? { tokenUsage } : {}),

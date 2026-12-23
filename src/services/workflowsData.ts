@@ -79,7 +79,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "Transform Gizmos",
       "Actions → Merge Meshes"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/mTSdQSWnGXU"
   },
   {
     "id": "fix-pivot-scale-orientation",
@@ -112,7 +112,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
     "tools": [
       "Facet & Vertex Editor"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/ccRAY3ZFfoE"
   },
   {
     "id": "inspect-and-preview-scene",
@@ -147,7 +147,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "Actions → Optimize Model",
       "File → Export"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/ERM2Xw16Kts"
   },
   {
     "id": "convert-3d-formats",
@@ -164,7 +164,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "File → Open 3D Model",
       "File → Export"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/_pW24brfvq8"
   },
   {
     "id": "decimate-and-create-lods",
@@ -181,7 +181,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "Actions → Optimize Model",
       "Figure Sculpt & Retopo"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/zrlTwk98pmY"
   },
   {
     "id": "bake-normal-and-ao-maps",
@@ -217,7 +217,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "Transform Gizmos",
       "Material & Texture"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/ZPav_XdDiZg"
   },
   {
     "id": "boolean-hard-surface-csg",
@@ -234,7 +234,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "Create Mesh",
       "Constructive Solid Geometry"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/QE9ozbJYjSo"
   },
   {
     "id": "organic-sculpting",
@@ -319,7 +319,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "3D Text",
       "Material & Texture"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/xXRcBuHwxeI"
   },
   {
     "id": "generate-heightmap-terrain",
@@ -454,6 +454,24 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
     "youtube": "https://www.youtube.com/watch?v=hiJO4Mv1r-A"
   },
   {
+    "id": "ai-rigged-character-and-animation",
+    "category": "Rigging & Animation",
+    "title": "Create & Animate a Rigged Character with AI",
+    "summary": "Generate a rigged 3D character with AI, verify skin weights, apply CC0 presets, and add custom AI-generated animations.",
+    "steps": [
+      "Open AI Mesh Agent and prompt a rigged 3D character (e.g., stylized football player)",
+      "Open Rigging & Weight Paint to inspect the skeleton and verify skin weight heatmaps",
+      "Open Character Animation and apply bundled CC0 motion presets (Idle, Walk, Run, Action)",
+      "Describe a custom motion in the AI Motion Generator to add an AI-generated clip to the character"
+    ],
+    "tools": [
+      "AI Mesh Agent",
+      "Rigging & Weight Paint",
+      "Character Animation"
+    ],
+    "youtube": "https://youtu.be/U5tv_YZKcRE"
+  },
+  {
     "id": "rig-static-character",
     "category": "Rigging & Animation",
     "title": "Rig a Static 3D Character for Animation",
@@ -485,7 +503,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "Animation Player",
       "File → Export"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/BUrafV482QQ"
   },
   {
     "id": "retarget-mixamo-bvh",

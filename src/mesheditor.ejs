@@ -1452,7 +1452,7 @@
                     </div>
                   </div>
 
-                  <!-- Temperature Controls -->
+                  <!-- Temperature & Max Output Tokens Controls -->
                   <div class="settings-ai-grid">
                     <div class="ai-form-group">
                       <label class="ai-inline-check-label" for="aiSendTemperatureCheck">
@@ -1474,6 +1474,20 @@
                       />
                       <span class="ai-field-hint">Range 0.0 (deterministic) to 2.0 (creative). Default: 0.2.</span>
                     </div>
+                  </div>
+
+                  <div class="ai-form-group">
+                    <label for="aiMaxTokensInput">Max Output Tokens</label>
+                    <input
+                      type="number"
+                      id="aiMaxTokensInput"
+                      class="ai-input"
+                      min="256"
+                      max="128000"
+                      step="256"
+                      value="16384"
+                    />
+                    <span class="ai-field-hint">Upper output token limit mapped automatically per provider (<code>max_tokens</code>, <code>max_completion_tokens</code>, <code>max_output_tokens</code>, <code>maxOutputTokens</code>, or <code>num_predict</code>). Default: 16384.</span>
                   </div>
 
                   <!-- Optional Token Cost Estimation -->
@@ -1511,27 +1525,12 @@
                   <div id="aiProtocolOptionsContainer" class="ai-protocol-options-box" style="display: none;">
                     <!-- Anthropic Options -->
                     <div id="aiProtocolOpts_anthropic" class="ai-protocol-opts-group" style="display: none;">
-                      <div class="settings-ai-grid">
-                        <div class="ai-form-group">
-                          <label class="ai-inline-check-label" for="aiAnthropicCachingCheck">
-                            <input type="checkbox" id="aiAnthropicCachingCheck" checked />
-                            <span>Enable Prompt Caching</span>
-                          </label>
-                          <span class="ai-field-hint">Caches system prompt &amp; 40+ tool schemas to cut latency and token costs.</span>
-                        </div>
-                        <div class="ai-form-group">
-                          <label for="aiAnthropicMaxTokensInput">Max Output Tokens</label>
-                          <input
-                            type="number"
-                            id="aiAnthropicMaxTokensInput"
-                            class="ai-input"
-                            min="256"
-                            max="64000"
-                            step="256"
-                            value="8192"
-                          />
-                          <span class="ai-field-hint">Required by Anthropic Messages API (default: 8192).</span>
-                        </div>
+                      <div class="ai-form-group">
+                        <label class="ai-inline-check-label" for="aiAnthropicCachingCheck">
+                          <input type="checkbox" id="aiAnthropicCachingCheck" checked />
+                          <span>Enable Prompt Caching</span>
+                        </label>
+                        <span class="ai-field-hint">Caches system prompt &amp; 40+ tool schemas to cut latency and token costs.</span>
                       </div>
                     </div>
 
@@ -1568,30 +1567,15 @@
 
                     <!-- OpenAI Responses API Options -->
                     <div id="aiProtocolOpts_openai_responses" class="ai-protocol-opts-group" style="display: none;">
-                      <div class="settings-ai-grid">
-                        <div class="ai-form-group">
-                          <label for="aiReasoningEffortSelect">Reasoning Effort</label>
-                          <select id="aiReasoningEffortSelect" class="ai-select tool-select">
-                            <option value="">Auto (Model Default)</option>
-                            <option value="low">Low (Fastest)</option>
-                            <option value="medium">Medium (Balanced)</option>
-                            <option value="high">High (Deep Spatial Reasoning)</option>
-                          </select>
-                          <span class="ai-field-hint">Used by OpenAI reasoning models (o3, o4-mini, GPT-5).</span>
-                        </div>
-                        <div class="ai-form-group">
-                          <label for="aiResponsesMaxTokensInput">Max Output Tokens (Optional)</label>
-                          <input
-                            type="number"
-                            id="aiResponsesMaxTokensInput"
-                            class="ai-input"
-                            min="256"
-                            max="64000"
-                            step="256"
-                            placeholder="Default"
-                          />
-                          <span class="ai-field-hint">Optional upper limit for <code>max_output_tokens</code>.</span>
-                        </div>
+                      <div class="ai-form-group">
+                        <label for="aiReasoningEffortSelect">Reasoning Effort</label>
+                        <select id="aiReasoningEffortSelect" class="ai-select tool-select">
+                          <option value="">Auto (Model Default)</option>
+                          <option value="low">Low (Fastest)</option>
+                          <option value="medium">Medium (Balanced)</option>
+                          <option value="high">High (Deep Spatial Reasoning)</option>
+                        </select>
+                        <span class="ai-field-hint">Used by OpenAI reasoning models (o3, o4-mini, GPT-5).</span>
                       </div>
                     </div>
                   </div>

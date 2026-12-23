@@ -1,4 +1,5 @@
 import { Color3, PBRMaterial, Texture, Vector2 } from '@babylonjs/core';
+import { parseColorToHex } from './builtin/babylonScriptValidation';
 
 export type ProceduralTextureType =
   | 'wood'
@@ -196,19 +197,8 @@ export function clampPbrColor3(color: Color3, isMetallic = false): Color3 {
   );
 }
 
-export function normalizeHexString(hex: string, fallback = '#888888'): string {
-  const raw = (hex || fallback).trim();
-  let clean = raw.startsWith('#') ? raw.slice(1) : raw;
-  if (clean.length === 3) {
-    clean = clean
-      .split('')
-      .map((c) => c + c)
-      .join('');
-  }
-  if (!/^[0-9a-fA-F]{6}$/.test(clean)) {
-    return fallback;
-  }
-  return `#${clean.toLowerCase()}`;
+export function normalizeHexString(hex: any, fallback = '#888888'): string {
+  return parseColorToHex(hex, fallback).hex;
 }
 
 export function hexToRgb(hex: string): [number, number, number] {

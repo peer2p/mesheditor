@@ -27,6 +27,11 @@ import {
 } from '../../geometry/organicGeometry';
 import { createRoundedBoxMesh } from '../../geometry/roundedBox';
 import { ToolExecutionContext } from '../ToolExecutionContext';
+import {
+  ScriptWarningFn,
+  validateOptions,
+  weldNormalPair,
+} from './babylonScriptValidation';
 
 function seededRand(seed: number): () => number {
   let s = (Math.floor(seed) || 1337) >>> 0;
@@ -233,10 +238,252 @@ function superellipseUnit(angle: number, squareness: number): [number, number] {
   ];
 }
 
+export interface ScriptGeometryHelperOptions {
+  warn?: ScriptWarningFn;
+  registerPendingMeshes?: () => Mesh[];
+}
+
+const BEVELED_BOX_KEYS = ['width', 'height', 'depth', 'size', 'radius', 'segments', 'material', 'position'] as const;
+const BEVELED_BOX_ALIASES: Readonly<Record<string, string>> = {
+  bevel: 'radius',
+  bevelRadius: 'radius',
+  bevelWidth: 'radius',
+  cornerRadius: 'radius',
+  fillet: 'radius',
+  bevelSegments: 'segments',
+  w: 'width',
+  h: 'height',
+  d: 'depth',
+};
+
+const BEVEL_MESH_KEYS = ['width', 'segments', 'angleThresholdDeg'] as const;
+const BEVEL_MESH_ALIASES: Readonly<Record<string, string>> = {
+  radius: 'width',
+  bevelWidth: 'width',
+  amount: 'width',
+  bevelSegments: 'segments',
+  angle: 'angleThresholdDeg',
+};
+
+const PLACE_RELATIVE_KEYS = ['side', 'gap', 'alignX', 'alignY', 'alignZ', 'offset'] as const;
+const PLACE_RELATIVE_ALIASES: Readonly<Record<string, string>> = {
+  margin: 'gap',
+};
+
+const EXTRUDE_2D_KEYS = ['holes', 'plane', 'center', 'y', 'bevel', 'material', 'position'] as const;
+const EXTRUDE_2D_ALIASES: Readonly<Record<string, string>> = {
+  bevelWidth: 'bevel',
+  bevelSize: 'bevel',
+  chamfer: 'bevel',
+  centered: 'center',
+};
+
+const SWEPT_PROFILE_KEYS = [
+  'smooth',
+  'closed',
+  'closedProfile',
+  'mitered',
+  'cap',
+  'scale',
+  'scaleStart',
+  'scaleEnd',
+  'material',
+  'position',
+] as const;
+const SWEPT_PROFILE_ALIASES: Readonly<Record<string, string>> = {
+  smoothPath: 'smooth',
+  closedPath: 'closed',
+};
+
+const LATHE_KEYS = ['tessellation', 'arc', 'smooth', 'cap', 'closed', 'material', 'position'] as const;
+const LATHE_ALIASES: Readonly<Record<string, string>> = {
+  segments: 'tessellation',
+  sides: 'tessellation',
+};
+
+const TUBE_KEYS = [
+  'stations',
+  'path',
+  'radius',
+  'radiusStart',
+  'radiusEnd',
+  'radii',
+  'ellipticalRatio',
+  'tessellation',
+  'tubularSegments',
+  'cap',
+  'smooth',
+  'smoothPath',
+  'closed',
+  'material',
+  'position',
+] as const;
+const TUBE_ALIASES: Readonly<Record<string, string>> = {
+  radialSegments: 'tessellation',
+  segments: 'tessellation',
+  sides: 'tessellation',
+  startRadius: 'radiusStart',
+  endRadius: 'radiusEnd',
+  rStart: 'radiusStart',
+  rEnd: 'radiusEnd',
+};
+
+const TUBE_STATION_KEYS = ['x', 'y', 'z', 'rx', 'rz', 'twist'] as const;
+const TUBE_STATION_ALIASES: Readonly<Record<string, string>> = {
+  r: 'rx',
+  radius: 'rx',
+  radiusX: 'rx',
+  radiusZ: 'rz',
+};
+
+const LOFT_KEYS = ['sides', 'cap', 'smooth', 'subdivisions', 'squareness', 'material', 'position'] as const;
+const LOFT_ALIASES: Readonly<Record<string, string>> = {
+  tessellation: 'sides',
+  segments: 'sides',
+  radialSegments: 'sides',
+  smoothPath: 'smooth',
+};
+
+const LOFT_RING_KEYS = ['y', 'rx', 'rz', 'offsetX', 'offsetZ', 'twist', 'tiltX', 'tiltZ', 'squareness'] as const;
+const LOFT_RING_ALIASES: Readonly<Record<string, string>> = {
+  r: 'rx',
+  radius: 'rx',
+  radiusX: 'rx',
+  radiusZ: 'rz',
+  x: 'offsetX',
+  z: 'offsetZ',
+};
+
+const SDF_OPTS_KEYS = [
+  'parts',
+  'primitives',
+  'symmetryX',
+  'resolution',
+  'smoothK',
+  'subdivide',
+  'smoothIterations',
+  'targetTriangles',
+  'color',
+  'roughness',
+  'metallic',
+  'materialName',
+  'materialPreset',
+  'rootTipGradient',
+  'vertexPaintRegions',
+  'standProud',
+  'rotationDegrees',
+  'scaling',
+  'material',
+  'position',
+] as const;
+const SDF_OPTS_ALIASES: Readonly<Record<string, string>> = {
+  mirrorX: 'symmetryX',
+  blend: 'smoothK',
+  preset: 'materialPreset',
+  subdivisions: 'subdivide',
+};
+
+const SDF_PART_KEYS = [
+  'shape',
+  'type',
+  'op',
+  'blend',
+  'center',
+  'pos',
+  'size',
+  'radius',
+  'endRadius',
+  'thickness',
+  'height',
+  'rounding',
+  'start',
+  'end',
+  'rotationDegrees',
+  'color',
+  'mirrorX',
+  'normal',
+  'offset',
+] as const;
+const SDF_PART_ALIASES: Readonly<Record<string, string>> = {
+  position: 'center',
+  r: 'radius',
+  r1: 'radius',
+  r2: 'endRadius',
+  operation: 'op',
+  smooth: 'blend',
+  smoothK: 'blend',
+};
+
+const ARRAY_PATH_KEYS = ['alignToTangent', 'keepOriginal', 'merge', 'name'] as const;
+const RADIAL_ARRAY_KEYS = ['center', 'startAngle', 'endAngle', 'faceOutward', 'keepOriginal', 'merge', 'name'] as const;
+const GRID_ARRAY_KEYS = ['cols', 'rows', 'layers', 'spacingX', 'spacingZ', 'spacingY', 'center', 'keepOriginal', 'merge', 'name'] as const;
+const SCATTER_KEYS = [
+  'seed',
+  'minScale',
+  'maxScale',
+  'randomYaw',
+  'alignToNormal',
+  'minDistance',
+  'yOffset',
+  'margin',
+  'keepOriginal',
+  'merge',
+  'name',
+] as const;
+const WALL_OPENINGS_KEYS = [
+  'width',
+  'height',
+  'thickness',
+  'openings',
+  'plinthHeight',
+  'corniceHeight',
+  'bevelRadius',
+  'material',
+  'position',
+] as const;
+const FOLIAGE_KEYS = ['radius', 'lobes', 'detail', 'seed', 'material', 'position'] as const;
+const TREE_KEYS = ['style', 'height', 'bend', 'fronds', 'seed', 'trunkMat', 'foliageMat', 'position'] as const;
+const TERRAIN_KEYS = ['width', 'depth', 'subdivisions', 'heightFn', 'material', 'position'] as const;
+const PLACE_ON_SURFACE_KEYS = [
+  'from',
+  'direction',
+  'side',
+  'at',
+  'embed',
+  'alignToNormal',
+  'upAxis',
+  'offset',
+] as const;
+const PLACE_ON_SURFACE_ALIASES: Readonly<Record<string, string>> = {
+  origin: 'from',
+  dir: 'direction',
+  face: 'side',
+  depth: 'embed',
+  targetPoint: 'at',
+};
+const HUMANOID_LANDMARKS_KEYS = [
+  'height',
+  'style',
+  'heads',
+  'shoulderWidth',
+  'hipWidth',
+  'armPose',
+] as const;
+
 export function createScriptGeometryHelpers(
   context: ToolExecutionContext,
-  registerMesh: (m: Mesh) => Mesh
+  registerMesh: (m: Mesh) => Mesh,
+  helperOpts: ScriptGeometryHelperOptions = {}
 ) {
+  const warn = helperOpts.warn;
+
+  const warnNullMesh = (fnName: string, role: string = 'mesh') => {
+    warn?.(`${fnName}() received a null or disposed ${role} (no-op). Check if an upstream helper returned null.`);
+  };
+
+  const warnNullResult = (fnName: string, name?: string) => {
+    warn?.(`${fnName}(${name ? `"${name}"` : ''}) returned null (mesh creation failed).`);
+  };
   const resolveToolCreatedMesh = (parsed: any, fallbackName: string): Mesh | null => {
     const candidateNames = [parsed?.meshName, parsed?.resultMeshName, parsed?.name, fallbackName].filter(
       (n): n is string => typeof n === 'string' && n.trim().length > 0
@@ -257,7 +504,7 @@ export function createScriptGeometryHelpers(
 
   const createBeveledBox = (
     name: string,
-    opts: {
+    rawOpts: {
       width?: number;
       height?: number;
       depth?: number;
@@ -268,6 +515,13 @@ export function createScriptGeometryHelpers(
       position?: [number, number, number] | Vector3 | { x: number; y: number; z: number };
     } = {}
   ): Mesh => {
+    const opts = validateOptions(
+      `createBeveledBox("${name || 'beveled_box'}")`,
+      rawOpts,
+      BEVELED_BOX_KEYS,
+      BEVELED_BOX_ALIASES,
+      warn
+    );
     const m = createRoundedBoxMesh(
       name || 'beveled_box',
       {
@@ -292,19 +546,25 @@ export function createScriptGeometryHelpers(
       | { width?: number; segments?: number; angleThresholdDeg?: number } = 0.03,
     segments: number = 2
   ): Mesh => {
-    if (!mesh || mesh.isDisposed()) return mesh;
-    const opts =
+    if (!mesh || mesh.isDisposed()) {
+      warnNullMesh('bevelMesh');
+      return mesh;
+    }
+    const validatedObj =
       typeof widthOrOpts === 'object' && widthOrOpts !== null
-        ? {
-            width: Math.max(0.001, Number(widthOrOpts.width ?? 0.03)),
-            segments: Math.max(1, Math.min(4, Math.round(Number(widthOrOpts.segments ?? segments ?? 2)))),
-            angleThresholdDeg: Number(widthOrOpts.angleThresholdDeg ?? 30),
-          }
-        : {
-            width: Math.max(0.001, Number(widthOrOpts) || 0.03),
-            segments: Math.max(1, Math.min(4, Math.round(Number(segments) || 2))),
-            angleThresholdDeg: 30,
-          };
+        ? validateOptions('bevelMesh', widthOrOpts, BEVEL_MESH_KEYS, BEVEL_MESH_ALIASES, warn)
+        : null;
+    const opts = validatedObj
+      ? {
+          width: Math.max(0.001, Number(validatedObj.width ?? 0.03)),
+          segments: Math.max(1, Math.min(4, Math.round(Number(validatedObj.segments ?? segments ?? 2)))),
+          angleThresholdDeg: Number(validatedObj.angleThresholdDeg ?? 30),
+        }
+      : {
+          width: Math.max(0.001, Number(widthOrOpts) || 0.03),
+          segments: Math.max(1, Math.min(4, Math.round(Number(segments) || 2))),
+          angleThresholdDeg: 30,
+        };
     const baseSnap = captureMeshSnapshot(mesh);
     const { snapshot } = computeBeveledSnapshot(baseSnap, opts);
     restoreMeshSnapshot(mesh, snapshot);
@@ -314,7 +574,10 @@ export function createScriptGeometryHelpers(
   };
 
   const groundMesh = (m: Mesh, targetY: number = 0): Mesh => {
-    if (!m || m.isDisposed()) return m;
+    if (!m || m.isDisposed()) {
+      warnNullMesh('groundMesh');
+      return m;
+    }
     m.refreshBoundingInfo({});
     m.computeWorldMatrix(true);
     m.getBoundingInfo()?.update(m.getWorldMatrix());
@@ -328,7 +591,10 @@ export function createScriptGeometryHelpers(
   };
 
   const placeOnTop = (mesh: Mesh, targetMesh: Mesh, gap: number = 0): Mesh => {
-    if (!mesh || mesh.isDisposed() || !targetMesh || targetMesh.isDisposed()) return mesh;
+    if (!mesh || mesh.isDisposed() || !targetMesh || targetMesh.isDisposed()) {
+      warnNullMesh('placeOnTop', !mesh || mesh.isDisposed() ? 'mesh' : 'targetMesh');
+      return mesh;
+    }
     targetMesh.computeWorldMatrix(true);
     targetMesh.refreshBoundingInfo({});
     const targetMaxY = targetMesh.getBoundingInfo().boundingBox.maximumWorld.y;
@@ -346,7 +612,7 @@ export function createScriptGeometryHelpers(
   const placeRelative = (
     mesh: Mesh,
     targetMesh: Mesh,
-    opts: {
+    rawOpts: {
       side?: 'top' | 'bottom' | 'left' | 'right' | 'front' | 'back' | 'center';
       gap?: number;
       alignX?: 'min' | 'center' | 'max';
@@ -355,7 +621,17 @@ export function createScriptGeometryHelpers(
       offset?: [number, number, number] | { x?: number; y?: number; z?: number } | Vector3;
     } = {}
   ): Mesh => {
-    if (!mesh || mesh.isDisposed() || !targetMesh || targetMesh.isDisposed()) return mesh;
+    if (!mesh || mesh.isDisposed() || !targetMesh || targetMesh.isDisposed()) {
+      warnNullMesh('placeRelative', !mesh || mesh.isDisposed() ? 'mesh' : 'targetMesh');
+      return mesh;
+    }
+    const opts = validateOptions(
+      'placeRelative',
+      rawOpts,
+      PLACE_RELATIVE_KEYS,
+      PLACE_RELATIVE_ALIASES,
+      warn
+    );
     targetMesh.computeWorldMatrix(true);
     targetMesh.refreshBoundingInfo({});
     targetMesh.getBoundingInfo()?.update(targetMesh.getWorldMatrix());
@@ -445,7 +721,10 @@ export function createScriptGeometryHelpers(
     const valid = (Array.isArray(meshes) ? meshes : []).filter(
       (m): m is Mesh => !!m && m instanceof Mesh && !m.isDisposed() && m.getTotalVertices() > 0
     );
-    if (valid.length === 0) return null;
+    if (valid.length === 0) {
+      warnNullResult('mergeMeshes', name);
+      return null;
+    }
     if (valid.length === 1) {
       if (name) valid[0].name = name;
       return registerMesh(valid[0]);
@@ -480,7 +759,10 @@ export function createScriptGeometryHelpers(
     }
 
     const merged = Mesh.MergeMeshes(valid, disposeSource, true, undefined, false, useMultiMat);
-    if (!merged) return null;
+    if (!merged) {
+      warnNullResult('mergeMeshes', name);
+      return null;
+    }
     merged.name = name || merged.name;
     return registerMesh(merged);
   };
@@ -491,7 +773,10 @@ export function createScriptGeometryHelpers(
     newNameOrOpts?: string | { name?: string; merge?: boolean; disposeOriginal?: boolean },
     extraOpts?: { merge?: boolean; disposeOriginal?: boolean }
   ): Mesh | null => {
-    if (!m || m.isDisposed()) return null;
+    if (!m || m.isDisposed()) {
+      warnNullMesh('mirrorMesh');
+      return null;
+    }
     const ax = axis.toLowerCase();
     const opts: { name?: string; merge?: boolean; disposeOriginal?: boolean } =
       typeof newNameOrOpts === 'object' && newNameOrOpts !== null
@@ -590,9 +875,14 @@ export function createScriptGeometryHelpers(
   const arrayAlongPath = (
     m: Mesh,
     points: Array<{ x: number; y: number; z: number } | [number, number, number] | Vector3>,
-    opts: { alignToTangent?: boolean; keepOriginal?: boolean; merge?: boolean; name?: string } = {}
+    rawOpts: { alignToTangent?: boolean; keepOriginal?: boolean; merge?: boolean; name?: string } = {}
   ): Mesh[] => {
-    if (!m || m.isDisposed() || !Array.isArray(points) || points.length === 0) return [];
+    if (!m || m.isDisposed()) {
+      warnNullMesh('arrayAlongPath');
+      return [];
+    }
+    if (!Array.isArray(points) || points.length === 0) return [];
+    const opts = validateOptions('arrayAlongPath', rawOpts, ARRAY_PATH_KEYS, {}, warn);
     const vecs = points.map(toVec3);
     const clones: Mesh[] = [];
     for (let i = 0; i < vecs.length; i++) {
@@ -623,7 +913,7 @@ export function createScriptGeometryHelpers(
     m: Mesh,
     count: number,
     radius: number = 1,
-    opts: {
+    rawOpts: {
       center?: [number, number, number] | { x: number; y: number; z: number } | Vector3;
       startAngle?: number;
       endAngle?: number;
@@ -633,7 +923,12 @@ export function createScriptGeometryHelpers(
       name?: string;
     } = {}
   ): Mesh[] => {
-    if (!m || m.isDisposed() || count <= 0) return [];
+    if (!m || m.isDisposed()) {
+      warnNullMesh('radialArray');
+      return [];
+    }
+    if (count <= 0) return [];
+    const opts = validateOptions('radialArray', rawOpts, RADIAL_ARRAY_KEYS, {}, warn);
     const n = Math.max(1, Math.round(count));
     const center = opts.center ? toVec3(opts.center) : new Vector3(0, m.position.y, 0);
     const start = opts.startAngle ?? 0;
@@ -669,7 +964,7 @@ export function createScriptGeometryHelpers(
 
   const gridArray = (
     m: Mesh,
-    opts: {
+    rawOpts: {
       cols?: number;
       rows?: number;
       layers?: number;
@@ -682,7 +977,11 @@ export function createScriptGeometryHelpers(
       name?: string;
     } = {}
   ): Mesh[] => {
-    if (!m || m.isDisposed()) return [];
+    if (!m || m.isDisposed()) {
+      warnNullMesh('gridArray');
+      return [];
+    }
+    const opts = validateOptions('gridArray', rawOpts, GRID_ARRAY_KEYS, {}, warn);
     const cols = Math.max(1, Math.round(opts.cols ?? 2));
     const rows = Math.max(1, Math.round(opts.rows ?? 2));
     const layers = Math.max(1, Math.round(opts.layers ?? 1));
@@ -723,7 +1022,7 @@ export function createScriptGeometryHelpers(
     proto: Mesh,
     target: Mesh,
     count: number = 10,
-    opts: {
+    rawOpts: {
       seed?: number;
       minScale?: number;
       maxScale?: number;
@@ -737,7 +1036,12 @@ export function createScriptGeometryHelpers(
       name?: string;
     } = {}
   ): Mesh[] => {
-    if (!proto || proto.isDisposed() || !target || target.isDisposed() || count <= 0) return [];
+    if (!proto || proto.isDisposed() || !target || target.isDisposed()) {
+      warnNullMesh('scatterOnMesh', !proto || proto.isDisposed() ? 'proto' : 'target');
+      return [];
+    }
+    if (count <= 0) return [];
+    const opts = validateOptions('scatterOnMesh', rawOpts, SCATTER_KEYS, {}, warn);
     target.computeWorldMatrix(true);
     target.refreshBoundingInfo({});
     target.getBoundingInfo()?.update(target.getWorldMatrix());
@@ -777,7 +1081,7 @@ export function createScriptGeometryHelpers(
       }
 
       const ray = new Ray(new Vector3(x, rayStartY, z), new Vector3(0, -1, 0), rayLength);
-      const pick = target.intersects(ray, false);
+      const pick = ray.intersectsMesh(target, false);
       if (pick && pick.hit && pick.pickedPoint) {
         const hitNormal = pick.getNormal(true, false) || new Vector3(0, 1, 0);
         if (hitNormal.y < 0) hitNormal.scaleInPlace(-1);
@@ -852,7 +1156,7 @@ export function createScriptGeometryHelpers(
     name: string,
     points2D: Array<[number, number] | { x: number; z?: number; y?: number } | Vector3>,
     height: number = 1,
-    opts: {
+    rawOpts: {
       holes?: Array<Array<[number, number] | { x: number; z?: number; y?: number } | Vector3>>;
       plane?: 'xz' | 'xy' | 'yz';
       center?: boolean;
@@ -862,6 +1166,13 @@ export function createScriptGeometryHelpers(
       position?: [number, number, number] | { x: number; y: number; z: number } | Vector3;
     } = {}
   ): Mesh => {
+    const opts = validateOptions(
+      `extrudeShape2D("${name || 'ExtrudedShape'}")`,
+      rawOpts,
+      EXTRUDE_2D_KEYS,
+      EXTRUDE_2D_ALIASES,
+      warn
+    );
     const plane = (opts.plane || 'xz').toLowerCase() as 'xz' | 'xy' | 'yz';
     const depth = Math.max(0.001, Number(height) || 1);
     const bevel = Math.max(0, Math.min(depth * 0.45, Number(opts.bevel) || 0));
@@ -1068,7 +1379,7 @@ export function createScriptGeometryHelpers(
 
   const createWallWithOpenings = (
     name: string,
-    opts: {
+    rawOpts: {
       width?: number;
       height?: number;
       thickness?: number;
@@ -1092,6 +1403,13 @@ export function createScriptGeometryHelpers(
       position?: [number, number, number] | { x: number; y: number; z: number } | Vector3;
     } = {}
   ): Mesh => {
+    const opts = validateOptions(
+      `createWallWithOpenings("${name || 'Wall'}")`,
+      rawOpts,
+      WALL_OPENINGS_KEYS,
+      {},
+      warn
+    );
     const normalizedOpenings = Array.isArray(opts.openings)
       ? opts.openings.map((o) => ({
           type: o.type || 'rect',
@@ -1124,7 +1442,7 @@ export function createScriptGeometryHelpers(
     name: string,
     profile2D: Array<[number, number] | { x: number; y: number } | Vector3>,
     path3D: Array<[number, number, number] | { x: number; y: number; z: number } | Vector3>,
-    opts: {
+    rawOpts: {
       smooth?: boolean;
       closed?: boolean;
       closedProfile?: boolean;
@@ -1137,6 +1455,13 @@ export function createScriptGeometryHelpers(
       position?: [number, number, number] | { x: number; y: number; z: number } | Vector3;
     } = {}
   ): Mesh => {
+    const opts = validateOptions(
+      `createSweptProfile("${name || 'SweptProfile'}")`,
+      rawOpts,
+      SWEPT_PROFILE_KEYS,
+      SWEPT_PROFILE_ALIASES,
+      warn
+    );
     const rawProfile = stripClosingDuplicate2D((Array.isArray(profile2D) ? profile2D : []).map(toXYPair));
     let path = (Array.isArray(path3D) ? path3D : []).map(toVec3);
     if (rawProfile.length < 2 || path.length < 2) {
@@ -1302,6 +1627,21 @@ export function createScriptGeometryHelpers(
 
     const computedNormals: number[] = [];
     VertexData.ComputeNormals(positions, indices, computedNormals);
+
+    // Weld UV-seam normals on closed profile rings (j=0 and j=nProf) and closed path ends
+    if (closedProfile) {
+      for (let i = 0; i < ringCount; i++) {
+        const ringStart = i * profVertsPerRing;
+        weldNormalPair(computedNormals, ringStart, ringStart + nProf);
+      }
+    }
+    if (closedPath && ringCount >= 2) {
+      const lastStart = (ringCount - 1) * profVertsPerRing;
+      for (let j = 0; j < profVertsPerRing; j++) {
+        weldNormalPair(computedNormals, j, lastStart + j);
+      }
+    }
+
     const vd = new VertexData();
     vd.positions = positions;
     vd.indices = indices;
@@ -1326,6 +1666,7 @@ export function createScriptGeometryHelpers(
         return registerMesh(found);
       }
     }
+    warnNullResult('createArch', name);
     return null;
   };
 
@@ -1340,6 +1681,7 @@ export function createScriptGeometryHelpers(
         return registerMesh(found);
       }
     }
+    warnNullResult('createStairs', name);
     return null;
   };
 
@@ -1354,6 +1696,7 @@ export function createScriptGeometryHelpers(
         return registerMesh(found);
       }
     }
+    warnNullResult('createColumn', name);
     return null;
   };
 
@@ -1368,6 +1711,7 @@ export function createScriptGeometryHelpers(
         return registerMesh(found);
       }
     }
+    warnNullResult('createRoof', name);
     return null;
   };
 
@@ -1382,6 +1726,7 @@ export function createScriptGeometryHelpers(
         return registerMesh(found);
       }
     }
+    warnNullResult('createMolding', name);
     return null;
   };
 
@@ -1391,7 +1736,10 @@ export function createScriptGeometryHelpers(
     distance: number = 0.25,
     faceId?: number
   ): Mesh => {
-    if (!mesh || mesh.isDisposed()) return mesh;
+    if (!mesh || mesh.isDisposed()) {
+      warnNullMesh('facetExtrude');
+      return mesh;
+    }
     context.service.extrudeFacet(mesh, { direction, faceId }, distance);
     return mesh;
   };
@@ -1403,7 +1751,10 @@ export function createScriptGeometryHelpers(
     depth: number = -0.05,
     faceId?: number
   ): Mesh => {
-    if (!mesh || mesh.isDisposed()) return mesh;
+    if (!mesh || mesh.isDisposed()) {
+      warnNullMesh('facetInset');
+      return mesh;
+    }
     context.service.insetFacet(mesh, { direction, faceId }, insetAmount, depth);
     return mesh;
   };
@@ -1415,7 +1766,10 @@ export function createScriptGeometryHelpers(
     height: number = 0.5,
     faceId?: number
   ): Mesh => {
-    if (!mesh || mesh.isDisposed()) return mesh;
+    if (!mesh || mesh.isDisposed()) {
+      warnNullMesh('facetArc');
+      return mesh;
+    }
     context.service.arcFacet(mesh, { direction, faceId }, segments, height);
     return mesh;
   };
@@ -1426,13 +1780,19 @@ export function createScriptGeometryHelpers(
     depth: number = 1.0,
     faceId?: number
   ): Mesh => {
-    if (!mesh || mesh.isDisposed()) return mesh;
+    if (!mesh || mesh.isDisposed()) {
+      warnNullMesh('facetCutThrough');
+      return mesh;
+    }
     context.service.cutThroughFacet(mesh, { direction, faceId }, depth);
     return mesh;
   };
 
   const subdivideMesh = (mesh: Mesh, iterations: number = 1): Mesh => {
-    if (!mesh || mesh.isDisposed()) return mesh;
+    if (!mesh || mesh.isDisposed()) {
+      warnNullMesh('subdivideMesh');
+      return mesh;
+    }
     const iters = Math.max(1, Math.min(3, Math.round(iterations) || 1));
     for (let i = 0; i < iters; i++) {
       context.service.subdivideMesh(mesh);
@@ -1458,7 +1818,10 @@ export function createScriptGeometryHelpers(
   };
 
   const separateMesh = (mesh: Mesh, mode: 'loose_parts' | 'submeshes' = 'loose_parts'): Mesh[] => {
-    if (!mesh || mesh.isDisposed()) return [];
+    if (!mesh || mesh.isDisposed()) {
+      warnNullMesh('separateMesh');
+      return [];
+    }
     const before = new Set(context.service.importedMeshes);
     context.service.selectMesh(mesh);
     if (mode === 'submeshes') {
@@ -1524,10 +1887,20 @@ export function createScriptGeometryHelpers(
     } = {}
   ): Promise<Mesh | null> => {
     const registry = context.aiAgent?.toolRegistry;
-    if (!registry) return null;
+    if (!registry) {
+      warnNullResult('createSDFMesh', name);
+      return null;
+    }
 
     const isObjArg = !Array.isArray(partsOrOpts) && typeof partsOrOpts === 'object' && partsOrOpts !== null;
-    const mergedOpts: Record<string, any> = isObjArg ? { ...partsOrOpts, ...opts } : { ...opts };
+    const rawMergedOpts: Record<string, any> = isObjArg ? { ...partsOrOpts, ...opts } : { ...opts };
+    const mergedOpts = validateOptions(
+      `createSDFMesh("${name || 'SDFMesh'}")`,
+      rawMergedOpts,
+      SDF_OPTS_KEYS,
+      SDF_OPTS_ALIASES,
+      warn
+    );
     const rawList: any[] = isObjArg
       ? Array.isArray(partsOrOpts.parts)
         ? partsOrOpts.parts
@@ -1546,7 +1919,30 @@ export function createScriptGeometryHelpers(
       return v;
     };
 
-    const parts = rawList.map((p: any) => {
+    const parts = rawList.map((rawPart: any, partIdx: number) => {
+      const partCopy: Record<string, any> = rawPart && typeof rawPart === 'object' ? { ...rawPart } : {};
+      // Handle "radii" (half-extents) specially -> convert to 2x full-extent "size" with a warning
+      if (partCopy.radii !== undefined && partCopy.size === undefined) {
+        const rv = normalizeVecObj(partCopy.radii);
+        if (rv) {
+          partCopy.size = {
+            x: (Number(rv.x) || 0) * 2,
+            y: (Number(rv.y) || 0) * 2,
+            z: (Number(rv.z) || 0) * 2,
+          };
+          warn?.(
+            `createSDFMesh("${name}") part[${partIdx}]: "radii" (half-extents) was converted to 2x full-extent "size". Use "size" (full extents) directly.`
+          );
+        }
+        delete partCopy.radii;
+      }
+      const p = validateOptions(
+        `createSDFMesh("${name}") part[${partIdx}]`,
+        partCopy,
+        SDF_PART_KEYS,
+        SDF_PART_ALIASES,
+        warn
+      );
       const normalized: Record<string, any> = {
         ...p,
         shape: p?.shape || p?.type || 'sphere',
@@ -1589,30 +1985,52 @@ export function createScriptGeometryHelpers(
 
     const resStr = await registry.execute('modeler_create_sdf_mesh', toolArgs, context);
     const parsed = JSON.parse(resStr);
+    if (Array.isArray(parsed?.warnings)) {
+      for (const w of parsed.warnings) {
+        if (typeof w === 'string') warn?.(w);
+      }
+    }
     const found = resolveToolCreatedMesh(parsed, name);
     if (found) {
+      if (typeof parsed?.voxelSize === 'number') {
+        found.metadata = {
+          ...(found.metadata && typeof found.metadata === 'object' ? found.metadata : {}),
+          sdfVoxelSize: parsed.voxelSize,
+        };
+      }
       if (mergedOpts.material) found.material = mergedOpts.material;
       applyPosition(found, mergedOpts.position);
       return registerMesh(found);
     }
+    warnNullResult('createSDFMesh', name);
     return null;
   };
 
   const applyStandProud = (mesh: Mesh, options: StandProudOptions): Mesh => {
-    if (!mesh || mesh.isDisposed() || !options) return mesh;
+    if (!mesh || mesh.isDisposed()) {
+      warnNullMesh('applyStandProud');
+      return mesh;
+    }
+    if (!options) return mesh;
     applyStandProudOffset(mesh, options);
     return mesh;
   };
 
   const subdSmooth = (mesh: Mesh, iterations: number = 1): Mesh => {
-    if (!mesh || mesh.isDisposed()) return mesh;
+    if (!mesh || mesh.isDisposed()) {
+      warnNullMesh('subdSmooth');
+      return mesh;
+    }
     const iters = Math.max(1, Math.min(3, Math.round(iterations) || 1));
     context.service.subDSmoothMeshOrFacet(iters, mesh);
     return mesh;
   };
 
   const solidifyMesh = (mesh: Mesh, thickness: number = 0.08, flip: boolean = false): Mesh => {
-    if (!mesh || mesh.isDisposed()) return mesh;
+    if (!mesh || mesh.isDisposed()) {
+      warnNullMesh('solidifyMesh');
+      return mesh;
+    }
     const signedThickness = flip ? -Math.abs(thickness) : thickness;
     context.service.solidifyMeshOrFacet(signedThickness, false, mesh);
     return mesh;
@@ -1654,6 +2072,7 @@ export function createScriptGeometryHelpers(
         return registerMesh(found);
       }
     }
+    warnNullResult('createTextMesh', opts.name || text);
     return null;
   };
 
@@ -1677,7 +2096,10 @@ export function createScriptGeometryHelpers(
 
   const createHeightmap = async (name: string, opts: Record<string, any> = {}): Promise<Mesh | null> => {
     const registry = context.aiAgent?.toolRegistry;
-    if (!registry) return null;
+    if (!registry) {
+      warnNullResult('createHeightmap', name);
+      return null;
+    }
     const toolArgs: Record<string, any> = {
       name,
       ...opts,
@@ -1690,6 +2112,7 @@ export function createScriptGeometryHelpers(
       if (opts.material) found.material = opts.material;
       return registerMesh(found);
     }
+    warnNullResult('createHeightmap', name);
     return null;
   };
 
@@ -1743,7 +2166,7 @@ export function createScriptGeometryHelpers(
   };
 
   const rigMesh = async (
-    targetMesh: Mesh | string,
+    targetMesh: Mesh | string | Array<Mesh | string> | { getChildMeshes?: (directDescendantsOnly?: boolean) => any[]; name?: string },
     opts: {
       preset?: 'humanoid' | 'chibi' | 'mixamo_65' | 'quadruped' | 'spine_chain';
       rigType?: 'humanoid' | 'chibi' | 'mixamo_65' | 'quadruped' | 'spine' | 'spine_chain';
@@ -1753,14 +2176,74 @@ export function createScriptGeometryHelpers(
   ): Promise<any> => {
     const registry = context.aiAgent?.toolRegistry;
     if (!registry) return null;
-    const meshName = typeof targetMesh === 'string' ? targetMesh : targetMesh?.name;
+
+    // Auto-register any raw MeshBuilder / new Mesh instances created in this script before rigging
+    // so multi-part characters built with mixed helpers + MeshBuilder are rigged completely together.
+    const pendingScriptMeshes = helperOpts.registerPendingMeshes?.() || [];
+
+    let primaryMeshName: string | undefined;
+    let explicitTargetNames: string[] | undefined;
+
+    if (Array.isArray(targetMesh)) {
+      const resolved = targetMesh
+        .map((item) => {
+          if (typeof item === 'string') return item.trim();
+          if (item instanceof Mesh && !item.isDisposed()) {
+            registerMesh(item);
+            return item.name;
+          }
+          return '';
+        })
+        .filter((n) => n.length > 0);
+      if (resolved.length === 0) {
+        warnNullMesh('rigMesh', 'mesh list');
+        return null;
+      }
+      primaryMeshName = resolved[0];
+      explicitTargetNames = resolved;
+    } else if (typeof targetMesh === 'string') {
+      primaryMeshName = targetMesh;
+    } else if (targetMesh instanceof Mesh) {
+      if (targetMesh.isDisposed()) {
+        warnNullMesh('rigMesh');
+        return null;
+      }
+      registerMesh(targetMesh);
+      primaryMeshName = targetMesh.name;
+      // When rigging a mesh created in this script run, include all other unrigged meshes
+      // created in this script run (unless grouped under a parent) without stealing already-rigged characters.
+      const unriggedPending = pendingScriptMeshes.filter((m) => m === targetMesh || !m.skeleton);
+      if (!targetMesh.parent && unriggedPending.length > 1 && unriggedPending.includes(targetMesh)) {
+        explicitTargetNames = unriggedPending.map((m) => m.name);
+      }
+    } else if (targetMesh && typeof targetMesh.getChildMeshes === 'function') {
+      const children = (targetMesh.getChildMeshes(false) || []).filter(
+        (m: any): m is Mesh => m instanceof Mesh && !m.isDisposed() && m.getTotalVertices() > 0
+      );
+      if (children.length === 0) {
+        warnNullMesh('rigMesh', 'TransformNode children');
+        return null;
+      }
+      for (const c of children) registerMesh(c);
+      primaryMeshName = children[0].name;
+      explicitTargetNames = children.map((c) => c.name);
+    }
+
+    if (!primaryMeshName) {
+      warnNullMesh('rigMesh');
+      return null;
+    }
+
     const rawRig = opts.preset || opts.rigType || 'humanoid';
     const preset = rawRig === 'spine' ? 'spine_chain' : rawRig;
     const resStr = await registry.execute(
       'modeler_rig_and_weight_paint',
       {
         ...opts,
-        meshName,
+        meshName: primaryMeshName,
+        ...(explicitTargetNames && explicitTargetNames.length > 0
+          ? { targetMeshNames: explicitTargetNames }
+          : {}),
         action: opts.action || 'auto_rig',
         preset,
       },
@@ -1773,7 +2256,11 @@ export function createScriptGeometryHelpers(
     mesh: Mesh,
     fn: (pos: Vector3, normal: Vector3, uv: { u: number; v: number }, index: number) => Vector3 | void
   ): Mesh => {
-    if (!mesh || mesh.isDisposed() || typeof fn !== 'function') return mesh;
+    if (!mesh || mesh.isDisposed()) {
+      warnNullMesh('deformMesh');
+      return mesh;
+    }
+    if (typeof fn !== 'function') return mesh;
     const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
     if (!positions) return mesh;
     const normals = mesh.getVerticesData(VertexBuffer.NormalKind);
@@ -1812,7 +2299,7 @@ export function createScriptGeometryHelpers(
   const createLathe = (
     name: string,
     profile2D: Array<[number, number] | { x?: number; r?: number; y: number } | Vector3>,
-    opts: {
+    rawOpts: {
       tessellation?: number;
       arc?: number;
       smooth?: boolean;
@@ -1822,6 +2309,13 @@ export function createScriptGeometryHelpers(
       position?: [number, number, number] | { x: number; y: number; z: number } | Vector3;
     } = {}
   ): Mesh => {
+    const opts = validateOptions(
+      `createLathe("${name || 'LatheMesh'}")`,
+      rawOpts,
+      LATHE_KEYS,
+      LATHE_ALIASES,
+      warn
+    );
     let shape = (Array.isArray(profile2D) ? profile2D : []).map((pt: any) => {
       if (pt instanceof Vector3) return pt.clone();
       if (Array.isArray(pt)) return new Vector3(Math.max(0, Number(pt[0]) || 0), Number(pt[1]) || 0, 0);
@@ -1908,16 +2402,64 @@ export function createScriptGeometryHelpers(
     } = {}
   ): Mesh => {
     const isObjInput = !Array.isArray(pathOrStations) && typeof pathOrStations === 'object' && pathOrStations !== null;
-    const mergedOpts = isObjInput ? { ...pathOrStations, ...opts } : opts;
+    const rawMergedOpts = isObjInput ? { ...pathOrStations, ...opts } : opts;
+    const mergedOpts = validateOptions(
+      `createTube("${name || 'TubeMesh'}")`,
+      rawMergedOpts,
+      TUBE_KEYS,
+      TUBE_ALIASES,
+      warn
+    );
     const rawItems = isObjInput ? pathOrStations.stations || pathOrStations.path || [] : pathOrStations;
 
-    let stations: TaperedSweepStationInput[] | undefined = mergedOpts.stations;
+    const isStationLikeObject = (item: any): boolean => {
+      if (!item || typeof item !== 'object' || Array.isArray(item) || item instanceof Vector3) return false;
+      return (
+        typeof item.rx === 'number' ||
+        typeof item.rz === 'number' ||
+        typeof item.r === 'number' ||
+        typeof item.radius === 'number' ||
+        typeof item.radiusX === 'number' ||
+        typeof item.radiusZ === 'number' ||
+        typeof item.twist === 'number'
+      );
+    };
+
+    const normalizeStations = (items: any[]): TaperedSweepStationInput[] => {
+      const warnedKeys = new Set<string>();
+      const stationWarn: ScriptWarningFn = (msg) => {
+        if (!warnedKeys.has(msg)) {
+          warnedKeys.add(msg);
+          warn?.(msg);
+        }
+      };
+      return items.map((s: any) => {
+        const validated = validateOptions(
+          `createTube("${name || 'TubeMesh'}") station`,
+          s,
+          TUBE_STATION_KEYS,
+          TUBE_STATION_ALIASES,
+          stationWarn
+        );
+        return {
+          x: Number(validated.x) || 0,
+          y: Number(validated.y) || 0,
+          z: Number(validated.z) || 0,
+          rx: typeof validated.rx === 'number' ? validated.rx : (mergedOpts.radius ?? 0.1),
+          ...(typeof validated.rz === 'number' ? { rz: validated.rz } : {}),
+          ...(typeof validated.twist === 'number' ? { twist: validated.twist } : {}),
+        };
+      });
+    };
+
+    let stations: TaperedSweepStationInput[] | undefined = Array.isArray(mergedOpts.stations)
+      ? normalizeStations(mergedOpts.stations)
+      : undefined;
     let path: Vector3[] | undefined;
 
     if (!stations && Array.isArray(rawItems) && rawItems.length >= 2) {
-      const first: any = rawItems[0];
-      if (first && typeof first === 'object' && !Array.isArray(first) && typeof first.rx === 'number') {
-        stations = rawItems as TaperedSweepStationInput[];
+      if (rawItems.some(isStationLikeObject)) {
+        stations = normalizeStations(rawItems);
       } else {
         path = rawItems.map(toVec3);
       }
@@ -1968,7 +2510,7 @@ export function createScriptGeometryHelpers(
       tiltZ?: number;
       squareness?: number;
     }>,
-    opts: {
+    rawOpts: {
       sides?: number;
       cap?: boolean;
       smooth?: boolean;
@@ -1978,19 +2520,42 @@ export function createScriptGeometryHelpers(
       position?: [number, number, number] | { x: number; y: number; z: number } | Vector3;
     } = {}
   ): Mesh => {
+    const opts = validateOptions(
+      `createLoft("${name || 'LoftMesh'}")`,
+      rawOpts,
+      LOFT_KEYS,
+      LOFT_ALIASES,
+      warn
+    );
     const sides = Math.max(5, Math.min(64, Math.round(opts.sides ?? 16)));
     const globalSquareness = opts.squareness ?? 2;
-    const normalizedRings = (Array.isArray(rings) ? rings : []).map((r) => ({
-      y: Number(r.y) || 0,
-      rx: Math.max(0.001, Number(r.rx) || 0.001),
-      rz: Math.max(0.001, Number(r.rz ?? r.rx) || 0.001),
-      offsetX: Number(r.offsetX ?? 0),
-      offsetZ: Number(r.offsetZ ?? 0),
-      twist: Number(r.twist ?? 0),
-      tiltX: Number(r.tiltX ?? 0),
-      tiltZ: Number(r.tiltZ ?? 0),
-      squareness: Number(r.squareness ?? globalSquareness),
-    }));
+    const ringWarned = new Set<string>();
+    const ringWarn: ScriptWarningFn = (msg) => {
+      if (!ringWarned.has(msg)) {
+        ringWarned.add(msg);
+        warn?.(msg);
+      }
+    };
+    const normalizedRings = (Array.isArray(rings) ? rings : []).map((rawR) => {
+      const r = validateOptions(
+        `createLoft("${name || 'LoftMesh'}") ring`,
+        rawR,
+        LOFT_RING_KEYS,
+        LOFT_RING_ALIASES,
+        ringWarn
+      );
+      return {
+        y: Number(r.y) || 0,
+        rx: Math.max(0.001, Number(r.rx) || 0.001),
+        rz: Math.max(0.001, Number(r.rz ?? r.rx) || 0.001),
+        offsetX: Number(r.offsetX ?? 0),
+        offsetZ: Number(r.offsetZ ?? 0),
+        twist: Number(r.twist ?? 0),
+        tiltX: Number(r.tiltX ?? 0),
+        tiltZ: Number(r.tiltZ ?? 0),
+        squareness: Number(r.squareness ?? globalSquareness),
+      };
+    });
 
     if (normalizedRings.length < 2) {
       const fallback = MeshBuilder.CreateCylinder(name || 'LoftMesh', { height: 1, diameter: 0.5 }, context.scene);
@@ -2132,6 +2697,13 @@ export function createScriptGeometryHelpers(
 
     const normals: number[] = [];
     VertexData.ComputeNormals(positions, indices, normals);
+
+    // Weld UV-seam normals (i=0 and i=sides) on each loft ring so smooth sides have no visible seam crease
+    for (let r = 0; r < nRings; r++) {
+      const row = r * vertsPerRing;
+      weldNormalPair(normals, row, row + sides);
+    }
+
     const vd = new VertexData();
     vd.positions = positions;
     vd.indices = indices;
@@ -2147,7 +2719,7 @@ export function createScriptGeometryHelpers(
 
   const createFoliageCluster = (
     name: string,
-    opts: {
+    rawOpts: {
       radius?: number;
       lobes?: number;
       detail?: 'low' | 'medium';
@@ -2156,6 +2728,7 @@ export function createScriptGeometryHelpers(
       position?: [number, number, number] | { x: number; y: number; z: number } | Vector3;
     } = {}
   ): Mesh => {
+    const opts = validateOptions(`createFoliageCluster("${name || 'FoliageCluster'}")`, rawOpts, FOLIAGE_KEYS, {}, warn);
     const radius = Math.max(0.08, opts.radius ?? 0.5);
     const lobes = Math.max(1, Math.min(8, Math.round(opts.lobes ?? 4)));
     const subs = opts.detail === 'medium' ? 2 : 1;
@@ -2188,7 +2761,7 @@ export function createScriptGeometryHelpers(
 
   const createTree = (
     name: string,
-    opts: {
+    rawOpts: {
       style?: 'palm' | 'pine' | 'oak' | 'cypress';
       height?: number;
       bend?: number;
@@ -2199,6 +2772,7 @@ export function createScriptGeometryHelpers(
       position?: [number, number, number] | { x: number; y: number; z: number } | Vector3;
     } = {}
   ): Mesh => {
+    const opts = validateOptions(`createTree("${name || 'Tree'}")`, rawOpts, TREE_KEYS, {}, warn);
     const style = opts.style || 'oak';
     const H = Math.max(0.5, opts.height ?? 3.5);
     const rng = seededRand(opts.seed ?? 19);
@@ -2333,7 +2907,7 @@ export function createScriptGeometryHelpers(
 
   const createTerrainPatch = (
     name: string,
-    opts: {
+    rawOpts: {
       width?: number;
       depth?: number;
       subdivisions?: number;
@@ -2342,6 +2916,7 @@ export function createScriptGeometryHelpers(
       position?: [number, number, number] | { x: number; y: number; z: number } | Vector3;
     } = {}
   ): Mesh => {
+    const opts = validateOptions(`createTerrainPatch("${name || 'TerrainPatch'}")`, rawOpts, TERRAIN_KEYS, {}, warn);
     const W = Math.max(0.5, opts.width ?? 10);
     const D = Math.max(0.5, opts.depth ?? 10);
     const subs = Math.max(4, Math.min(64, Math.round(opts.subdivisions ?? 24)));
@@ -2362,7 +2937,11 @@ export function createScriptGeometryHelpers(
   };
 
   const autoUV = (m: Mesh, scale: number = 1.0): Mesh => {
-    if (m && m instanceof Mesh && !m.isDisposed()) {
+    if (!m || !(m instanceof Mesh) || m.isDisposed()) {
+      warnNullMesh('autoUV');
+      return m;
+    }
+    {
       const existingUvs = m.getVerticesData(VertexBuffer.UVKind);
       const normals = m.getVerticesData(VertexBuffer.NormalKind);
       const indices = m.getIndices();
@@ -2414,12 +2993,535 @@ export function createScriptGeometryHelpers(
     return total;
   };
 
+  const placeOnSurface = (
+    mesh: Mesh,
+    target: Mesh,
+    rawOpts: {
+      from?: [number, number, number] | { x: number; y: number; z: number } | Vector3;
+      direction?:
+        | 'front'
+        | 'back'
+        | 'left'
+        | 'right'
+        | 'top'
+        | 'bottom'
+        | [number, number, number]
+        | { x: number; y: number; z: number }
+        | Vector3;
+      side?: 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom';
+      at?: [number, number, number] | { x: number; y: number; z: number } | Vector3;
+      embed?: number;
+      alignToNormal?: boolean;
+      upAxis?: 'y' | '-y' | 'z' | '-z' | 'x' | '-x';
+      offset?: [number, number, number] | { x?: number; y?: number; z?: number } | Vector3;
+    } = {}
+  ): Mesh => {
+    if (!mesh || mesh.isDisposed() || !target || target.isDisposed()) {
+      warnNullMesh('placeOnSurface', !mesh || mesh.isDisposed() ? 'mesh' : 'target');
+      return mesh;
+    }
+    const opts = validateOptions(
+      'placeOnSurface',
+      rawOpts,
+      PLACE_ON_SURFACE_KEYS,
+      PLACE_ON_SURFACE_ALIASES,
+      warn
+    );
+
+    target.computeWorldMatrix(true);
+    target.refreshBoundingInfo({});
+    target.getBoundingInfo()?.update(target.getWorldMatrix());
+    const tbb = target.getBoundingInfo().boundingBox;
+    const tMin = tbb.minimumWorld;
+    const tMax = tbb.maximumWorld;
+    const tCenter = tbb.centerWorld.clone();
+    const diag = Math.max(0.5, Vector3.Distance(tMin, tMax));
+    const pad = Math.max(0.5, diag * 0.5);
+    const aim = opts.at ? toVec3(opts.at) : tCenter.clone();
+
+    const sideStr =
+      typeof opts.side === 'string'
+        ? opts.side.toLowerCase()
+        : typeof opts.direction === 'string'
+          ? opts.direction.toLowerCase()
+          : null;
+
+    let rayOrigin: Vector3;
+    let rayDir: Vector3;
+
+    if (sideStr) {
+      switch (sideStr) {
+        case 'front':
+          rayOrigin = new Vector3(aim.x, aim.y, tMax.z + pad);
+          rayDir = new Vector3(0, 0, -1);
+          break;
+        case 'back':
+          rayOrigin = new Vector3(aim.x, aim.y, tMin.z - pad);
+          rayDir = new Vector3(0, 0, 1);
+          break;
+        case 'right':
+          rayOrigin = new Vector3(tMax.x + pad, aim.y, aim.z);
+          rayDir = new Vector3(-1, 0, 0);
+          break;
+        case 'left':
+          rayOrigin = new Vector3(tMin.x - pad, aim.y, aim.z);
+          rayDir = new Vector3(1, 0, 0);
+          break;
+        case 'top':
+          rayOrigin = new Vector3(aim.x, tMax.y + pad, aim.z);
+          rayDir = new Vector3(0, -1, 0);
+          break;
+        case 'bottom':
+          rayOrigin = new Vector3(aim.x, tMin.y - pad, aim.z);
+          rayDir = new Vector3(0, 1, 0);
+          break;
+        default:
+          warn?.(`placeOnSurface: unknown side "${sideStr}"; falling back to "front".`);
+          rayOrigin = new Vector3(aim.x, aim.y, tMax.z + pad);
+          rayDir = new Vector3(0, 0, -1);
+          break;
+      }
+    } else if (opts.from && opts.direction && typeof opts.direction !== 'string') {
+      rayOrigin = toVec3(opts.from);
+      rayDir = toVec3(opts.direction);
+      if (rayDir.lengthSquared() < 1e-8) rayDir = aim.subtract(rayOrigin);
+      if (rayDir.lengthSquared() < 1e-8) rayDir = new Vector3(0, 0, -1);
+      rayDir.normalize();
+    } else if (opts.from) {
+      rayOrigin = toVec3(opts.from);
+      rayDir = aim.subtract(rayOrigin);
+      if (rayDir.lengthSquared() < 1e-8) rayDir = new Vector3(0, 0, -1);
+      rayDir.normalize();
+    } else if (opts.direction && typeof opts.direction !== 'string') {
+      rayDir = toVec3(opts.direction);
+      if (rayDir.lengthSquared() < 1e-8) rayDir = new Vector3(0, 0, -1);
+      rayDir.normalize();
+      rayOrigin = aim.subtract(rayDir.scale(diag + 1.0));
+    } else {
+      mesh.computeWorldMatrix(true);
+      rayOrigin = mesh.getAbsolutePosition().clone();
+      rayDir = aim.subtract(rayOrigin);
+      if (rayDir.lengthSquared() < 1e-6) {
+        rayOrigin = new Vector3(aim.x, aim.y, tMax.z + pad);
+        rayDir = new Vector3(0, 0, -1);
+      } else {
+        rayDir.normalize();
+      }
+    }
+
+    const rayLen = Math.max(diag * 3 + 4, Vector3.Distance(rayOrigin, tCenter) + diag + 2);
+    const ray = new Ray(rayOrigin, rayDir, rayLen);
+    const pick = ray.intersectsMesh(target, false);
+
+    if (!pick || !pick.hit || !pick.pickedPoint) {
+      warn?.(
+        `placeOnSurface("${mesh.name}", "${target.name}"): raycast missed target surface from [${rayOrigin.x.toFixed(2)}, ${rayOrigin.y.toFixed(2)}, ${rayOrigin.z.toFixed(2)}] along [${rayDir.x.toFixed(2)}, ${rayDir.y.toFixed(2)}, ${rayDir.z.toFixed(2)}].`
+      );
+      return mesh;
+    }
+
+    const hitPoint = pick.pickedPoint.clone();
+    const hitNormal = pick.getNormal(true, false)?.clone() || rayDir.scale(-1);
+    if (hitNormal.lengthSquared() < 1e-8) {
+      hitNormal.copyFrom(rayDir.scale(-1));
+    } else {
+      hitNormal.normalize();
+    }
+    if (Vector3.Dot(hitNormal, rayDir) > 0) {
+      hitNormal.scaleInPlace(-1);
+    }
+
+    if (opts.alignToNormal !== false) {
+      const axisKey = (opts.upAxis || 'y').toLowerCase();
+      let localAxis = Vector3.Up();
+      if (axisKey === '-y') localAxis = new Vector3(0, -1, 0);
+      else if (axisKey === 'z') localAxis = new Vector3(0, 0, 1);
+      else if (axisKey === '-z') localAxis = new Vector3(0, 0, -1);
+      else if (axisKey === 'x') localAxis = new Vector3(1, 0, 0);
+      else if (axisKey === '-x') localAxis = new Vector3(-1, 0, 0);
+
+      const dot = Math.max(-1, Math.min(1, Vector3.Dot(localAxis, hitNormal)));
+      let alignQ: Quaternion;
+      if (dot > 0.9999) {
+        alignQ = Quaternion.Identity();
+      } else if (dot < -0.9999) {
+        const refAxis = Math.abs(localAxis.y) < 0.9 ? Vector3.Up() : Vector3.Right();
+        const perp = Vector3.Cross(localAxis, refAxis).normalize();
+        alignQ = Quaternion.RotationAxis(perp, Math.PI);
+      } else {
+        const rotAxis = Vector3.Cross(localAxis, hitNormal).normalize();
+        alignQ = Quaternion.RotationAxis(rotAxis, Math.acos(dot));
+      }
+      mesh.rotationQuaternion = alignQ;
+    }
+
+    // Measure how far the mesh extends backward along -hitNormal from its pivot so embed is exact
+    mesh.computeWorldMatrix(true);
+    mesh.refreshBoundingInfo({});
+    const mbb = mesh.getBoundingInfo().boundingBox;
+    const wm = mesh.getWorldMatrix();
+    const pivotWorld = mesh.getAbsolutePosition().clone();
+    const lMin = mbb.minimum;
+    const lMax = mbb.maximum;
+    let minProj = Infinity;
+    const corner = new Vector3();
+    const worldCorner = new Vector3();
+    for (const cx of [lMin.x, lMax.x]) {
+      for (const cy of [lMin.y, lMax.y]) {
+        for (const cz of [lMin.z, lMax.z]) {
+          corner.set(cx, cy, cz);
+          Vector3.TransformCoordinatesToRef(corner, wm, worldCorner);
+          const proj = Vector3.Dot(worldCorner.subtract(pivotWorld), hitNormal);
+          if (proj < minProj) minProj = proj;
+        }
+      }
+    }
+    if (!Number.isFinite(minProj)) minProj = 0;
+
+    const embed = Number(opts.embed ?? 0.01);
+    const targetWorldPos = hitPoint.add(hitNormal.scale(-minProj - embed));
+    if (opts.offset) {
+      targetWorldPos.addInPlace(toVec3(opts.offset));
+    }
+
+    const delta = targetWorldPos.subtract(pivotWorld);
+    mesh.position.addInPlace(delta);
+    mesh.computeWorldMatrix(true);
+    mesh.refreshBoundingInfo({});
+    return mesh;
+  };
+
+  const getHumanoidLandmarks = (
+    rawOpts: {
+      height?: number;
+      style?: 'realistic' | 'stylized' | 'chibi' | 'heroic';
+      heads?: number;
+      shoulderWidth?: number;
+      hipWidth?: number;
+      armPose?: 'a_pose' | 'relaxed' | 't_pose';
+    } = {}
+  ) => {
+    const opts = validateOptions(
+      'getHumanoidLandmarks',
+      rawOpts,
+      HUMANOID_LANDMARKS_KEYS,
+      {},
+      warn
+    );
+    const style = (opts.style || 'realistic').toLowerCase() as 'realistic' | 'stylized' | 'chibi' | 'heroic';
+    const defaultHeight =
+      style === 'heroic' ? 1.9 : style === 'stylized' ? 1.45 : style === 'chibi' ? 1.15 : 1.75;
+    const defaultHeads =
+      style === 'heroic' ? 8.0 : style === 'stylized' ? 4.2 : style === 'chibi' ? 2.8 : 7.5;
+
+    const H = Math.max(0.4, Number(opts.height ?? defaultHeight));
+    const heads = Math.max(2.0, Math.min(10.0, Number(opts.heads ?? defaultHeads)));
+    const headH = H / heads;
+    const headW = headH * (style === 'chibi' ? 0.98 : style === 'stylized' ? 0.86 : 0.72);
+    const headD = headH * (style === 'chibi' ? 0.94 : style === 'stylized' ? 0.84 : 0.78);
+
+    const crownY = H;
+    const chinY = H - headH;
+    const headCenterY = H - headH * 0.5;
+    const eyeLineY = H - headH * 0.48;
+    const neckH = headH * (style === 'chibi' ? 0.12 : 0.22);
+    const neckBaseY = Math.max(H * 0.25, chinY - neckH);
+    const bodyH = neckBaseY;
+
+    const shoulderY = bodyH * 0.96;
+    const chestY = bodyH * 0.86;
+    const waistY = bodyH * 0.70;
+    const pelvisY = bodyH * 0.58;
+    const crotchY = bodyH * 0.53;
+    const kneeY = bodyH * 0.29;
+    const ankleY = bodyH * 0.06;
+
+    const defaultShoulderW =
+      style === 'heroic'
+        ? bodyH * 0.34
+        : style === 'chibi'
+          ? headW * 0.88
+          : style === 'stylized'
+            ? bodyH * 0.34
+            : bodyH * 0.30;
+    const shoulderWidth = Math.max(0.1, Number(opts.shoulderWidth ?? defaultShoulderW));
+    const hipWidth = Math.max(0.08, Number(opts.hipWidth ?? shoulderWidth * (style === 'heroic' ? 0.72 : 0.78)));
+    const waistWidth = shoulderWidth * 0.68;
+    const torsoDepth = shoulderWidth * 0.52;
+
+    const shoulderHalfX = shoulderWidth * 0.5;
+    const hipHalfX = hipWidth * 0.38;
+    const armLen = bodyH * (style === 'chibi' ? 0.42 : 0.46);
+    const upperArmLen = armLen * 0.48;
+    const forearmLen = armLen * 0.44;
+    const handLen = armLen * 0.18;
+
+    const armPose = (opts.armPose || 'a_pose').toLowerCase();
+    const angleRad = armPose === 't_pose' ? Math.PI * 0.5 : armPose === 'relaxed' ? 0.16 : 0.66;
+    const sinA = Math.sin(angleRad);
+    const cosA = Math.cos(angleRad);
+
+    const elbowR_X = shoulderHalfX + upperArmLen * sinA;
+    const elbowY = shoulderY - upperArmLen * cosA;
+    const elbowZ = -torsoDepth * 0.08;
+    const wristR_X = elbowR_X + forearmLen * sinA;
+    const wristY = elbowY - forearmLen * cosA;
+    const wristZ = torsoDepth * 0.06;
+    const handTipR_X = wristR_X + handLen * sinA;
+    const handTipY = wristY - handLen * cosA;
+    const handTipZ = torsoDepth * 0.10;
+
+    const footLen = H * (style === 'chibi' ? 0.18 : 0.145);
+    const r3 = (n: number) => Number(n.toFixed(3));
+    const pt = (x: number, y: number, z: number): [number, number, number] => [r3(x), r3(y), r3(z)];
+
+    // Left-handed Y-up, Front = +Z: +X is character's RIGHT side, -X is character's LEFT side
+    return {
+      frontAxis: '+Z',
+      rightAxis: '+X',
+      ground: pt(0, 0, 0),
+      crown: pt(0, crownY, 0),
+      headCenter: pt(0, headCenterY, 0.01 * H),
+      chin: pt(0, chinY, headD * 0.25),
+      neckBase: pt(0, neckBaseY, 0),
+      chest: pt(0, chestY, torsoDepth * 0.08),
+      waist: pt(0, waistY, -torsoDepth * 0.04),
+      pelvis: pt(0, pelvisY, 0),
+      crotch: pt(0, crotchY, 0),
+      // Right side (+X)
+      shoulderR: pt(shoulderHalfX, shoulderY, 0),
+      elbowR: pt(elbowR_X, elbowY, elbowZ),
+      wristR: pt(wristR_X, wristY, wristZ),
+      handTipR: pt(handTipR_X, handTipY, handTipZ),
+      hipR: pt(hipHalfX, pelvisY, 0),
+      kneeR: pt(hipHalfX * 1.02, kneeY, torsoDepth * 0.08),
+      ankleR: pt(hipHalfX * 1.04, ankleY, -torsoDepth * 0.04),
+      footFrontR: pt(hipHalfX * 1.08, ankleY * 0.4, footLen * 0.65),
+      eyeR: pt(headW * 0.22, eyeLineY, headD * 0.46),
+      earR: pt(headW * 0.5, eyeLineY - headH * 0.04, 0),
+      // Left side (-X)
+      shoulderL: pt(-shoulderHalfX, shoulderY, 0),
+      elbowL: pt(-elbowR_X, elbowY, elbowZ),
+      wristL: pt(-wristR_X, wristY, wristZ),
+      handTipL: pt(-handTipR_X, handTipY, handTipZ),
+      hipL: pt(-hipHalfX, pelvisY, 0),
+      kneeL: pt(-hipHalfX * 1.02, kneeY, torsoDepth * 0.08),
+      ankleL: pt(-hipHalfX * 1.04, ankleY, -torsoDepth * 0.04),
+      footFrontL: pt(-hipHalfX * 1.08, ankleY * 0.4, footLen * 0.65),
+      eyeL: pt(-headW * 0.22, eyeLineY, headD * 0.46),
+      earL: pt(-headW * 0.5, eyeLineY - headH * 0.04, 0),
+      metrics: {
+        height: r3(H),
+        headHeight: r3(headH),
+        headWidth: r3(headW),
+        headDepth: r3(headD),
+        shoulderWidth: r3(shoulderWidth),
+        waistWidth: r3(waistWidth),
+        hipWidth: r3(hipWidth),
+        torsoDepth: r3(torsoDepth),
+        footLength: r3(footLen),
+        limbRadius: {
+          neck: r3(headW * 0.30),
+          upperArm: r3(shoulderWidth * 0.13),
+          forearm: r3(shoulderWidth * 0.10),
+          thigh: r3(hipWidth * 0.24),
+          calf: r3(hipWidth * 0.17),
+        },
+      },
+    };
+  };
+
+  // --- 2D Hard-Surface Profile Generators (CCW point arrays for extrudeShape2D / createLathe / createSweptProfile) ---
+
+  const roundedRect = (
+    width: number = 1,
+    height: number = 1,
+    radius: number = 0.1,
+    segments: number = 4
+  ): Array<[number, number]> => {
+    const hw = Math.max(0.001, Number(width) || 1) * 0.5;
+    const hh = Math.max(0.001, Number(height) || 1) * 0.5;
+    const r = Math.max(0, Math.min(Number(radius) || 0, hw * 0.98, hh * 0.98));
+    if (r <= 1e-6) {
+      return [
+        [-hw, -hh],
+        [hw, -hh],
+        [hw, hh],
+        [-hw, hh],
+      ];
+    }
+    const segs = Math.max(1, Math.min(24, Math.round(segments) || 4));
+    const pts: Array<[number, number]> = [];
+    const corners: Array<{ cx: number; cy: number; startAngle: number }> = [
+      { cx: hw - r, cy: -hh + r, startAngle: -Math.PI * 0.5 },
+      { cx: hw - r, cy: hh - r, startAngle: 0 },
+      { cx: -hw + r, cy: hh - r, startAngle: Math.PI * 0.5 },
+      { cx: -hw + r, cy: -hh + r, startAngle: Math.PI },
+    ];
+    for (const c of corners) {
+      for (let i = 0; i <= segs; i++) {
+        const a = c.startAngle + (i / segs) * (Math.PI * 0.5);
+        pts.push([c.cx + Math.cos(a) * r, c.cy + Math.sin(a) * r]);
+      }
+    }
+    return stripClosingDuplicate2D(pts);
+  };
+
+  const circle = (
+    radius: number = 0.5,
+    segments: number = 24,
+    opts: { center?: [number, number] | { x: number; y: number }; rx?: number; ry?: number } = {}
+  ): Array<[number, number]> => {
+    const rx = Math.max(0.001, Number(opts.rx ?? radius) || 0.5);
+    const ry = Math.max(0.001, Number(opts.ry ?? radius) || 0.5);
+    const segs = Math.max(3, Math.min(128, Math.round(segments) || 24));
+    const [cx, cy] = opts.center ? toXYPair(opts.center) : [0, 0];
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
+    }
+    return pts;
+  };
+
+  const slot = (
+    length: number = 1,
+    width: number = 0.25,
+    segments: number = 8
+  ): Array<[number, number]> => {
+    const w = Math.max(0.002, Number(width) || 0.25);
+    const r = w * 0.5;
+    const len = Math.max(w, Number(length) || 1);
+    const halfStraight = Math.max(0, len * 0.5 - r);
+    const segs = Math.max(2, Math.min(32, Math.round(segments) || 8));
+    if (halfStraight <= 1e-6) {
+      return circle(r, segs * 2);
+    }
+    const pts: Array<[number, number]> = [];
+    // Right semicircle (-PI/2 to +PI/2)
+    for (let i = 0; i <= segs; i++) {
+      const a = -Math.PI * 0.5 + (i / segs) * Math.PI;
+      pts.push([halfStraight + Math.cos(a) * r, Math.sin(a) * r]);
+    }
+    // Left semicircle (+PI/2 to +3*PI/2)
+    for (let i = 0; i <= segs; i++) {
+      const a = Math.PI * 0.5 + (i / segs) * Math.PI;
+      pts.push([-halfStraight + Math.cos(a) * r, Math.sin(a) * r]);
+    }
+    return stripClosingDuplicate2D(pts);
+  };
+
+  const filletPolygon = (
+    points: Array<[number, number] | { x: number; y?: number; z?: number; r?: number }>,
+    radius: number | number[] = 0.05,
+    segments: number = 4
+  ): Array<[number, number]> => {
+    if (!Array.isArray(points) || points.length < 3) {
+      return (Array.isArray(points) ? points : []).map(toXYPair);
+    }
+    const perVertexR = points.map((p: any, idx: number) => {
+      if (p && typeof p === 'object' && !Array.isArray(p) && typeof p.r === 'number') {
+        return Math.max(0, p.r);
+      }
+      if (Array.isArray(radius)) {
+        return Math.max(0, Number(radius[idx] ?? 0));
+      }
+      return Math.max(0, Number(radius) || 0);
+    });
+    const rawPts = stripClosingDuplicate2D(points.map(toXYPair));
+    const n = rawPts.length;
+    if (n < 3) return rawPts;
+
+    const segs = Math.max(1, Math.min(24, Math.round(segments) || 4));
+    const out: Array<[number, number]> = [];
+
+    for (let i = 0; i < n; i++) {
+      const prev = rawPts[(i - 1 + n) % n];
+      const curr = rawPts[i];
+      const next = rawPts[(i + 1) % n];
+      const rReq = perVertexR[i] ?? 0;
+
+      const v1x = prev[0] - curr[0];
+      const v1y = prev[1] - curr[1];
+      const v2x = next[0] - curr[0];
+      const v2y = next[1] - curr[1];
+      const l1 = Math.hypot(v1x, v1y);
+      const l2 = Math.hypot(v2x, v2y);
+
+      if (rReq <= 1e-6 || l1 <= 1e-6 || l2 <= 1e-6) {
+        out.push([curr[0], curr[1]]);
+        continue;
+      }
+
+      const u1x = v1x / l1;
+      const u1y = v1y / l1;
+      const u2x = v2x / l2;
+      const u2y = v2y / l2;
+      const dot = Math.max(-1, Math.min(1, u1x * u2x + u1y * u2y));
+      const theta = Math.acos(dot);
+
+      if (theta < 1e-3 || Math.PI - theta < 1e-3) {
+        out.push([curr[0], curr[1]]);
+        continue;
+      }
+
+      const halfTheta = theta * 0.5;
+      const tanHalf = Math.tan(halfTheta);
+      const maxTanDist = Math.min(l1, l2) * 0.45;
+      const tanDist = Math.min(rReq / tanHalf, maxTanDist);
+      const rEff = tanDist * tanHalf;
+
+      if (rEff <= 1e-6) {
+        out.push([curr[0], curr[1]]);
+        continue;
+      }
+
+      const t1x = curr[0] + u1x * tanDist;
+      const t1y = curr[1] + u1y * tanDist;
+      const t2x = curr[0] + u2x * tanDist;
+      const t2y = curr[1] + u2y * tanDist;
+
+      let bx = u1x + u2x;
+      let by = u1y + u2y;
+      const bLen = Math.hypot(bx, by);
+      if (bLen <= 1e-8) {
+        out.push([curr[0], curr[1]]);
+        continue;
+      }
+      bx /= bLen;
+      by /= bLen;
+
+      const centerDist = rEff / Math.sin(halfTheta);
+      const cx = curr[0] + bx * centerDist;
+      const cy = curr[1] + by * centerDist;
+
+      const a1 = Math.atan2(t1y - cy, t1x - cx);
+      const a2 = Math.atan2(t2y - cy, t2x - cx);
+      let da = a2 - a1;
+      while (da > Math.PI) da -= Math.PI * 2;
+      while (da < -Math.PI) da += Math.PI * 2;
+
+      for (let s = 0; s <= segs; s++) {
+        const a = a1 + (s / segs) * da;
+        out.push([cx + Math.cos(a) * rEff, cy + Math.sin(a) * rEff]);
+      }
+    }
+
+    return stripClosingDuplicate2D(out);
+  };
+
   return {
     createBeveledBox,
     bevelMesh,
     groundMesh,
     placeOnTop,
     placeRelative,
+    placeOnSurface,
+    getHumanoidLandmarks,
+    roundedRect,
+    circle,
+    slot,
+    filletPolygon,
     mergeMeshes,
     mirrorMesh,
     arrayAlongPath,

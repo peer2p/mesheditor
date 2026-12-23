@@ -38,6 +38,11 @@ export class RigWeightTool extends AbstractTool {
         type: 'boolean',
         description: 'Keep rigid accessory parts (eyes, caps, buttons, hair) bound rigidly to their parent bone (default true).',
       },
+      targetMeshNames: {
+        type: 'array',
+        description: 'Optional explicit list of mesh names to rig together with the same skeleton.',
+        items: { type: 'string' },
+      },
       boneNameOrIndex: {
         anyOf: [{ type: 'string' }, { type: 'integer' }],
         description: 'Bone name (e.g. "UpperArm_L") or bone index for weight painting or posing.',
@@ -96,10 +101,16 @@ export class RigWeightTool extends AbstractTool {
 
     if (action === 'auto_rig') {
       const preset = (args.preset || 'humanoid') as AutoRigPreset;
+      const targetMeshes = Array.isArray(args.targetMeshNames)
+        ? args.targetMeshNames
+            .map((n: any) => context.findMeshByNameOrId(String(n || '').trim()))
+            .filter((m: any): m is Mesh => m instanceof Mesh && !m.isDisposed())
+        : undefined;
       const skel = ctrl.createAutoRig(mesh, preset, {
         weightMethod: args.weightMethod === 'envelope' ? 'envelope' : 'geodesic',
         useContourFit: args.useContourFit !== false,
         autoRigidParts: args.autoRigidParts !== false,
+        ...(targetMeshes && targetMeshes.length > 0 ? { targetMeshes } : {}),
       });
       const stats = ctrl.analyzeWeights(mesh);
       return JSON.stringify({

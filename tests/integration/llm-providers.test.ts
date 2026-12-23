@@ -801,17 +801,18 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
       expect(ollamaOpts.style.display).toBe('none');
       expect(endpointSummary.textContent).toContain('Claude');
 
-      // Change Anthropic max tokens & caching checkbox
-      const maxTokensInput = container.querySelector('#aiAnthropicMaxTokensInput') as HTMLInputElement;
+      // Change unified max output tokens & Anthropic caching checkbox
+      const maxTokensInput = container.querySelector('#aiMaxTokensInput') as HTMLInputElement;
       const cachingCheck = container.querySelector('#aiAnthropicCachingCheck') as HTMLInputElement;
-      maxTokensInput.value = '16384';
+      expect(maxTokensInput.value).toBe('16384');
+      maxTokensInput.value = '24576';
       maxTokensInput.dispatchEvent(new Event('change', { bubbles: true }));
       cachingCheck.checked = false;
       cachingCheck.dispatchEvent(new Event('change', { bubbles: true }));
 
       const storedAnthropic = JSON.parse(localStorage.getItem(AI_AGENT_STORAGE_KEY) || '{}');
       expect(storedAnthropic.protocol).toBe('anthropic');
-      expect(storedAnthropic.maxTokens).toBe(16384);
+      expect(storedAnthropic.maxTokens).toBe(24576);
       expect(storedAnthropic.promptCaching).toBe(false);
 
       // 2. Select Ollama Native from dropdown -> shows num_ctx selector
@@ -1170,6 +1171,135 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
         app.dispose();
         container.remove();
       }
+    });
+
+    it('defaults Max Output Tokens to 16384 and maps it cleanly across every provider protocol with HTTP 400 fallback', async () => {
+      const {
+        buildProtocolChatPayload,
+        DEFAULT_MAX_OUTPUT_TOKENS,
+      } = await import('../../src/ai/LLMProviderAdapter');
+
+      expect(DEFAULT_MAX_OUTPUT_TOKENS).toBe(16384);
+      expect(service.aiAgent.getConfig().maxTokens).toBe(16384);
+
+      const sampleMessages = [
+        { role: 'system', content: 'You are a 3D modeler.' },
+        { role: 'user', content: 'Hello' },
+      ];
+
+      // 1. Default 16384 mapped per protocol
+      const openaiStd = buildProtocolChatPayload(
+        { protocol: 'openai' },
+        sampleMessages,
+        [],
+        false,
+        'gpt-4o'
+      );
+      expect(openaiStd.max_tokens).toBe(16384);
+      expect(openaiStd.max_completion_tokens).toBeUndefined();
+
+      const openaiReasoning = buildProtocolChatPayload(
+        { protocol: 'openai', maxTokens: 20480 },
+        sampleMessages,
+        [],
+        false,
+        'gpt-5'
+      );
+      expect(openaiReasoning.max_completion_tokens).toBe(20480);
+      expect(openaiReasoning.max_tokens).toBeUndefined();
+
+      const azurePayload = buildProtocolChatPayload(
+        { protocol: 'azure_openai', maxTokens: 12288 },
+        sampleMessages,
+        [],
+        false,
+        'gpt-4.1'
+      );
+      expect(azurePayload.max_tokens).toBe(12288);
+
+      const anthropicPayload = buildProtocolChatPayload(
+        { protocol: 'anthropic', maxTokens: 32768 },
+        sampleMessages,
+        [],
+        false,
+        'claude-sonnet-4-6'
+      );
+      expect(anthropicPayload.max_tokens).toBe(32768);
+
+      const geminiPayload = buildProtocolChatPayload(
+        { protocol: 'gemini', maxTokens: 24576 },
+        sampleMessages,
+        [],
+        false,
+        'gemini-3-flash-preview'
+      );
+      expect(geminiPayload.generationConfig.maxOutputTokens).toBe(24576);
+
+      const responsesPayload = buildProtocolChatPayload(
+        { protocol: 'openai_responses', maxTokens: 16384 },
+        sampleMessages,
+        [],
+        false,
+        'gpt-4.1'
+      );
+      expect(responsesPayload.max_output_tokens).toBe(16384);
+
+      const ollamaPayload = buildProtocolChatPayload(
+        { protocol: 'ollama_native', maxTokens: 16384 },
+        sampleMessages,
+        [],
+        false,
+        'qwen2.5-coder:14b'
+      );
+      expect(ollamaPayload.options.num_predict).toBe(16384);
+
+      // 2. Automatic HTTP 400 retry from max_tokens -> max_completion_tokens and caching
+      service.aiAgent.saveConfig({
+        protocol: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: 'sk-test',
+        model: 'custom-future-model',
+        maxTokens: 16384,
+      });
+
+      const sentBodies: any[] = [];
+      service.aiAgent.customFetch = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        sentBodies.push(body);
+        if (body.max_tokens !== undefined) {
+          return {
+            ok: false,
+            status: 400,
+            statusText: 'Bad Request',
+            text: async () =>
+              JSON.stringify({
+                error: {
+                  message: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+                },
+              }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [{ message: { role: 'assistant', content: 'OK' } }],
+          }),
+        };
+      }) as any;
+
+      const r1 = await service.aiAgent.runPrompt({ prompt: 'Hello', checkZFighting: false });
+      expect(r1.content).toBe('OK');
+      expect(sentBodies.length).toBe(2);
+      expect(sentBodies[0].max_tokens).toBe(16384);
+      expect(sentBodies[1].max_tokens).toBeUndefined();
+      expect(sentBodies[1].max_completion_tokens).toBe(16384);
+
+      // Next request immediately uses cached max_completion_tokens on the first try
+      await service.aiAgent.runPrompt({ prompt: 'Hello again', checkZFighting: false });
+      expect(sentBodies.length).toBe(3);
+      expect(sentBodies[2].max_tokens).toBeUndefined();
+      expect(sentBodies[2].max_completion_tokens).toBe(16384);
     });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { Mesh, MeshBuilder, NullEngine, Scene, Vector3, VertexBuffer } from '@babylonjs/core';
+import { Matrix, Mesh, MeshBuilder, NullEngine, Quaternion, Scene, Vector3, VertexBuffer } from '@babylonjs/core';
 import {
   analyzeMeshContour,
   buildContourFittedBipedSpecs,
@@ -224,6 +224,134 @@ describe('Smart Rigging: Contour Fitting, Geodesic Weights & AI Smart Rig', () =
       expect(skeleton.bones).toHaveLength(20);
       expect(parts.torso.skeleton).toBe(skeleton);
       expect(parts.cap.isVerticesDataPresent(VertexBuffer.MatricesWeightsKind)).toBe(true);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('bakes rotated/scaled multi-part accessories into bind space and prevents limb emblems/caps from pinning to Head/Chest', () => {
+    const canvas = document.createElement('canvas');
+    const svcEngine = new NullEngine();
+    const service = new MeshEditorService(canvas, {}, svcEngine);
+    try {
+      const parts = createSyntheticBipedMeshes(service.scene);
+
+      // Add stylized sports captain accessories with non-zero position, rotation, and non-uniform scaling
+      const armband = MeshBuilder.CreateCylinder('Captain_armband_L', { diameter: 0.18, height: 0.12, tessellation: 12 }, service.scene);
+      armband.position.set(-0.48, 1.24, 0);
+      armband.rotation.set(0, 0, Math.PI / 2);
+      armband.scaling.set(0.95, 1.4, 0.95);
+
+      const captainBadge = MeshBuilder.CreateBox('Captain_badge', { size: 0.06 }, service.scene);
+      captainBadge.position.set(-0.48, 1.24, 0.09);
+
+      const wristCuff = MeshBuilder.CreateCylinder('Wrist_cuff_L', { diameter: 0.14, height: 0.10, tessellation: 12 }, service.scene);
+      wristCuff.position.set(-0.82, 1.24, 0);
+      wristCuff.rotation.set(0, 0, Math.PI / 2);
+      wristCuff.scaling.set(0.4, 2.2, 0.4);
+
+      const shoulderCap = MeshBuilder.CreateSphere('Shoulder_cap_L', { diameter: 0.24, segments: 8 }, service.scene);
+      shoulderCap.position.set(-0.34, 1.32, 0);
+      shoulderCap.scaling.set(1.2, 0.7, 1.1);
+
+      const chestEmblem = MeshBuilder.CreateBox('Chess_rook_emblem', { width: 0.12, height: 0.16, depth: 0.03 }, service.scene);
+      chestEmblem.position.set(0, 1.16, 0.26);
+
+      const all = [...Object.values(parts), armband, captainBadge, wristCuff, shoulderCap, chestEmblem];
+      service.importedMeshes.push(...all);
+      service.selectMesh(parts.torso);
+
+      const origArmbandPos = armband.position.clone();
+      const origArmbandRot = armband.rotation.clone();
+      const origArmbandScale = armband.scaling.clone();
+
+      const skel = service.weightPaintController.createAutoRig(parts.torso, 'humanoid');
+      const specs = service.weightPaintController.getBoneSegments(parts.torso, skel);
+
+      // 1. Heuristic part rules must NOT pin chest emblems, arm badges, or shoulder caps to the wrong bone
+      expect(inferHeuristicPartRule(chestEmblem, specs)?.bone).toBe('Chest');
+      expect(inferHeuristicPartRule(captainBadge, specs)).toBeNull();
+      expect(inferHeuristicPartRule(shoulderCap, specs)).toBeNull();
+
+      // 2. Rotated/scaled accessories must be baked to identity transform in skeleton bind space
+      expect(armband.position.equalsWithEpsilon(Vector3.Zero(), 1e-4)).toBe(true);
+      expect(armband.rotation.equalsWithEpsilon(Vector3.Zero(), 1e-4)).toBe(true);
+      expect(armband.scaling.equalsWithEpsilon(Vector3.One(), 1e-4)).toBe(true);
+      expect(wristCuff.position.equalsWithEpsilon(Vector3.Zero(), 1e-4)).toBe(true);
+      expect(wristCuff.scaling.equalsWithEpsilon(Vector3.One(), 1e-4)).toBe(true);
+
+      // 3. Rotate the -X upper arm bone by 75 deg around Y and verify wristCuff stays attached to the arm
+      //    without flying behind the elbow or shearing!
+      const upperArmR = skel.bones.find((b) => b.name === 'UpperArm_R')!;
+      const upperArmNode = upperArmR.getTransformNode()!;
+      upperArmNode.computeWorldMatrix(true);
+      const pivot = upperArmNode.getAbsolutePosition().clone();
+
+      const cuffPos = wristCuff.getVerticesData(VertexBuffer.PositionKind)!;
+      const cuffIdx = wristCuff.getVerticesData(VertexBuffer.MatricesIndicesKind)!;
+      const cuffWts = wristCuff.getVerticesData(VertexBuffer.MatricesWeightsKind)!;
+
+      // Capture bind-pose bounding diameter of cuff
+      let bindMinX = Infinity, bindMaxX = -Infinity, bindMinY = Infinity, bindMaxY = -Infinity, bindMinZ = Infinity, bindMaxZ = -Infinity;
+      for (let i = 0; i < cuffPos.length / 3; i++) {
+        bindMinX = Math.min(bindMinX, cuffPos[i * 3]);
+        bindMaxX = Math.max(bindMaxX, cuffPos[i * 3]);
+        bindMinY = Math.min(bindMinY, cuffPos[i * 3 + 1]);
+        bindMaxY = Math.max(bindMaxY, cuffPos[i * 3 + 1]);
+        bindMinZ = Math.min(bindMinZ, cuffPos[i * 3 + 2]);
+        bindMaxZ = Math.max(bindMaxZ, cuffPos[i * 3 + 2]);
+      }
+      const bindCenter = new Vector3((bindMinX + bindMaxX) * 0.5, (bindMinY + bindMaxY) * 0.5, (bindMinZ + bindMaxZ) * 0.5);
+      const bindDiag = Math.hypot(bindMaxX - bindMinX, bindMaxY - bindMinY, bindMaxZ - bindMinZ);
+
+      const angle = (75 * Math.PI) / 180;
+      upperArmNode.rotationQuaternion = Quaternion.RotationAxis(Vector3.Up(), angle);
+      service.scene.render();
+      skel.prepare(true);
+
+      const mats = skel.getTransformMatrices(wristCuff);
+      const wm = wristCuff.getWorldMatrix();
+      const tmpM = new Matrix();
+      const v = new Vector3();
+      const acc = new Vector3();
+      const pOut = new Vector3();
+
+      let sMinX = Infinity, sMaxX = -Infinity, sMinY = Infinity, sMaxY = -Infinity, sMinZ = Infinity, sMaxZ = -Infinity;
+      for (let i = 0; i < cuffPos.length / 3; i++) {
+        v.set(cuffPos[i * 3], cuffPos[i * 3 + 1], cuffPos[i * 3 + 2]);
+        acc.set(0, 0, 0);
+        for (let k = 0; k < 4; k++) {
+          const w = cuffWts[i * 4 + k];
+          if (w <= 0) continue;
+          Matrix.FromArrayToRef(mats, Math.round(cuffIdx[i * 4 + k]) * 16, tmpM);
+          Vector3.TransformCoordinatesToRef(v, tmpM, pOut);
+          acc.addInPlace(pOut.scale(w));
+        }
+        Vector3.TransformCoordinatesToRef(acc, wm, pOut);
+        sMinX = Math.min(sMinX, pOut.x);
+        sMaxX = Math.max(sMaxX, pOut.x);
+        sMinY = Math.min(sMinY, pOut.y);
+        sMaxY = Math.max(sMaxY, pOut.y);
+        sMinZ = Math.min(sMinZ, pOut.z);
+        sMaxZ = Math.max(sMaxZ, pOut.z);
+      }
+
+      const skinnedCenter = new Vector3((sMinX + sMaxX) * 0.5, (sMinY + sMaxY) * 0.5, (sMinZ + sMaxZ) * 0.5);
+      const skinnedDiag = Math.hypot(sMaxX - sMinX, sMaxY - sMinY, sMaxZ - sMinZ);
+
+      const rotMat = new Matrix();
+      Quaternion.RotationAxis(Vector3.Up(), angle).toRotationMatrix(rotMat);
+      const expectedCenter = Vector3.TransformCoordinates(bindCenter.subtract(pivot), rotMat).add(pivot);
+
+      expect(Vector3.Distance(skinnedCenter, expectedCenter)).toBeLessThan(0.03);
+      expect(Math.abs(skinnedDiag - bindDiag)).toBeLessThan(0.03);
+
+      // 4. Undo must cleanly restore original unbaked transforms
+      service.undo();
+      expect(armband.skeleton).toBeNull();
+      expect(armband.position.equalsWithEpsilon(origArmbandPos, 1e-4)).toBe(true);
+      expect(armband.rotation.equalsWithEpsilon(origArmbandRot, 1e-4)).toBe(true);
+      expect(armband.scaling.equalsWithEpsilon(origArmbandScale, 1e-4)).toBe(true);
     } finally {
       service.dispose();
     }
