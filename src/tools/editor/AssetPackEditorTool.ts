@@ -39,7 +39,7 @@ export class AssetPackEditorTool extends AbstractEditorTool {
   public readonly category = 'Creation';
   public readonly icon = 'boxes';
   public readonly order = 2.5;
-  public readonly defaultOpen = false;
+  public readonly defaultOpen = true;
   public readonly isExclusive3DTool = false;
 
   public readonly description =
