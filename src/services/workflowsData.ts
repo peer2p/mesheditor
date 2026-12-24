@@ -302,7 +302,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "Path Extrusion",
       "Material & Texture"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/A95cUh8eQB4"
   },
   {
     "id": "create-3d-text-logos",
@@ -385,7 +385,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "Material & Texture",
       "Scene & Environment"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/GPlbHbGn1FA"
   },
   {
     "id": "hand-paint-3d-textures",
@@ -402,7 +402,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "UV Unwrap & Texel Density",
       "3D Texture Painter"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/4ScjJG_0a_E"
   },
   {
     "id": "project-decals-stickers",
@@ -537,7 +537,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "Keyframe Animator",
       "Animation Player"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/jw8xagpkQIE"
   },
   {
     "id": "prompt-to-3d-ai-agent",
