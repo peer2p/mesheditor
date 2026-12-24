@@ -258,7 +258,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Generate the mesh and apply materials'
     ],
     tools: ['Path Extrusion', 'Material & Texture'],
-    youtube: ''
+    youtube: 'https://youtu.be/A95cUh8eQB4'
   },
   {
     id: 'create-3d-text-logos',
@@ -332,7 +332,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Preview under different lighting in Scene & Environment and export'
     ],
     tools: ['Material & Texture', 'Scene & Environment'],
-    youtube: ''
+    youtube: 'https://youtu.be/GPlbHbGn1FA'
   },
   {
     id: 'hand-paint-3d-textures',
@@ -346,7 +346,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Save/bake the painted texture into the material and export as GLB'
     ],
     tools: ['UV Unwrap & Texel Density', '3D Texture Painter'],
-    youtube: ''
+    youtube: 'https://youtu.be/4ScjJG_0a_E'
   },
   {
     id: 'project-decals-stickers',
@@ -462,7 +462,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Preview playback and export the animated GLB'
     ],
     tools: ['Keyframe Animator', 'Animation Player'],
-    youtube: ''
+    youtube: 'https://youtu.be/jw8xagpkQIE'
   },
 
   // =========================================================================
