@@ -43,6 +43,7 @@ import {
   inferClipCategoryAndIcon,
   MotionSetLibrary,
 } from '../../src/animation/MotionSetLibrary';
+import { MeshEditorApp } from '../../src/MeshEditorApp';
 
 function createMockService() {
   const engine = new NullEngine();
@@ -717,5 +718,166 @@ Frame Time: 0.033333
     wpc.dispose();
     scene.dispose();
     engine.dispose();
+  });
+
+  it('disposes active character animation preview and restores bind pose when switching to another tool', async () => {
+    localStorage.clear();
+    document.body.className = '';
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const engine = new NullEngine({
+      renderWidth: 800,
+      renderHeight: 600,
+      textureSize: 256,
+      deterministicLockstep: false,
+      lockstepMaxSteps: 1,
+    });
+    const app = new MeshEditorApp({ container, engine });
+
+    try {
+      const scene = app.service.scene;
+      const mesh = MeshBuilder.CreateBox('HeroChar', { size: 1 }, scene);
+      const skel = createHumanoidSkeleton(scene);
+      mesh.skeleton = skel;
+      app.service.selectedMesh = mesh;
+      app.service.selectedNodes = [mesh];
+
+      const charSvc = app.service.characterAnimationService;
+      const upLegL = skel.bones.find((b) => b.name === 'UpLeg_L')!.getTransformNode()!;
+      const hips = skel.bones.find((b) => b.name === 'Hips')!.getTransformNode()!;
+
+      // Helper to verify every bone matches its recorded bind pose
+      const expectBindPose = () => {
+        for (const bone of skel.bones) {
+          const tNode = bone.getTransformNode();
+          if (!tNode) continue;
+          const rp: number[] = tNode.metadata?.restPosition;
+          const rq: number[] = tNode.metadata?.restRotationQuat;
+          if (rp) {
+            expect(tNode.position.x).toBeCloseTo(rp[0], 4);
+            expect(tNode.position.y).toBeCloseTo(rp[1], 4);
+            expect(tNode.position.z).toBeCloseTo(rp[2], 4);
+          }
+          if (rq && tNode.rotationQuaternion) {
+            expect(tNode.rotationQuaternion.x).toBeCloseTo(rq[0], 4);
+            expect(tNode.rotationQuaternion.y).toBeCloseTo(rq[1], 4);
+            expect(tNode.rotationQuaternion.z).toBeCloseTo(rq[2], 4);
+            expect(tNode.rotationQuaternion.w).toBeCloseTo(rq[3], 4);
+          }
+        }
+      };
+
+      // 1. Dock layout: open Character Animation, preview procedural clip, then switch to Material tool
+      app.setLayoutMode('dock', false);
+      app.toggleDialog('dialog-character-animation', true);
+      const previewGroup1 = charSvc.previewClip('walk', mesh)!;
+      expect(charSvc.hasActivePreview()).toBe(true);
+      expect(previewGroup1.isPlaying).toBe(true);
+      previewGroup1.goToFrame(10);
+      scene.render();
+      // Confirm bone moved away from identity rest rotation during walk preview
+      const rqRest: number[] = upLegL.metadata.restRotationQuat;
+      const movedDelta =
+        Math.abs(upLegL.rotationQuaternion!.x - rqRest[0]) +
+        Math.abs(upLegL.rotationQuaternion!.y - rqRest[1]) +
+        Math.abs(upLegL.rotationQuaternion!.z - rqRest[2]);
+      expect(movedDelta).toBeGreaterThan(0.05);
+
+      // Clicking Outliner should NOT cancel the active preview
+      const outlinerDialog = container.querySelector('#dialog-outliner') as HTMLElement;
+      app.bringDialogToFront(outlinerDialog);
+      expect(charSvc.hasActivePreview()).toBe(true);
+      expect(previewGroup1.isPlaying).toBe(true);
+
+      // Switching to another tool via Dock disposes preview & restores bind pose
+      app.activateDockTool('dialog-material');
+      expect(charSvc.hasActivePreview()).toBe(false);
+      expect(previewGroup1.isPlaying).toBe(false);
+      expect(previewGroup1.targetedAnimations.length).toBe(0);
+      expectBindPose();
+
+      // 2. Floating layout: open Character Animation, preview clip, then open/focus another tool
+      app.setLayoutMode('floating', false);
+      app.toggleDialog('dialog-character-animation', true);
+      const previewGroup2 = charSvc.previewClip('sit', mesh)!;
+      expect(charSvc.hasActivePreview()).toBe(true);
+      previewGroup2.goToFrame(5);
+      scene.render();
+
+      // Open another floating tool -> preview must be disposed and bind pose restored
+      app.toggleDialog('dialog-mesh', true);
+      expect(charSvc.hasActivePreview()).toBe(false);
+      expect(previewGroup2.isPlaying).toBe(false);
+      expect(previewGroup2.targetedAnimations.length).toBe(0);
+      expectBindPose();
+
+      // 3. Floating layout: focusing an already-open other floating tool dialog stops preview
+      app.toggleDialog('dialog-character-animation', true);
+      const previewGroup3 = charSvc.previewClip('run', mesh)!;
+      expect(charSvc.hasActivePreview()).toBe(true);
+      previewGroup3.goToFrame(6);
+      scene.render();
+
+      const meshDialog = container.querySelector('#dialog-mesh') as HTMLElement;
+      app.bringDialogToFront(meshDialog);
+      expect(charSvc.hasActivePreview()).toBe(false);
+      expect(previewGroup3.isPlaying).toBe(false);
+      expect(previewGroup3.targetedAnimations.length).toBe(0);
+      expectBindPose();
+
+      // 4. Previewing a MotionPackClip (imported / CC0 set) and switching tools disposes preview & resets bind pose
+      app.toggleDialog('dialog-character-animation', true);
+      const sampleBVH = `
+HIERARCHY
+ROOT Hips
+{
+  OFFSET 0.0 95.0 0.0
+  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+  JOINT Spine
+  {
+    OFFSET 0.0 15.0 0.0
+    CHANNELS 3 Zrotation Xrotation Yrotation
+    End Site
+    {
+      OFFSET 0.0 20.0 0.0
+    }
+  }
+}
+MOTION
+Frames: 3
+Frame Time: 0.033333
+0 95 0 0 0 0 10 25 15
+0 105 0 5 10 5 20 35 25
+0 95 0 0 0 0 10 25 15
+`.trim();
+      const pack = bvhToMotionPack(parseBVH(sampleBVH), 'PreviewBVH', false);
+      const previewPackGroup = await charSvc.previewMotionPack(pack, mesh);
+      expect(charSvc.hasActivePreview()).toBe(true);
+      previewPackGroup.goToFrame(1);
+      scene.render();
+      expect(hips.position.y).not.toBeCloseTo(hips.metadata.restPosition[1], 3);
+
+      app.toggleDialog('dialog-rigging', true);
+      expect(charSvc.hasActivePreview()).toBe(false);
+      expect(previewPackGroup.isPlaying).toBe(false);
+      expect(previewPackGroup.targetedAnimations.length).toBe(0);
+      expectBindPose();
+
+      // 5. Permanently applied clips are NOT disposed or reset when switching to another tool
+      app.toggleDialog('dialog-character-animation', true);
+      const appliedGroup = charSvc.applyClipToCharacter('walk', 'PermanentWalk', mesh);
+      expect(charSvc.hasActivePreview()).toBe(false);
+      expect(appliedGroup.isPlaying).toBe(true);
+
+      app.toggleDialog('dialog-anim', true);
+      expect(appliedGroup.isPlaying).toBe(true);
+      expect(appliedGroup.targetedAnimations.length).toBeGreaterThan(0);
+    } finally {
+      app.dispose();
+      engine.dispose();
+      container.remove();
+      document.body.className = '';
+      localStorage.clear();
+    }
   });
 });

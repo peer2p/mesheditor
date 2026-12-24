@@ -893,6 +893,12 @@ export function resetSkeletonToBindPose(skeleton: Skeleton): void {
     } else {
       tNode.rotation.set(0, 0, 0);
     }
+    if (typeof tNode.computeWorldMatrix === 'function') {
+      tNode.computeWorldMatrix(true);
+    }
+  }
+  if (typeof skeleton.prepare === 'function') {
+    skeleton.prepare(true);
   }
 }
 
@@ -931,6 +937,9 @@ export class CharacterAnimationService {
   public activeRetargetedClipName: string | null = null;
   private retargetedPacks: Map<string, MotionPackClip> = new Map();
   private previewGroup: AnimationGroup | null = null;
+  private previewSkeleton: Skeleton | null = null;
+  private previewRequestSeq = 0;
+  private pendingPreviewCount = 0;
   private crossfadeObserver: any = null;
 
   constructor(private readonly service: MeshEditorService) {}
@@ -1000,18 +1009,35 @@ export class CharacterAnimationService {
     return null;
   }
 
+  public hasActivePreview(): boolean {
+    return Boolean(
+      this.previewGroup ||
+        this.activePreviewClipId ||
+        this.activePreviewPack ||
+        this.pendingPreviewCount > 0
+    );
+  }
+
   public stopPreview(resetPose = false): void {
+    this.previewRequestSeq++;
     if (this.previewGroup) {
       this.previewGroup.stop();
       this.previewGroup.dispose();
       this.previewGroup = null;
     }
+    const targetSkeleton =
+      this.previewSkeleton &&
+      (!Array.isArray(this.service.scene.skeletons) ||
+        this.service.scene.skeletons.includes(this.previewSkeleton))
+        ? this.previewSkeleton
+        : null;
+    this.previewSkeleton = null;
     this.activePreviewClipId = null;
     this.activePreviewPack = null;
     if (resetPose) {
-      const rigged = this.getActiveRiggedMesh();
-      if (rigged?.skeleton) {
-        resetSkeletonToBindPose(rigged.skeleton);
+      const skeleton = targetSkeleton || this.getActiveRiggedMesh()?.skeleton || null;
+      if (skeleton) {
+        resetSkeletonToBindPose(skeleton);
       }
     }
   }
@@ -1036,13 +1062,20 @@ export class CharacterAnimationService {
     }
     this.stopPreview(true);
 
+    const requestToken = ++this.previewRequestSeq;
+    this.pendingPreviewCount++;
     const previewName = `__char_preview_pack_${pack.name}`;
-    const res = await applyMotionPackToSkeleton(this.service, rigged.skeleton, pack, {
-      clipName: previewName,
-      useAIFallback: false,
-      tuning: this.params,
-      autoPlay: true,
-    });
+    let res: Awaited<ReturnType<typeof applyMotionPackToSkeleton>>;
+    try {
+      res = await applyMotionPackToSkeleton(this.service, rigged.skeleton, pack, {
+        clipName: previewName,
+        useAIFallback: false,
+        tuning: this.params,
+        autoPlay: true,
+      });
+    } finally {
+      this.pendingPreviewCount = Math.max(0, this.pendingPreviewCount - 1);
+    }
     const group = res.animationGroup;
     // Keep preview out of public scene.animationGroups until permanently added
     const idx = this.service.scene.animationGroups.indexOf(group);
@@ -1053,7 +1086,17 @@ export class CharacterAnimationService {
     this.activeRetargetedClipName = null;
     this.service.loadAnimationsFromScene();
 
+    if (requestToken !== this.previewRequestSeq) {
+      group.stop();
+      group.dispose();
+      if (!this.previewGroup && rigged.skeleton) {
+        resetSkeletonToBindPose(rigged.skeleton);
+      }
+      return group;
+    }
+
     this.previewGroup = group;
+    this.previewSkeleton = rigged.skeleton;
     this.activePreviewPack = pack;
     this.activePreviewClipId = null;
     return group;
@@ -1623,7 +1666,9 @@ export class CharacterAnimationService {
     }
 
     this.previewGroup = group;
+    this.previewSkeleton = rigged.skeleton;
     this.activePreviewClipId = clipId;
+    this.activePreviewPack = null;
     group.play(clipDef.loop);
     return group;
   }

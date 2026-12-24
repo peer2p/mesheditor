@@ -1,0 +1,308 @@
+<div id="dialog-asset-pack" class="floating-dialog" style="top: 84px; right: 365px; width: 440px; display: none">
+  <div class="dialog-header">
+    <span class="dialog-title"><i class="app-icon" data-lucide="boxes"></i> AI Asset Pack</span>
+    <div class="dialog-actions">
+      <button class="dialog-btn btn-help" title="Help &amp; Tool Guide" aria-label="Help"><i class="app-icon" data-lucide="help-circle"></i></button>
+      <button class="dialog-btn btn-min" title="Minimize" aria-label="Minimize"><i class="app-icon" data-lucide="minus"></i></button>
+      <button class="dialog-btn btn-close" title="Close" aria-label="Close"><i class="app-icon" data-lucide="x"></i></button>
+    </div>
+  </div>
+
+  <!-- Slim progress bar while planning or batch-generating -->
+  <div id="assetPackProgressTrack" class="asset-pack-progress-track" style="display: none;">
+    <div id="assetPackProgressFill" class="asset-pack-progress-fill" style="width: 0%;"></div>
+  </div>
+
+  <div class="dialog-body asset-pack-body">
+    <!-- Provider & Pipeline Bar -->
+    <div class="ai-endpoint-summary asset-pack-provider-bar">
+      <span class="ai-endpoint-dot" id="assetPackEndpointDot"></span>
+      <span id="assetPackEndpointText" class="asset-pack-endpoint-text">Script-First One-Shot Batch</span>
+      <span class="asset-pack-mode-pill" title="Uses Script-First one-shot PBR generation (no Visual Critique). Use AI Mesh Agent for follow-up edits.">Script-First</span>
+      <button type="button" class="ai-link-btn" id="btnAssetPackOpenSettings" title="Open AI Provider Settings" aria-label="AI Settings">
+        <i class="app-icon" data-lucide="settings"></i>
+      </button>
+    </div>
+
+    <!-- Section Tabs -->
+    <div class="asset-pack-tabs" role="tablist" aria-label="Asset Pack Generator Sections">
+      <button type="button" id="assetPackTabBrief" class="asset-pack-tab active" role="tab" aria-selected="true">1. Brief</button>
+      <button type="button" id="assetPackTabAssets" class="asset-pack-tab" role="tab" aria-selected="false">2. Assets <span id="assetPackTabCountBadge" class="asset-pack-tab-badge">0</span></button>
+      <button type="button" id="assetPackTabExport" class="asset-pack-tab" role="tab" aria-selected="false" title="Row/Shelf-Packing Layout &amp; Export">3. Export</button>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 1: BRIEF & PLANNING (PHASE 1)                                   -->
+    <!-- =================================================================== -->
+    <div id="assetPackPaneBrief" class="asset-pack-pane" style="display: flex;">
+      <div class="tool-control-group asset-pack-field">
+        <label class="tool-label" for="assetPackPresetSelect">Quick Pack Preset</label>
+        <select id="assetPackPresetSelect" class="tool-select">
+          <option value="">Choose a starter theme preset...</option>
+        </select>
+      </div>
+
+      <div class="tool-control-group asset-pack-field">
+        <label class="tool-label" for="assetPackThemeInput">Pack Theme &amp; Visual Style</label>
+        <textarea
+          id="assetPackThemeInput"
+          class="tool-input asset-pack-textarea"
+          rows="3"
+          placeholder="Describe your game/level theme, art style, materials, and mood (e.g. 'Stylized medieval tavern props with weathered oak, forged iron, and warm brass')..."
+        ></textarea>
+      </div>
+
+      <div class="tool-control-group asset-pack-field">
+        <label class="tool-label" for="assetPackRequestedItemsInput">Requested Assets / Motifs <span class="tool-sublabel">(Optional)</span></label>
+        <textarea
+          id="assetPackRequestedItemsInput"
+          class="tool-input asset-pack-textarea"
+          rows="2"
+          placeholder="List specific items (e.g. 'wooden barrel, iron lantern, treasure chest') or leave empty to extract motifs from theme &amp; reference images..."
+        ></textarea>
+      </div>
+
+      <div class="asset-pack-grid-2">
+        <div class="asset-pack-field">
+          <label class="tool-label" for="assetPackCountInput">Asset Count</label>
+          <input id="assetPackCountInput" type="number" class="tool-number asset-pack-full-input" min="1" max="30" step="1" value="6" />
+        </div>
+        <div class="asset-pack-field">
+          <label class="tool-label" for="assetPackConcurrencyInput" title="Maximum parallel LLM requests during batch generation. Scene commits remain serial and atomic.">Max Parallel Calls</label>
+          <input id="assetPackConcurrencyInput" type="number" class="tool-number asset-pack-full-input" min="1" max="8" step="1" value="3" />
+        </div>
+      </div>
+
+      <!-- Global Reference Images -->
+      <div class="asset-pack-field">
+        <div class="tool-row" style="gap: 8px;">
+          <label class="tool-label" style="margin: 0;">Global Style / Inspiration Images</label>
+          <button type="button" id="btnAssetPackAddGlobalImg" class="tool-btn asset-pack-secondary-btn asset-pack-btn-sm" title="Attach global style or inspiration images (or drag &amp; drop / Ctrl+V)">
+            <i class="app-icon" data-lucide="image"></i>
+            <span>Add Images</span>
+          </button>
+          <input type="file" id="assetPackGlobalImgInput" accept="image/*" multiple style="display: none;" />
+        </div>
+        <div id="assetPackGlobalDropzone" class="asset-pack-dropzone">
+          <span class="tool-sublabel">Drop images, paste with <strong>Ctrl/Cmd+V</strong>, or click "Add Images". Per-slot images can also be added in Tab 2.</span>
+        </div>
+        <div id="assetPackGlobalImagesStrip" class="asset-pack-thumb-strip" style="display: none;"></div>
+        <label class="asset-pack-checkbox-row" style="margin-top: 2px;">
+          <input type="checkbox" id="assetPackSendGlobalToWorkers" checked />
+          <span class="tool-sublabel" style="color: #c9d1d9;">Send global reference images to each Script-First asset worker</span>
+        </label>
+      </div>
+
+      <!-- Phase 1 Actions -->
+      <div class="tool-row asset-pack-action-row">
+        <button type="button" id="btnAssetPackPlan" class="tool-btn tool-btn-primary asset-pack-flex-btn">
+          <i class="app-icon" data-lucide="sparkles"></i>
+          <span id="assetPackPlanBtnLabel">Plan Asset Pack</span>
+        </button>
+        <button type="button" id="btnAssetPackCancelPlan" class="tool-btn asset-pack-secondary-btn asset-pack-btn-danger" style="display: none;" title="Cancel Planning">
+          <i class="app-icon" data-lucide="square"></i>
+          <span>Stop</span>
+        </button>
+        <button type="button" id="btnAssetPackManualAdd" class="tool-btn asset-pack-secondary-btn" title="Add an empty asset slot manually without Phase 1 planning">
+          <i class="app-icon" data-lucide="plus"></i>
+          <span>Manual</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 2: PLANNED ASSETS, STYLE BIBLE & BATCH QUEUE (PHASE 2)          -->
+    <!-- =================================================================== -->
+    <div id="assetPackPaneAssets" class="asset-pack-pane" style="display: none;">
+      <!-- Collapsible Style Bible Card -->
+      <details id="assetPackStyleBibleDetails" class="asset-pack-bible-card">
+        <summary class="asset-pack-bible-summary">
+          <span class="asset-pack-bible-summary-left"><i class="app-icon" data-lucide="palette"></i> Style Bible: <strong id="assetPackBibleTitlePreview">Not planned yet</strong></span>
+          <span id="assetPackBibleSwatchesPreview" class="asset-pack-swatches"></span>
+        </summary>
+        <div class="asset-pack-bible-body">
+          <div class="asset-pack-grid-2" style="margin-bottom: 6px;">
+            <div class="asset-pack-field">
+              <label class="tool-label" for="assetPackNameInput">Pack Name</label>
+              <input id="assetPackNameInput" type="text" class="tool-input asset-pack-full-input" placeholder="e.g. Medieval Dungeon Props" />
+            </div>
+            <div class="asset-pack-field">
+              <label class="tool-label" for="assetPackStyleNameInput">Style Name</label>
+              <input id="assetPackStyleNameInput" type="text" class="tool-input asset-pack-full-input" placeholder="e.g. Stylized PBR" />
+            </div>
+          </div>
+          <div class="asset-pack-field" style="margin-bottom: 6px;">
+            <label class="tool-label" for="assetPackStyleSummaryInput">Style Summary</label>
+            <textarea id="assetPackStyleSummaryInput" class="tool-input asset-pack-textarea" rows="2"></textarea>
+          </div>
+          <div class="asset-pack-field" style="margin-bottom: 6px;">
+            <label class="tool-label" for="assetPackPaletteInput">Color Palette (comma-separated Hex)</label>
+            <input id="assetPackPaletteInput" type="text" class="tool-input asset-pack-full-input" placeholder="#8b5a2b, #4a5568, #c9a66b" />
+          </div>
+          <div class="asset-pack-field" style="margin-bottom: 6px;">
+            <label class="tool-label" for="assetPackMaterialsInput">PBR Materials Guidance</label>
+            <textarea id="assetPackMaterialsInput" class="tool-input asset-pack-textarea" rows="2"></textarea>
+          </div>
+          <div class="asset-pack-grid-2">
+            <div class="asset-pack-field">
+              <label class="tool-label" for="assetPackScaleInput">Scale Guidance</label>
+              <input id="assetPackScaleInput" type="text" class="tool-input asset-pack-full-input" />
+            </div>
+            <div class="asset-pack-field">
+              <label class="tool-label" for="assetPackDetailBudgetInput">Detail / Poly Budget</label>
+              <input id="assetPackDetailBudgetInput" type="text" class="tool-input asset-pack-full-input" />
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- Batch Execution Controls -->
+      <div class="asset-pack-batch-bar">
+        <div class="tool-row asset-pack-action-row" style="margin-bottom: 6px;">
+          <button type="button" id="btnAssetPackGenerate" class="tool-btn tool-btn-primary asset-pack-flex-btn">
+            <i class="app-icon" data-lucide="play"></i>
+            <span id="assetPackGenerateBtnLabel">Generate Pack</span>
+          </button>
+          <button type="button" id="btnAssetPackPause" class="tool-btn asset-pack-secondary-btn asset-pack-flex-btn" style="display: none;" title="Pause batch dispatch (in-flight assets finish safely)">
+            <i class="app-icon" data-lucide="pause"></i>
+            <span>Pause</span>
+          </button>
+          <button type="button" id="btnAssetPackResume" class="tool-btn tool-btn-primary asset-pack-flex-btn" style="display: none;" title="Resume paused batch">
+            <i class="app-icon" data-lucide="play"></i>
+            <span>Resume</span>
+          </button>
+          <button type="button" id="btnAssetPackCancel" class="tool-btn asset-pack-secondary-btn asset-pack-btn-danger" style="display: none;" title="Cancel batch generation (already generated assets stay in scene)">
+            <i class="app-icon" data-lucide="square"></i>
+            <span>Cancel</span>
+          </button>
+        </div>
+
+        <div class="tool-row" style="gap: 8px;">
+          <label class="asset-pack-checkbox-row" title="Clear existing scene meshes before generating this pack. When unchecked, the pack is placed cleanly beside existing objects.">
+            <input type="checkbox" id="assetPackClearSceneCheck" />
+            <span class="tool-sublabel" style="color: #c9d1d9;">Clear scene first</span>
+          </label>
+          <div class="tool-row" style="gap: 5px;">
+            <span class="tool-sublabel">Parallel:</span>
+            <input id="assetPackConcurrencyQuick" type="number" class="tool-number" min="1" max="8" step="1" value="3" style="width: 52px; padding: 2px 6px;" />
+          </div>
+        </div>
+
+        <!-- Live Working Feedback Banner (visible during active batch generation) -->
+        <div id="assetPackLiveBanner" class="asset-pack-live-banner" style="display: none;" role="status" aria-live="polite">
+          <div class="asset-pack-live-header">
+            <span class="asset-pack-live-title">
+              <i class="app-icon asset-pack-spin" data-lucide="loader-2"></i>
+              <span id="assetPackLiveHeadline">Generating assets...</span>
+            </span>
+            <span id="assetPackLiveTimer" class="asset-pack-live-timer">0:00</span>
+          </div>
+          <div class="asset-pack-live-bar-track">
+            <div id="assetPackLiveBarFill" class="asset-pack-live-bar-fill" style="width: 8%;"></div>
+          </div>
+          <div id="assetPackLiveDetail" class="asset-pack-live-detail">Starting Script-First workers...</div>
+        </div>
+
+        <div id="assetPackBatchStatusLine" class="asset-pack-status-line">
+          Plan an asset pack in Tab 1 or add manual slots below.
+        </div>
+      </div>
+
+      <!-- Hidden file input reused for per-slot reference image uploads -->
+      <input type="file" id="assetPackSlotImgInput" accept="image/*" multiple style="display: none;" />
+
+      <!-- Scrollable Slot Queue -->
+      <div id="assetPackSlotList" class="asset-pack-slot-list"></div>
+
+      <div class="tool-row asset-pack-action-row" style="margin-top: 2px;">
+        <button type="button" id="btnAssetPackAddSlot" class="tool-btn asset-pack-secondary-btn asset-pack-flex-btn">
+          <i class="app-icon" data-lucide="plus"></i>
+          <span>Add Asset Slot</span>
+        </button>
+        <button type="button" id="btnAssetPackBackToBrief" class="tool-btn asset-pack-secondary-btn" title="Edit theme or re-plan">
+          <i class="app-icon" data-lucide="arrow-left"></i>
+          <span>Brief</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 3: ROW/SHELF-PACKING LAYOUT, EXPORT BRIDGE & LOG                -->
+    <!-- =================================================================== -->
+    <div id="assetPackPaneExport" class="asset-pack-pane" style="display: none;">
+      <div class="asset-pack-section-card">
+        <div class="asset-pack-section-heading">
+          <i class="app-icon" data-lucide="layout-grid"></i>
+          <span>Row / Shelf-Packing Layout</span>
+        </div>
+        <div class="asset-pack-grid-2" style="margin-bottom: 8px;">
+          <div class="asset-pack-field">
+            <label class="tool-label" for="assetPackPaddingInput">Spacing (m)</label>
+            <input id="assetPackPaddingInput" type="number" class="tool-number asset-pack-full-input" min="0.1" max="20" step="0.1" value="0.8" />
+          </div>
+          <div class="asset-pack-field">
+            <label class="tool-label" for="assetPackMaxRowWidthInput" title="0 = automatic balanced square shelf width">Max Row Width (m, 0=Auto)</label>
+            <input id="assetPackMaxRowWidthInput" type="number" class="tool-number asset-pack-full-input" min="0" max="200" step="0.5" value="0" />
+          </div>
+        </div>
+        <div id="assetPackLayoutSummary" class="tool-help-box" style="margin-bottom: 8px; font-size: 11px;">
+          No pack assets committed to the scene yet.
+        </div>
+        <div class="tool-row asset-pack-action-row">
+          <button type="button" id="btnAssetPackReflow" class="tool-btn asset-pack-secondary-btn asset-pack-flex-btn">
+            <i class="app-icon" data-lucide="refresh-cw"></i>
+            <span>Reflow Packing</span>
+          </button>
+          <button type="button" id="btnAssetPackFocusAll" class="tool-btn asset-pack-secondary-btn asset-pack-flex-btn">
+            <i class="app-icon" data-lucide="crosshair"></i>
+            <span>Focus Pack</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="asset-pack-section-card">
+        <div class="asset-pack-section-heading">
+          <i class="app-icon" data-lucide="download"></i>
+          <span>Export Bridge</span>
+        </div>
+        <div class="asset-pack-field" style="margin-bottom: 8px;">
+          <label class="tool-label" for="assetPackExportFilename">Export Base Filename</label>
+          <input id="assetPackExportFilename" type="text" class="tool-input asset-pack-full-input" placeholder="my_asset_pack" />
+        </div>
+        <div class="asset-pack-export-stack">
+          <button type="button" id="btnAssetPackExportGlb" class="tool-btn tool-btn-primary asset-pack-full-btn">
+            <i class="app-icon" data-lucide="package"></i>
+            <span>Export Combined Pack (.glb)</span>
+          </button>
+          <button type="button" id="btnAssetPackExportZip" class="tool-btn asset-pack-secondary-btn asset-pack-full-btn">
+            <i class="app-icon" data-lucide="file-archive"></i>
+            <span>Export Individual Assets (.zip of .glb)</span>
+          </button>
+          <button type="button" id="btnAssetPackOpenExportModal" class="tool-btn asset-pack-secondary-btn asset-pack-full-btn">
+            <i class="app-icon" data-lucide="sliders"></i>
+            <span>Full Export Dialog (Draco / OBJ / STL)...</span>
+          </button>
+        </div>
+        <p class="tool-sublabel" style="margin: 6px 0 0 0; line-height: 1.4;">
+          Combined <strong>.glb</strong> preserves root-level TransformNodes on the non-overlapping grid. Individual <strong>.zip</strong> centers each asset at <code>(0, 0, 0)</code> grounded at <code>Y = 0</code> alongside <code>manifest.json</code>.
+        </p>
+      </div>
+
+      <div class="asset-pack-section-card">
+        <div class="tool-row" style="gap: 8px; margin-bottom: 6px;">
+          <span class="asset-pack-section-heading" style="margin: 0; flex: 1; min-width: 0;">
+            <i class="app-icon" data-lucide="terminal"></i>
+            <span>Batch Activity Log</span>
+          </span>
+          <button type="button" id="btnAssetPackClearScenePack" class="tool-btn asset-pack-secondary-btn asset-pack-btn-sm asset-pack-btn-danger" title="Remove all root TransformNodes created by this asset pack">
+            <i class="app-icon" data-lucide="trash-2"></i>
+            <span>Delete Pack</span>
+          </button>
+        </div>
+        <div id="assetPackActivityLog" class="asset-pack-log">
+          <div class="asset-pack-log-entry info">Ready. Configure a theme and click "Plan Asset Pack".</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

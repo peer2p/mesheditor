@@ -166,6 +166,17 @@
             </p>
           </div>
 
+          <!-- Feature 6c: AI Asset Pack Generator -->
+          <div class="feature-box">
+            <div class="feature-box-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path><path d="m3.3 7 8.7 5 8.7-5"></path><path d="M12 22V12"></path></svg>
+            </div>
+            <h4 class="feature-box-title">AI Asset Pack Generator</h4>
+            <p class="feature-box-desc">
+              Batch-generate cohesive 3D game asset packs using a 2-phase <strong>Style Bible</strong> planner, global &amp; per-slot reference images (<kbd>Ctrl/Cmd+V</kbd>), bounded parallel one-shot <strong>Script-First</strong> execution, non-overlapping <strong>Row/Shelf-Packing</strong> under root-level <code>TransformNode</code>s, single-asset Re-Roll, and combined <code>.glb</code> or individual origin-centered <code>.zip</code> export.
+            </p>
+          </div>
+
           <!-- Feature 7 -->
           <div class="feature-box">
             <div class="feature-box-icon">
@@ -890,6 +901,63 @@
                 <span class="card-tag">Bake to GLB PBR</span>
                 <span class="card-tag">Godot / Unity / Three / WGSL</span>
                 <span class="card-tag">.babylon Persistence</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="ai-asset-pack" style="margin-top: 56px; padding-top: 48px; border-top: 1px solid var(--border-color);">
+          <div class="section-header" style="margin-bottom: 36px;">
+            <span class="section-tag">AI Asset Pack Generator &amp; Batch Kitbashing</span>
+            <h3 class="section-title" style="font-size: 32px;">Generate Style-Consistent 3D Game Asset Packs in One Batch.</h3>
+            <p class="section-desc">
+              Open <strong>Tools &rarr; Creation &rarr; AI Asset Pack</strong> to turn a level theme, item list, or inspiration images into a cohesive pack of PBR 3D assets. A dedicated <strong>Style Bible</strong> keeps colors, materials, and scale aligned across every asset, while hybrid-parallel one-shot <strong>Script-First</strong> execution and non-overlapping <strong>Row/Shelf-Packing</strong> build clean game-ready packs fast.
+            </p>
+          </div>
+
+          <div class="ai-feature-card-grid">
+            <div class="feature-card">
+              <div class="card-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path></svg>
+              </div>
+              <h4 class="card-title">2-Phase Style Bible &amp; Global / Per-Slot References</h4>
+              <p class="card-desc">
+                Phase 1 drafts an editable <strong>Style Bible</strong> (palette hex swatches, PBR material rules, scale, detail budget) plus <em>N</em> editable asset prompts from your brief or starter presets. Attach global inspiration images via upload, drag &amp; drop, or <kbd>Ctrl</kbd>/<kbd>Cmd+V</kbd>, and optionally assign dedicated reference images to individual asset slots.
+              </p>
+              <div class="card-tags">
+                <span class="card-tag">Shared Style Bible</span>
+                <span class="card-tag">Per-Slot Images</span>
+                <span class="card-tag">Starter Theme Presets</span>
+              </div>
+            </div>
+
+            <div class="feature-card">
+              <div class="card-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+              </div>
+              <h4 class="card-title">Hybrid Parallelism &amp; Non-Overlapping Shelf Packing</h4>
+              <p class="card-desc">
+                Configure <strong>Max Parallel Calls (1&ndash;8)</strong> to parallelize one-shot Script-First LLM requests while committing Babylon.js geometry serially and atomically. Every asset lands under its own root-level <code>TransformNode</code> centered at <code>(0, 0, 0)</code> grounded on <code>Y = 0</code>, arranged automatically via non-overlapping <strong>Row/Shelf-Packing</strong> with live spacing &amp; row-width reflow.
+              </p>
+              <div class="card-tags">
+                <span class="card-tag">1&ndash;8 Parallel Workers</span>
+                <span class="card-tag">Root TransformNodes</span>
+                <span class="card-tag">Zero Overlap</span>
+              </div>
+            </div>
+
+            <div class="feature-card">
+              <div class="card-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+              </div>
+              <h4 class="card-title">Re-Roll, Pause/Cancel &amp; Combined GLB / Individual ZIP</h4>
+              <p class="card-desc">
+                Track active workers and elapsed time in a live progress banner, <strong>Pause/Resume</strong> or <strong>Cancel</strong> while keeping finished assets intact, and <strong>Re-Roll</strong> single slots with a tweak note (or refine further in <strong>AI Mesh Agent</strong>). Export one combined <code>.glb</code> kitbash pack or a <code>.zip</code> of individual origin-centered <code>.glb</code> files with <code>manifest.json</code>.
+              </p>
+              <div class="card-tags">
+                <span class="card-tag">Single-Asset Re-Roll</span>
+                <span class="card-tag">Pause / Resume / Cancel</span>
+                <span class="card-tag">GLB Pack &amp; ZIP Bundle</span>
               </div>
             </div>
           </div>

@@ -483,6 +483,20 @@ window.MESH_EDITOR_WORKFLOWS = [
     youtube: 'https://youtu.be/tTr5Pdzaz7w'
   },
   {
+    id: 'generate-ai-asset-pack',
+    category: 'AI & MCP Pipelines',
+    title: 'Generate a Cohesive 3D Game Asset Pack in One Batch',
+    summary: 'Plan a shared Style Bible and batch-generate N style-consistent PBR 3D assets on a non-overlapping shelf-packed grid, then export as combined GLB or individual ZIP.',
+    steps: [
+      'Open Tools → Creation → AI Asset Pack, describe your theme (or pick a preset), set asset count & max parallel calls, and optionally attach/paste (Ctrl/Cmd+V) global inspiration images',
+      'Click Plan Asset Pack to generate a shared Style Bible and editable asset slots, then refine prompts or attach per-slot reference images',
+      'Click Generate Pack to run hybrid-parallel one-shot Script-First builds with live progress, Pause/Resume/Cancel, and non-overlapping Row/Shelf-Packing under root TransformNodes',
+      'Re-Roll individual slots if needed (or refine in AI Mesh Agent) and export as a combined .glb pack or a .zip of individual origin-centered .glb files + manifest.json'
+    ],
+    tools: ['AI Asset Pack', 'AI Mesh Agent'],
+    youtube: ''
+  },
+  {
     id: 'ai-edit-existing-model',
     category: 'AI & MCP Pipelines',
     title: 'Inspect & Modify an Existing Scene via AI',

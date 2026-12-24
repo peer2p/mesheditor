@@ -23,8 +23,17 @@ export class CharacterAnimationUIService {
   private selectedClipId: string | null = 'idle_loop';
   private isGeneratingAI = false;
   private retuneTimer: ReturnType<typeof setTimeout> | null = null;
+  private previewInteractionSeq = 0;
 
   constructor(private readonly app: MeshEditorAppHost) {}
+
+  public cancelPendingPreview(): void {
+    this.previewInteractionSeq++;
+    if (this.retuneTimer) {
+      clearTimeout(this.retuneTimer);
+      this.retuneTimer = null;
+    }
+  }
 
   public init(): void {
     if (this.isWired) return;
@@ -139,6 +148,7 @@ export class CharacterAnimationUIService {
 
     // Reset bind pose
     document.getElementById('btnCharAnimResetPose')?.addEventListener('click', () => {
+      this.cancelPendingPreview();
       for (const ag of this.app.service.scene.animationGroups) {
         ag.stop();
       }
@@ -310,6 +320,7 @@ export class CharacterAnimationUIService {
     const svc = this.app.service.characterAnimationService;
     const statusEl = document.getElementById('charAnimImportStatus');
     const lower = file.name.toLowerCase();
+    const interactionToken = ++this.previewInteractionSeq;
     if (statusEl) statusEl.textContent = `Loading animation set "${file.name}"...`;
 
     try {
@@ -361,8 +372,12 @@ export class CharacterAnimationUIService {
       if (statusEl) statusEl.textContent = msg;
       this.app.service.events.onToast?.(msg, 'success');
 
-      // Auto-preview the first clip if a rigged character is selected
-      if (newSet.clips[0] && svc.getActiveRiggedMesh()?.skeleton) {
+      // Auto-preview the first clip if a rigged character is selected and user stayed in Character Animation
+      if (
+        interactionToken === this.previewInteractionSeq &&
+        newSet.clips[0] &&
+        svc.getActiveRiggedMesh()?.skeleton
+      ) {
         const nameInput = document.getElementById('charAnimClipNameInput') as HTMLInputElement | null;
         if (nameInput) nameInput.value = newSet.clips[0].name;
         await svc.previewMotionPack(packs[0]);
@@ -438,15 +453,18 @@ export class CharacterAnimationUIService {
         grid.querySelectorAll<HTMLButtonElement>('[data-char-clip]').forEach((b) =>
           b.classList.toggle('active', b.dataset.charClip === clipId)
         );
+        const interactionToken = ++this.previewInteractionSeq;
         try {
           if (setDef.sourceKind === 'procedural') {
             svc.previewClip(clipId);
           } else {
             const pack = await svc.motionLibrary.resolveClipPack(setDef.id, clipId);
+            if (interactionToken !== this.previewInteractionSeq) return;
             if (!pack) throw new Error(`Could not load clip "${clipItem?.name || clipId}".`);
             await svc.previewMotionPack(pack);
           }
         } catch (err) {
+          if (interactionToken !== this.previewInteractionSeq) return;
           this.app.service.events.onToast?.((err as Error).message, 'warning');
         }
       });

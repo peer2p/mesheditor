@@ -17,6 +17,7 @@ const TOOLS = [
   { className: 'VoxelPainterEditorTool', file: 'VoxelPainterEditorTool.ejs', id: 'dialog-voxel-painter' },
   { className: 'PathExtrusionEditorTool', file: 'PathExtrusionEditorTool.ejs', id: 'dialog-path-extrusion' },
   { className: 'AIAgentEditorTool', file: 'AIAgentEditorTool.ejs', id: 'dialog-ai-agent' },
+  { className: 'AssetPackEditorTool', file: 'AssetPackEditorTool.ejs', id: 'dialog-asset-pack' },
   { className: 'MeshPropertiesEditorTool', file: 'MeshPropertiesEditorTool.ejs', id: 'dialog-mesh' },
   { className: 'MaterialEditorTool', file: 'MaterialEditorTool.ejs', id: 'dialog-material' },
   { className: 'UVUnwrapEditorTool', file: 'UVUnwrapEditorTool.ejs', id: 'dialog-uv-unwrap' },

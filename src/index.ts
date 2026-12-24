@@ -21,6 +21,7 @@ export * from './textures/ExternalImageGeneratorService';
 export * from './ImageUtils';
 export * from './heightmap';
 export * from './tools';
+export * from './assetPack';
 export * from './Neural3DGeneratorService';
 export * from './ai/LLMProviderAdapter';
 export * from './AIAgentService';

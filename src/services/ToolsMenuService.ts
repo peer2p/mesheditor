@@ -798,6 +798,7 @@ export class ToolsMenuService {
         restoreFocusTarget: rootBtn,
         fromPointer: !fromKeyboard,
       });
+      this.app.windowLayout?.stopCharacterAnimationPreviewIfSwitchingTo?.(null);
       await item.onClick();
     });
 

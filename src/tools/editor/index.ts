@@ -1,6 +1,7 @@
 import { ToolInterface } from '../ToolInterface';
 import { AbstractEditorTool } from './AbstractEditorTool';
 import { AIAgentEditorTool } from './AIAgentEditorTool';
+import { AssetPackEditorTool } from './AssetPackEditorTool';
 import { AnimationPlayerEditorTool } from './AnimationPlayerEditorTool';
 import { KeyframeAnimatorEditorTool } from './KeyframeAnimatorEditorTool';
 import { CharacterAnimationEditorTool } from './CharacterAnimationEditorTool';
@@ -32,6 +33,7 @@ import { TOOL_VIEWS, getToolViewTemplate } from './toolViews';
 export {
   AbstractEditorTool,
   AIAgentEditorTool,
+  AssetPackEditorTool,
   AnimationPlayerEditorTool,
   KeyframeAnimatorEditorTool,
   CharacterAnimationEditorTool,
@@ -76,6 +78,7 @@ export function createBuiltinEditorTools(): ToolInterface[] {
     new VoxelPainterEditorTool(),
     new PathExtrusionEditorTool(),
     new AIAgentEditorTool(),
+    new AssetPackEditorTool(),
     new MeshPropertiesEditorTool(),
     new MaterialEditorTool(),
     new UVUnwrapEditorTool(),

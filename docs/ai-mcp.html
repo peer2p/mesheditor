@@ -70,6 +70,7 @@
         <div class="subnav-pills">
           <a href="#llm-capabilities" class="subnav-pill">LLM-Powered Features</a>
           <a href="#ai-copilot" class="subnav-pill">Human + AI Copilot</a>
+          <a href="#ai-asset-pack" class="subnav-pill">AI Asset Pack</a>
           <a href="#llm-integrations" class="subnav-pill">6 LLM APIs &amp; Local Models</a>
           <a href="#mcp-integration" class="subnav-pill">Live MCP Server</a>
           <a href="#neural-3d" class="subnav-pill">Neural 3D Generators</a>
@@ -94,6 +95,10 @@
             <li>
               <strong>Edit &amp; Extend Existing 3D Scenes via Chat (AI Mesh Agent):</strong>
               Add details, adjust proportions, move, scale, or recolor already loaded models directly in the viewport.
+            </li>
+            <li>
+              <strong>Batch-Generate Cohesive Game Asset Packs (AI Asset Pack):</strong>
+              Plan a shared Style Bible and generate entire batches of style-consistent PBR 3D assets in parallel using one-shot Script-First generation, arranged automatically on a non-overlapping Row/Shelf-Packing grid and exportable as a combined <code>.glb</code> or a <code>.zip</code> of individual origin-centered <code>.glb</code> files.
             </li>
             <li>
               <strong>AI Texture Generator:</strong>
@@ -536,6 +541,69 @@
                 <span class="card-tag">Foliage Splats</span>
                 <span class="card-tag">Hybrid Scenes</span>
               </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+         AI ASSET PACK GENERATOR (2-PHASE BATCH PIPELINE)
+         ========================================================================= -->
+    <section id="ai-asset-pack" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-tag">AI Asset Pack Generator &bull; Tools &rarr; Creation</span>
+          <h2 class="section-title">Generate Cohesive 3D Asset Packs in One Batch.</h2>
+          <p class="section-desc">
+            Build entire sets of style-consistent props, furniture, foliage, or modular level kits for your game in one workflow.
+            Powered by a <strong>2-Phase Style Bible pipeline</strong> and <strong>hybrid-parallel Script-First</strong> one-shot generation&mdash;no Visual Critique loops, zero mesh overlaps, and game-ready root <code>TransformNode</code> pivots.
+          </p>
+        </div>
+
+        <div class="ai-feature-card-grid">
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path></svg>
+            </div>
+            <h3 class="card-title">Phase 1: Art Director &amp; Shared Style Bible</h3>
+            <p class="card-desc">
+              Describe a level theme, pick a starter preset, list must-have motifs (or let the LLM infer them), and attach global inspiration images via upload, drag &amp; drop, or <kbd>Ctrl</kbd>/<kbd>Cmd+V</kbd>. The planner creates an editable <strong>Style Bible</strong> (color palette, PBR material rules, scale, poly budget) and <em>N</em> distinct asset slots&mdash;and you can attach extra reference images to individual slots before generating.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Editable Style Bible</span>
+              <span class="card-tag">Global &amp; Per-Slot Images</span>
+              <span class="card-tag">Ctrl/Cmd+V Paste</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path><path d="m3.3 7 8.7 5 8.7-5"></path><path d="M12 22V12"></path></svg>
+            </div>
+            <h3 class="card-title">Phase 2: Hybrid Parallelism &amp; Row/Shelf-Packing</h3>
+            <p class="card-desc">
+              One-shot <strong>Script-First</strong> LLM calls run in parallel up to your chosen <strong>Max Parallel Calls (1&ndash;8)</strong> limit, while Babylon.js scene commits run serially and atomically to avoid name or state collisions. Each asset is wrapped under its own root-level <code>TransformNode</code>, normalized to bottom-center <code>(0, 0, 0)</code>, and reflowed onto a guaranteed non-overlapping <strong>Row/Shelf-Packing</strong> grid with configurable padding.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Bounded Parallel LLM</span>
+              <span class="card-tag">Root TransformNodes</span>
+              <span class="card-tag">Zero-Overlap Shelf Pack</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            </div>
+            <h3 class="card-title">Re-Roll, Pause/Cancel &amp; GLB / ZIP Export Bridge</h3>
+            <p class="card-desc">
+              Monitor live progress with an active-worker banner and elapsed timer, <strong>Pause/Resume</strong> or <strong>Cancel</strong> without losing already-built assets, and <strong>Re-Roll</strong> any individual card with an optional tweak hint (or open <strong>AI Mesh Agent</strong> for deeper follow-up edits). Export either a combined <code>.glb</code> kitbash sheet or a <code>.zip</code> of individual origin-centered <code>.glb</code> assets plus <code>manifest.json</code>.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Single-Asset Re-Roll</span>
+              <span class="card-tag">Pause / Cancel</span>
+              <span class="card-tag">Combined GLB &amp; Individual ZIP</span>
             </div>
           </div>
         </div>

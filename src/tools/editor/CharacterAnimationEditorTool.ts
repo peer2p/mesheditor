@@ -42,6 +42,10 @@ export class CharacterAnimationEditorTool extends AbstractEditorTool {
 </ul>
 `.trim();
 
+  public isActive(app: any): boolean {
+    return Boolean(app?.service?.characterAnimationService?.hasActivePreview?.());
+  }
+
   public onOpen(app: any): void {
     app.characterAnimationUI?.refreshUI();
   }
@@ -50,11 +54,28 @@ export class CharacterAnimationEditorTool extends AbstractEditorTool {
     app.characterAnimationUI?.refreshUI();
   }
 
+  public onMinimize(app: any): void {
+    this.stopPreviewIfActive(app);
+  }
+
+  public onDeactivate(app: any): void {
+    this.stopPreviewIfActive(app);
+  }
+
   public onClose(app: any): void {
-    app.service?.characterAnimationService?.stopPreview(true);
+    this.stopPreviewIfActive(app);
   }
 
   public onUpdateUI(app: any): void {
     app.characterAnimationUI?.refreshUI();
+  }
+
+  private stopPreviewIfActive(app: any): void {
+    app?.characterAnimationUI?.cancelPendingPreview?.();
+    const charSvc = app?.service?.characterAnimationService;
+    if (charSvc?.hasActivePreview?.()) {
+      charSvc.stopPreview(true);
+      app?.characterAnimationUI?.refreshUI?.();
+    }
   }
 }

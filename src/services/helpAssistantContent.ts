@@ -300,7 +300,7 @@ export const HELP_TOUR_STEPS: HelpTourStep[] = [
     fallbackSelector: '#dockToolBar',
     placement: 'left',
     description:
-      'Creation holds your core 3D modeling tools: AI Mesh Agent, Create Mesh, Facet & Vertex Editor, Figure Sculpt & Retopo, Constructive Solid Geometry (CSG), and Gaussian Splatting.',
+      'Creation holds your core 3D modeling tools: AI Mesh Agent, AI Asset Pack, Create Mesh, Facet & Vertex Editor, Figure Sculpt & Retopo, Constructive Solid Geometry (CSG), and Gaussian Splatting.',
     tip: 'Click any icon in the category strip at the top of the dock to browse that category without losing your open panel.',
     prepare: {
       selectDockCategory: 'Creation',
@@ -1023,6 +1023,13 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
             icon: 'mic',
             descriptionHtml:
               'Click the <strong>Microphone icon</strong> in the AI panel and describe your model out loud—great when brainstorming on a tablet or laptop.',
+          },
+          {
+            title: 'Batch-Generate an Entire Asset Pack',
+            badge: 'AI Asset Pack',
+            icon: 'boxes',
+            descriptionHtml:
+              'Need a full set of matching props for a level? Open <strong>Tools → Creation → AI Asset Pack</strong> to plan a shared <strong>Style Bible</strong>, paste global or per-slot inspiration images (<kbd>Cmd/Ctrl+V</kbd>), generate <em>N</em> assets in parallel on a non-overlapping shelf grid, re-roll individual pieces, and export one combined <code>.glb</code> or a <code>.zip</code> of individual origin-centered <code>.glb</code> files.',
           },
         ],
       },

@@ -1306,7 +1306,36 @@ export class WindowLayoutService {
     }
   }
 
+  /**
+   * Stops and disposes any active Character Animation preview and restores the rigged mesh
+   * to its bind pose whenever the user switches to another editor tool.
+   */
+  public stopCharacterAnimationPreviewIfSwitchingTo(targetDialogId?: string | null): void {
+    if (
+      targetDialogId === 'dialog-character-animation' ||
+      targetDialogId === 'dialog-outliner'
+    ) {
+      return;
+    }
+    const charTool = this.app.getToolByDialogId('dialog-character-animation');
+    if (charTool?.onDeactivate) {
+      charTool.onDeactivate(this.app);
+    } else {
+      (this.app as any).characterAnimationUI?.cancelPendingPreview?.();
+      const charSvc = this.app.service?.characterAnimationService;
+      if (charSvc?.hasActivePreview?.()) {
+        charSvc.stopPreview(true);
+      }
+    }
+  }
+
   public deactivateOtherExclusiveTools(exceptTool?: ToolInterface | null): void {
+    if (
+      exceptTool?.name !== 'character_animation' &&
+      exceptTool?.dialogId !== 'dialog-character-animation'
+    ) {
+      this.stopCharacterAnimationPreviewIfSwitchingTo(exceptTool?.dialogId ?? null);
+    }
     for (const other of this.app.editorTools) {
       if (other !== exceptTool && other.isExclusive3DTool) {
         other.onDeactivate?.(this.app);
@@ -1342,6 +1371,7 @@ export class WindowLayoutService {
           this.setStackpanelDrawerCollapsed(false);
         }
       }
+      this.stopCharacterAnimationPreviewIfSwitchingTo(dialog.id);
       if (this.app.isAIGenerating && tool?.isExclusive3DTool) {
         tool.onUpdateUI?.(this.app);
       } else {
@@ -1409,6 +1439,7 @@ export class WindowLayoutService {
     const tool = this.app.getToolByDialogId(id);
 
     if (willOpen) {
+      this.stopCharacterAnimationPreviewIfSwitchingTo(id);
       this.bringDialogToFront(dialog);
       this.applyDialogMinimizedState(dialog, false);
       if (this.app.layoutMode === 'stackpanel' || this.app.layoutMode === 'dock') {
@@ -1456,6 +1487,7 @@ export class WindowLayoutService {
       sidebarDialogs.forEach((d) => d.classList.remove('active-focus'));
       if (!activeDialog.classList.contains('minimized')) {
         activeDialog.classList.add('active-focus');
+        this.stopCharacterAnimationPreviewIfSwitchingTo(activeDialog.id);
       }
       return;
     }
@@ -1473,6 +1505,10 @@ export class WindowLayoutService {
 
     activeDialog.style.zIndex = '60';
     activeDialog.classList.add('active-focus');
+
+    if (!activeDialog.classList.contains('minimized')) {
+      this.stopCharacterAnimationPreviewIfSwitchingTo(activeDialog.id);
+    }
 
     // If an exclusive 3D tool dialog is brought to front, make it the active 3D tool
     const targetTool =
