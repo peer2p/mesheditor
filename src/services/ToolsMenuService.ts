@@ -1063,6 +1063,7 @@ export class ToolsMenuService {
     if (btnViewportRotation) {
       btnViewportRotation.classList.toggle('active', !!this.app.service.isViewportRotationActive?.());
     }
+    this.app.updateViewportShadingMenuState?.();
 
     this.app.renderDockToolbar();
     this.app.updateStackpanelDrawerUI();

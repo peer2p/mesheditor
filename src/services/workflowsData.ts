@@ -251,7 +251,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "Create Mesh",
       "Figure Sculpt & Retopo"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/6QzAmK46DgM"
   },
   {
     "id": "minicad-precision-parts",
@@ -285,7 +285,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "Voxel Painter",
       "File → Export"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/_9iHPJEV0CU"
   },
   {
     "id": "extrude-cables-pipes-paths",
@@ -520,7 +520,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "Character Animation",
       "File → Export"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/dsr4JDN3JCY"
   },
   {
     "id": "keyframe-object-animation",

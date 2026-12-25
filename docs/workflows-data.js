@@ -216,7 +216,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Retopologize / decimate if needed, then unwrap and texture'
     ],
     tools: ['Create Mesh', 'Figure Sculpt & Retopo'],
-    youtube: ''
+    youtube: 'https://youtu.be/6QzAmK46DgM'
   },
   {
     id: 'minicad-precision-parts',
@@ -244,7 +244,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Bake/export the resulting optimized mesh as GLB or OBJ'
     ],
     tools: ['Voxel Painter', 'File → Export'],
-    youtube: ''
+    youtube: 'https://youtu.be/_9iHPJEV0CU'
   },
   {
     id: 'extrude-cables-pipes-paths',
@@ -448,7 +448,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Bake into the character and export as GLB'
     ],
     tools: ['Character Animation', 'File → Export'],
-    youtube: ''
+    youtube: 'https://youtu.be/dsr4JDN3JCY'
   },
   {
     id: 'keyframe-object-animation',

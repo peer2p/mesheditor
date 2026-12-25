@@ -190,6 +190,25 @@
             <span class="dropdown-arrow"><i class="app-icon arrow-icon" data-lucide="chevron-down"></i></span>
           </button>
           <div class="dropdown-menu" id="menuView">
+            <div class="dropdown-header-label">Viewport Shading</div>
+            <button class="dropdown-item active" id="btnShadingTextured" title="Show materials and textures (default)" aria-pressed="true">
+              <span class="btn-icon"><i class="app-icon" data-lucide="image"></i></span>
+              <span class="btn-label">Textured</span>
+            </button>
+            <button class="dropdown-item" id="btnShadingSolid" title="Show neutral clay shading without textures" aria-pressed="false">
+              <span class="btn-icon"><i class="app-icon" data-lucide="box"></i></span>
+              <span class="btn-label">Solid</span>
+            </button>
+            <button class="dropdown-item" id="btnShadingWireframe" title="Show scene meshes as wireframe (Shift+Z)" aria-pressed="false">
+              <span class="btn-icon"><i class="app-icon" data-lucide="scan"></i></span>
+              <span class="btn-label">Wireframe</span>
+              <span class="shortcut-tag">⇧Z</span>
+            </button>
+            <button class="dropdown-item" id="btnShadingWireframeOverlay" title="Show textured surfaces with wireframe overlay" aria-pressed="false">
+              <span class="btn-icon"><i class="app-icon" data-lucide="layers"></i></span>
+              <span class="btn-label">Textured + Wireframe</span>
+            </button>
+            <div class="dropdown-divider"></div>
             <div class="dropdown-header-label">Layout Mode</div>
             <button class="dropdown-item" id="btnLayoutFloating" title="Floating layout: freely movable windows">
               <span class="btn-icon"><i class="app-icon" data-lucide="app-window"></i></span>

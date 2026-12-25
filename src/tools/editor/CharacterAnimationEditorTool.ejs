@@ -21,11 +21,13 @@
     <div class="tool-control-group">
       <div class="tool-row" style="justify-content: space-between;">
         <span class="sculpt-section-title"><i class="app-icon" data-lucide="library"></i> Animation Set</span>
-        <button type="button" id="btnCharAnimImportSetTop" class="tool-btn" style="padding: 2px 7px; font-size: 10px; height: 22px;" title="Import a GLB, BVH, or .anim.json file as a browsable Animation Set">
+        <button type="button" id="btnCharAnimImportSetTop" class="tool-btn" style="padding: 2px 7px; font-size: 10px; height: 22px;" title="Import a Mixamo GLB, GLTF, BVH, or .anim.json file as a browsable Animation Set">
           <i class="app-icon" data-lucide="file-up"></i> + Import Set
         </button>
       </div>
+      <input id="charAnimImportFile" type="file" accept=".glb,.gltf,.bvh,.json" style="display: none;" />
       <select id="charAnimSetSelect" class="tool-select" style="width: 100%;"></select>
+      <div id="charAnimImportStatus" class="tool-sublabel"></div>
     </div>
 
     <!-- Search Filter -->
@@ -92,16 +94,6 @@
         <span id="charAnimStackCount" class="tool-sublabel">0 clips</span>
       </div>
       <div id="charAnimAppliedList" class="char-anim-applied-list"></div>
-    </div>
-
-    <!-- Retarget External Mixamo GLB / BVH / Motion Pack -->
-    <div class="tool-control-group">
-      <div class="sculpt-section-title"><i class="app-icon" data-lucide="upload"></i> Import Custom Set (Mixamo / CC0 / BVH)</div>
-      <input id="charAnimImportFile" type="file" accept=".glb,.gltf,.bvh,.json" style="display: none;" />
-      <button type="button" id="btnCharAnimImport" class="tool-btn" style="width: 100%; justify-content: center;">
-        <i class="app-icon" data-lucide="file-up"></i> Load Set (.glb / .bvh / .anim.json)
-      </button>
-      <div id="charAnimImportStatus" class="tool-sublabel" style="min-height: 14px;"></div>
     </div>
 
     <!-- AI Character Motion Generator -->

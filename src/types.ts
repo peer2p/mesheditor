@@ -1,6 +1,7 @@
 import { Nullable, Quaternion, TransformNode, Vector3, Mesh, AnimationGroup } from '@babylonjs/core';
 
 export type SceneBackgroundMode = 'solid' | 'linear' | 'radial';
+export type ViewportShadingMode = 'textured' | 'solid' | 'wireframe' | 'wireframe_overlay';
 
 export interface TextureOptimizationInfo {
   name: string;
@@ -106,6 +107,7 @@ export interface MeshEditorServiceEvents {
   onAnimationsLoaded?: (names: string[], currentGroup: AnimationGroup | null) => void;
   onAnimProgress?: (currentFrame: number) => void;
   onViewportRotationChanged?: (active: boolean) => void;
+  onViewportShadingModeChanged?: (mode: ViewportShadingMode) => void;
   onExportModel?: (blob: Blob, filename: string, format: ExportOptions['format']) => Promise<boolean> | boolean;
 }
 

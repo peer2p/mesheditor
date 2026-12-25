@@ -202,9 +202,9 @@ export class CharacterAnimationUIService {
 
     // Import Custom Set (.glb / .gltf / .bvh / .anim.json)
     const fileInput = document.getElementById('charAnimImportFile') as HTMLInputElement | null;
-    const triggerImport = () => fileInput?.click();
-    document.getElementById('btnCharAnimImport')?.addEventListener('click', triggerImport);
-    document.getElementById('btnCharAnimImportSetTop')?.addEventListener('click', triggerImport);
+    document.getElementById('btnCharAnimImportSetTop')?.addEventListener('click', () => {
+      fileInput?.click();
+    });
 
     fileInput?.addEventListener('change', async () => {
       const file = fileInput.files?.[0];

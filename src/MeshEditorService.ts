@@ -172,6 +172,7 @@ import {
   ScreenshotMode,
   TextureOptimizationInfo,
   TransformSnapshot,
+  ViewportShadingMode,
 } from './types';
 import { createZipArchive, ZipEntryInput } from './utils/zipBuilder';
 
@@ -404,6 +405,18 @@ export class MeshEditorService {
   private viewportRotationLastTime: number | null = null;
   private viewportRotationSpeed: number = 0.35; // radians per second
   private cameraHasNativeAutoRotation: boolean = false;
+  private viewportShadingMode: ViewportShadingMode = 'textured';
+  private lastNonWireframeShadingMode: ViewportShadingMode = 'textured';
+  private viewportSolidMaterial: StandardMaterial | null = null;
+  private viewportWireframeOverlayMaterial: StandardMaterial | null = null;
+  private viewportWireframeOverlayRenderPassId: number | null = null;
+  private viewportShadingAppliedMeshes: Set<Mesh> = new Set();
+  private viewportShadingDirty: boolean = false;
+  private viewportShadingLastMeshCount: number = -1;
+  private viewportShadingSuspendedForExport: boolean = false;
+  private viewportShadingNewMeshObserver: Observer<AbstractMesh> | null = null;
+  private viewportShadingBeforeRenderObserver: Observer<Scene> | null = null;
+  private viewportShadingAfterDrawObserver: Observer<Scene> | null = null;
   public touchDragMode: 'orbit' | 'marquee' = 'orbit';
   public touchMultiSelectActive: boolean = false;
   public touchSnapActive: boolean = false;
@@ -763,6 +776,7 @@ export class MeshEditorService {
     }
 
     this.setupLoaderInterceptors();
+    this.initViewportShadingObservers();
   }
 
   private syncHardwareScalingLevel(): boolean {
@@ -792,6 +806,7 @@ export class MeshEditorService {
   public dispose(): void {
     this.viewportRotationActive = false;
     this.viewportRotationLastTime = null;
+    this.disposeViewportShadingResources();
     if (this.resizeHandler) {
       window.removeEventListener('resize', this.resizeHandler);
       this.resizeHandler = null;
@@ -3647,6 +3662,9 @@ export class MeshEditorService {
       },
     });
 
+    if (this.viewportShadingMode !== 'textured' && !this.viewportShadingSuspendedForExport) {
+      this.applyViewportShadingToMesh(mesh);
+    }
     this.updateStats();
     this.events.onSceneModified?.();
     this.events.onToast?.(`Created ${config.shape} "${mesh.name}"!`, 'success');
@@ -9919,6 +9937,7 @@ export class MeshEditorService {
       (format === 'babylon' || (!isGaussianSplatMesh(node) && !isGaussianSplatProxyMesh(node)));
     const restoreWireframeFillModes =
       format === 'glb' || format === 'gltf' ? normalizeWireframeFillModesForGltfExport(this.scene) : null;
+    const restoreViewportShading = this.suspendViewportShadingForExport();
 
     // Non-destructive export-time geometry & texture optimization snapshots
     const preExportVertexSnapshots: Array<{ mesh: Mesh; vertexData: VertexData }> = [];
@@ -10153,6 +10172,7 @@ export class MeshEditorService {
       this.events.onToast?.(`Export failed: ${err.message || err}`, 'error');
       this.events.onStatusChanged?.('Export error');
     } finally {
+      restoreViewportShading();
       restoreWireframeFillModes?.();
       // Restore non-destructive export-time texture replacements
       for (let i = preExportTextureReplacements.length - 1; i >= 0; i--) {
@@ -10187,6 +10207,7 @@ export class MeshEditorService {
     await this.texturePaintController?.prepareMeshesForExport();
     await this.heightmapController?.prepareMeshesForExport();
     const restoreWireframeFillModes = normalizeWireframeFillModesForGltfExport(this.scene);
+    const restoreViewportShading = this.suspendViewportShadingForExport();
     try {
       const shouldExport = (node: any) => this.shouldExportNode(node, false);
       const glb = await GLTF2Export.GLBAsync(this.scene, filename, {
@@ -10218,6 +10239,7 @@ export class MeshEditorService {
         }
       });
     } finally {
+      restoreViewportShading();
       restoreWireframeFillModes();
       this.heightmapController?.restoreMeshesAfterExport();
       this.texturePaintController?.restoreAfterExport();
@@ -11003,6 +11025,11 @@ export class MeshEditorService {
     this.selectedNodes = [];
     this.selectedMesh = null;
     this.selectedSubMeshId = null;
+    for (const mesh of Array.from(this.viewportShadingAppliedMeshes)) {
+      if (mesh.isDisposed()) {
+        this.viewportShadingAppliedMeshes.delete(mesh);
+      }
+    }
     this.undoStack = [];
     this.redoStack = [];
     this.savedUndoAction = null;
@@ -11212,6 +11239,327 @@ export class MeshEditorService {
     const next = !this.isViewportRotationActive();
     this.setViewportRotation(next);
     return next;
+  }
+
+  public getViewportShadingMode(): ViewportShadingMode {
+    return this.viewportShadingMode;
+  }
+
+  public getViewportShadingModeLabel(mode: ViewportShadingMode = this.viewportShadingMode): string {
+    switch (mode) {
+      case 'solid':
+        return 'Solid';
+      case 'wireframe':
+        return 'Wireframe';
+      case 'wireframe_overlay':
+        return 'Textured + Wireframe';
+      case 'textured':
+      default:
+        return 'Textured';
+    }
+  }
+
+  public setViewportShadingMode(mode: ViewportShadingMode): ViewportShadingMode {
+    const valid: ViewportShadingMode =
+      mode === 'solid' || mode === 'wireframe' || mode === 'wireframe_overlay' ? mode : 'textured';
+    if (valid !== 'wireframe') {
+      this.lastNonWireframeShadingMode = valid;
+    }
+    const changed = this.viewportShadingMode !== valid;
+    this.viewportShadingMode = valid;
+    this.viewportShadingDirty = false;
+    if (!this.viewportShadingSuspendedForExport) {
+      this.syncViewportShadingToScene();
+    }
+    if (changed) {
+      this.events.onViewportShadingModeChanged?.(valid);
+    }
+    return valid;
+  }
+
+  public toggleViewportWireframe(): ViewportShadingMode {
+    if (this.viewportShadingMode === 'wireframe') {
+      const restoreMode =
+        this.lastNonWireframeShadingMode && this.lastNonWireframeShadingMode !== 'wireframe'
+          ? this.lastNonWireframeShadingMode
+          : 'textured';
+      return this.setViewportShadingMode(restoreMode);
+    }
+    this.lastNonWireframeShadingMode = this.viewportShadingMode;
+    return this.setViewportShadingMode('wireframe');
+  }
+
+  private getMainViewportRenderPassId(): number {
+    return this.camera?.renderPassId ?? this.engine?.currentRenderPassId ?? 0;
+  }
+
+  private isViewportShadingTargetMesh(mesh: AbstractMesh | null | undefined): mesh is Mesh {
+    if (!mesh || mesh.isDisposed()) return false;
+    if (!(mesh instanceof Mesh)) return false;
+    if (mesh instanceof LinesMesh) return false;
+    const className = typeof mesh.getClassName === 'function' ? mesh.getClassName() : '';
+    if (className === 'LinesMesh' || className === 'InstancedLinesMesh') return false;
+    if (mesh === this.gridMesh || this.isEditorHelper(mesh)) return false;
+    if (isGaussianSplatMesh(mesh) || isGaussianSplatProxyMesh(mesh)) return false;
+    if (mesh.metadata?.isEditorHelper) return false;
+    return true;
+  }
+
+  private getOrCreateViewportSolidMaterial(): StandardMaterial {
+    if (this.viewportSolidMaterial && this.scene.materials.includes(this.viewportSolidMaterial)) {
+      return this.viewportSolidMaterial;
+    }
+    const mat = new StandardMaterial('editor_viewport_solid_mat', this.scene);
+    mat.diffuseColor = new Color3(0.72, 0.74, 0.78);
+    mat.specularColor = new Color3(0.16, 0.16, 0.18);
+    mat.specularPower = 24;
+    mat.backFaceCulling = false;
+    mat.twoSidedLighting = true;
+    mat.doNotSerialize = true;
+    mat.metadata = { isEditorHelper: true };
+    this.viewportSolidMaterial = mat;
+    return mat;
+  }
+
+  private getOrCreateViewportWireframeOverlayMaterial(): StandardMaterial {
+    if (
+      this.viewportWireframeOverlayMaterial &&
+      this.scene.materials.includes(this.viewportWireframeOverlayMaterial)
+    ) {
+      return this.viewportWireframeOverlayMaterial;
+    }
+    const mat = new StandardMaterial('editor_viewport_wireframe_overlay_mat', this.scene);
+    mat.wireframe = true;
+    mat.disableLighting = true;
+    mat.emissiveColor = new Color3(0.22, 0.72, 0.96);
+    mat.alpha = 0.55;
+    mat.zOffset = -2;
+    mat.zOffsetUnits = -2;
+    mat.disableDepthWrite = true;
+    mat.backFaceCulling = false;
+    mat.doNotSerialize = true;
+    mat.metadata = { isEditorHelper: true };
+    this.viewportWireframeOverlayMaterial = mat;
+    return mat;
+  }
+
+  private ensureViewportWireframeOverlayRenderPassId(): number | null {
+    if (this.viewportWireframeOverlayRenderPassId !== null) {
+      return this.viewportWireframeOverlayRenderPassId;
+    }
+    if (this.engine && typeof this.engine.createRenderPassId === 'function') {
+      this.viewportWireframeOverlayRenderPassId = this.engine.createRenderPassId('editor_viewport_wireframe_overlay');
+      return this.viewportWireframeOverlayRenderPassId;
+    }
+    return null;
+  }
+
+  private clearViewportShadingFromMesh(mesh: Mesh): void {
+    if (mesh.isDisposed()) return;
+    const mainPassId = this.getMainViewportRenderPassId();
+    mesh.overrideRenderingFillMode = null;
+    if (typeof mesh.setMaterialForRenderPass === 'function') {
+      mesh.setMaterialForRenderPass(mainPassId, undefined);
+      if (this.viewportWireframeOverlayRenderPassId !== null) {
+        mesh.setMaterialForRenderPass(this.viewportWireframeOverlayRenderPassId, undefined);
+      }
+    }
+  }
+
+  private applyViewportShadingToMesh(mesh: Mesh): void {
+    if (!this.isViewportShadingTargetMesh(mesh)) {
+      if (this.viewportShadingAppliedMeshes.has(mesh)) {
+        this.clearViewportShadingFromMesh(mesh);
+        this.viewportShadingAppliedMeshes.delete(mesh);
+      }
+      return;
+    }
+
+    const mainPassId = this.getMainViewportRenderPassId();
+    const mode = this.viewportShadingMode;
+
+    if (mode === 'textured') {
+      this.clearViewportShadingFromMesh(mesh);
+      this.viewportShadingAppliedMeshes.delete(mesh);
+      return;
+    }
+
+    if (mode === 'solid') {
+      mesh.overrideRenderingFillMode = null;
+      const solidMat = this.getOrCreateViewportSolidMaterial();
+      if (typeof mesh.setMaterialForRenderPass === 'function') {
+        mesh.setMaterialForRenderPass(mainPassId, solidMat);
+        if (this.viewportWireframeOverlayRenderPassId !== null) {
+          mesh.setMaterialForRenderPass(this.viewportWireframeOverlayRenderPassId, undefined);
+        }
+      }
+      this.viewportShadingAppliedMeshes.add(mesh);
+      return;
+    }
+
+    if (mode === 'wireframe') {
+      if (typeof mesh.setMaterialForRenderPass === 'function') {
+        mesh.setMaterialForRenderPass(mainPassId, undefined);
+        if (this.viewportWireframeOverlayRenderPassId !== null) {
+          mesh.setMaterialForRenderPass(this.viewportWireframeOverlayRenderPassId, undefined);
+        }
+      }
+      mesh.overrideRenderingFillMode = Material.WireFrameFillMode;
+      this.viewportShadingAppliedMeshes.add(mesh);
+      return;
+    }
+
+    // mode === 'wireframe_overlay'
+    mesh.overrideRenderingFillMode = null;
+    if (typeof mesh.setMaterialForRenderPass === 'function') {
+      mesh.setMaterialForRenderPass(mainPassId, undefined);
+      const overlayPassId = this.ensureViewportWireframeOverlayRenderPassId();
+      if (overlayPassId !== null) {
+        mesh.setMaterialForRenderPass(overlayPassId, this.getOrCreateViewportWireframeOverlayMaterial());
+      }
+    }
+    this.viewportShadingAppliedMeshes.add(mesh);
+  }
+
+  private syncViewportShadingToScene(): void {
+    for (const tracked of Array.from(this.viewportShadingAppliedMeshes)) {
+      if (tracked.isDisposed()) {
+        this.viewportShadingAppliedMeshes.delete(tracked);
+        continue;
+      }
+      if (this.viewportShadingMode === 'textured' || !this.isViewportShadingTargetMesh(tracked)) {
+        this.clearViewportShadingFromMesh(tracked);
+        this.viewportShadingAppliedMeshes.delete(tracked);
+      }
+    }
+
+    if (this.viewportShadingMode === 'textured') {
+      return;
+    }
+
+    for (const mesh of this.scene.meshes) {
+      if (this.isViewportShadingTargetMesh(mesh)) {
+        this.applyViewportShadingToMesh(mesh);
+      }
+    }
+    this.viewportShadingLastMeshCount = this.scene.meshes.length;
+  }
+
+  private renderViewportWireframeOverlayPass(): void {
+    if (this.viewportShadingSuspendedForExport || this.viewportShadingMode !== 'wireframe_overlay') {
+      return;
+    }
+    if (this.scene.activeCamera && this.camera && this.scene.activeCamera !== this.camera) {
+      return;
+    }
+    const overlayPassId = this.ensureViewportWireframeOverlayRenderPassId();
+    if (overlayPassId === null) return;
+    const overlayMat = this.getOrCreateViewportWireframeOverlayMaterial();
+
+    const prevPassId = this.engine.currentRenderPassId;
+    this.engine.currentRenderPassId = overlayPassId;
+    try {
+      if (typeof this.engine.setDepthBuffer === 'function') {
+        this.engine.setDepthBuffer(true);
+      }
+      for (const mesh of this.scene.meshes) {
+        if (!this.isViewportShadingTargetMesh(mesh)) continue;
+        if (!mesh.isEnabled() || !mesh.isVisible || mesh.visibility <= 0 || mesh.getTotalVertices() <= 0) {
+          continue;
+        }
+        if (this.isMeshWireframe(mesh)) continue;
+        if (!mesh.subMeshes || mesh.subMeshes.length === 0) continue;
+        if (
+          typeof mesh.getMaterialForRenderPass === 'function' &&
+          mesh.getMaterialForRenderPass(overlayPassId) !== overlayMat
+        ) {
+          mesh.setMaterialForRenderPass(overlayPassId, overlayMat);
+          this.viewportShadingAppliedMeshes.add(mesh);
+        }
+        for (const subMesh of mesh.subMeshes) {
+          subMesh.render(true);
+        }
+      }
+    } finally {
+      this.engine.currentRenderPassId = prevPassId;
+    }
+  }
+
+  private suspendViewportShadingForExport(): () => void {
+    if (this.viewportShadingMode === 'textured' && this.viewportShadingAppliedMeshes.size === 0) {
+      return () => {};
+    }
+    this.viewportShadingSuspendedForExport = true;
+    for (const mesh of Array.from(this.viewportShadingAppliedMeshes)) {
+      if (mesh.isDisposed()) {
+        this.viewportShadingAppliedMeshes.delete(mesh);
+      } else {
+        this.clearViewportShadingFromMesh(mesh);
+      }
+    }
+    return () => {
+      this.viewportShadingSuspendedForExport = false;
+      this.syncViewportShadingToScene();
+    };
+  }
+
+  private syncViewportShadingIfDirty(): void {
+    if (this.viewportShadingSuspendedForExport) return;
+    const meshCountChanged =
+      this.viewportShadingMode !== 'textured' &&
+      this.scene.meshes.length !== this.viewportShadingLastMeshCount;
+    if (this.viewportShadingDirty || meshCountChanged) {
+      this.viewportShadingDirty = false;
+      this.syncViewportShadingToScene();
+    }
+  }
+
+  private initViewportShadingObservers(): void {
+    this.viewportShadingNewMeshObserver = this.scene.onNewMeshAddedObservable.add(() => {
+      if (this.viewportShadingSuspendedForExport || this.viewportShadingMode === 'textured') return;
+      this.viewportShadingDirty = true;
+    });
+
+    this.viewportShadingBeforeRenderObserver = this.scene.onBeforeRenderObservable.add(() => {
+      this.syncViewportShadingIfDirty();
+    });
+
+    this.viewportShadingAfterDrawObserver = this.scene.onAfterDrawPhaseObservable.add(() => {
+      this.renderViewportWireframeOverlayPass();
+    });
+  }
+
+  private disposeViewportShadingResources(): void {
+    if (this.viewportShadingNewMeshObserver) {
+      this.scene?.onNewMeshAddedObservable?.remove(this.viewportShadingNewMeshObserver);
+      this.viewportShadingNewMeshObserver = null;
+    }
+    if (this.viewportShadingBeforeRenderObserver) {
+      this.scene?.onBeforeRenderObservable?.remove(this.viewportShadingBeforeRenderObserver);
+      this.viewportShadingBeforeRenderObserver = null;
+    }
+    if (this.viewportShadingAfterDrawObserver) {
+      this.scene?.onAfterDrawPhaseObservable?.remove(this.viewportShadingAfterDrawObserver);
+      this.viewportShadingAfterDrawObserver = null;
+    }
+    for (const mesh of Array.from(this.viewportShadingAppliedMeshes)) {
+      if (!mesh.isDisposed()) {
+        this.clearViewportShadingFromMesh(mesh);
+      }
+    }
+    this.viewportShadingAppliedMeshes.clear();
+    if (this.viewportWireframeOverlayRenderPassId !== null && this.engine?.releaseRenderPassId) {
+      this.engine.releaseRenderPassId(this.viewportWireframeOverlayRenderPassId);
+      this.viewportWireframeOverlayRenderPassId = null;
+    }
+    if (this.viewportSolidMaterial) {
+      this.viewportSolidMaterial.dispose();
+      this.viewportSolidMaterial = null;
+    }
+    if (this.viewportWireframeOverlayMaterial) {
+      this.viewportWireframeOverlayMaterial.dispose();
+      this.viewportWireframeOverlayMaterial = null;
+    }
   }
 
   public getOrbitPivotTarget(): Vector3 {

@@ -1443,6 +1443,10 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
               <td>Toggle Auto-Rotate Camera</td>
             </tr>
             <tr>
+              <td><span class="shortcut-tag">Shift+Z</span></td>
+              <td>Toggle Viewport Wireframe Shading</td>
+            </tr>
+            <tr>
               <td><span class="shortcut-tag">Del / Backspace</span></td>
               <td>Delete selected mesh(es) or facet</td>
             </tr>

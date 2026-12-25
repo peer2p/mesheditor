@@ -280,6 +280,9 @@ export class InputAndFileService {
         if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && lower === 'k') {
           return;
         }
+        if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && lower === 'z') {
+          return;
+        }
         stopViewportRotation();
       },
       { capture: true }
@@ -401,6 +404,9 @@ export class InputAndFileService {
           (this.app.service.camera as any).useAutoRotationBehavior = nextActive;
           this.app.updatePanelButtonStates();
           this.app.showToast(`Auto-rotate camera ${nextActive ? 'enabled' : 'disabled'}`, 'info');
+        } else if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && key === 'z') {
+          e.preventDefault();
+          this.app.toggleViewportWireframe();
         } else if (key === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           this.app.service.focusOnSelected();
         } else if ((e.metaKey || e.ctrlKey) && key === 'z') {
@@ -449,6 +455,9 @@ export class InputAndFileService {
         (this.app.service.camera as any).useAutoRotationBehavior = nextActive;
         this.app.updatePanelButtonStates();
         this.app.showToast(`Auto-rotate camera ${nextActive ? 'enabled' : 'disabled'}`, 'info');
+      } else if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && key === 'z') {
+        e.preventDefault();
+        this.app.toggleViewportWireframe();
       } else if (this.app.service.facetEditorActive && this.app.service.selectedFaceId !== null && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (!e.shiftKey && key === 'x') {
           e.preventDefault();

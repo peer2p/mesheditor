@@ -9,6 +9,7 @@ import {
   MeshEditorServiceEvents,
   PrimitiveShape,
   ScreenshotMode,
+  ViewportShadingMode,
 } from './types';
 import {
   getBuiltinEditorTools,
@@ -468,6 +469,10 @@ export class MeshEditorApp {
         this.updatePanelButtonStates();
         options.events?.onViewportRotationChanged?.(active);
       },
+      onViewportShadingModeChanged: (mode) => {
+        this.updateViewportShadingMenuState();
+        options.events?.onViewportShadingModeChanged?.(mode);
+      },
       onExportModel: async (blob, filename, format) => {
         let handled = false;
         if (this.adapter.saveExportedModel) {
@@ -862,6 +867,25 @@ export class MeshEditorApp {
       this.openScreenshotDialog();
     });
 
+    // Viewport Shading modes (Textured, Solid, Wireframe, Textured + Wireframe)
+    this.getElement('btnShadingTextured')?.addEventListener('click', () => {
+      this.closeAllDropdowns();
+      this.setViewportShadingMode('textured');
+    });
+    this.getElement('btnShadingSolid')?.addEventListener('click', () => {
+      this.closeAllDropdowns();
+      this.setViewportShadingMode('solid');
+    });
+    this.getElement('btnShadingWireframe')?.addEventListener('click', () => {
+      this.closeAllDropdowns();
+      this.setViewportShadingMode('wireframe');
+    });
+    this.getElement('btnShadingWireframeOverlay')?.addEventListener('click', () => {
+      this.closeAllDropdowns();
+      this.setViewportShadingMode('wireframe_overlay');
+    });
+    this.updateViewportShadingMenuState();
+
     // Layout Mode (Float vs Stack vs Dock)
     this.getElement('btnLayoutFloating')?.addEventListener('click', () => {
       this.closeAllDropdowns();
@@ -1227,6 +1251,41 @@ export class MeshEditorApp {
     const isVisible = this.orientationGizmo.isVisible();
     btn.classList.toggle('active', isVisible);
     btn.setAttribute('aria-pressed', String(isVisible));
+  }
+
+  public setViewportShadingMode(mode: ViewportShadingMode, options?: { silent?: boolean }): ViewportShadingMode {
+    const applied = this.service.setViewportShadingMode(mode);
+    this.updateViewportShadingMenuState();
+    if (!options?.silent) {
+      this.showToast(`Viewport shading: ${this.service.getViewportShadingModeLabel(applied)}`, 'info');
+    }
+    return applied;
+  }
+
+  public toggleViewportWireframe(options?: { silent?: boolean }): ViewportShadingMode {
+    const applied = this.service.toggleViewportWireframe();
+    this.updateViewportShadingMenuState();
+    if (!options?.silent) {
+      this.showToast(`Viewport shading: ${this.service.getViewportShadingModeLabel(applied)}`, 'info');
+    }
+    return applied;
+  }
+
+  public updateViewportShadingMenuState(): void {
+    const current = this.service.getViewportShadingMode();
+    const mapping: Array<[string, ViewportShadingMode]> = [
+      ['btnShadingTextured', 'textured'],
+      ['btnShadingSolid', 'solid'],
+      ['btnShadingWireframe', 'wireframe'],
+      ['btnShadingWireframeOverlay', 'wireframe_overlay'],
+    ];
+    for (const [id, mode] of mapping) {
+      const btn = this.getElement(id);
+      if (!btn) continue;
+      const isActive = current === mode;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
+    }
   }
 
   /**
