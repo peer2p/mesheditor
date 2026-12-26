@@ -1343,8 +1343,12 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
               <td>Clear selection (unless Shift or Cmd is held)</td>
             </tr>
             <tr>
-              <td>Right Click (Hold &amp; Drag)</td>
-              <td>Orbit &amp; rotate camera freely in 3D</td>
+              <td>Mouse Wheel (Forward / Backward)</td>
+              <td>Move camera forward (like W) or backward (like S)</td>
+            </tr>
+            <tr>
+              <td>Right Click or Middle Click (Hold &amp; Drag)</td>
+              <td>Orbit &amp; rotate camera at camera position</td>
             </tr>
           </table>
         `,

@@ -74,6 +74,7 @@ import { KeyframeAnimationService } from './animation/KeyframeAnimationService';
 import { CharacterAnimationService } from './animation/CharacterAnimationLibrary';
 import { ColladaConverter } from './loaders/ColladaConverter';
 import { createProceduralEnvironmentTexture } from './utils/proceduralEnvironment';
+import { serializeJsonToBlob } from './utils/jsonBlobSerializer';
 import { GridMaterial, TerrainMaterial } from '@babylonjs/materials';
 import { GLTF2Export, OBJExport, RegisterEXT_texture_webp, STLExport } from '@babylonjs/serializers';
 import { DataWriter } from '@babylonjs/serializers/glTF/2.0/dataWriter';
@@ -396,6 +397,9 @@ export class MeshEditorService {
   private onWindowPointerUpHandler: ((e: PointerEvent) => void) | null = null;
   private onWindowPointerCancelHandler: ((e: PointerEvent) => void) | null = null;
   private onWindowKeyDownHandler: ((e: KeyboardEvent) => void) | null = null;
+  private onCanvasWheelHandler: ((e: WheelEvent) => void) | null = null;
+  private onCanvasMouseDownHandler: ((e: MouseEvent) => void) | null = null;
+  private onCanvasAuxClickHandler: ((e: MouseEvent) => void) | null = null;
   private lastMarqueeEscapeEvent: KeyboardEvent | null = null;
 
   // Touch camera & gesture state (separates single-tap selection from 1-finger orbit & 2-finger pinch/pan)
@@ -629,9 +633,10 @@ export class MeshEditorService {
       });
     }
 
-    // Only right click (button 2) rotates camera on desktop; touch uses custom orbit/pinch/pan
+    // Right click (button 2) and middle click (button 1) rotate camera at camera position on desktop;
+    // touch uses custom orbit/pinch/pan
     if (this.camera.inputs?.attached?.mouse) {
-      (this.camera.inputs.attached.mouse as any).buttons = [2];
+      (this.camera.inputs.attached.mouse as any).buttons = [1, 2];
     }
     this.camera.inputs?.removeByType('FreeCameraTouchInput');
 
@@ -663,6 +668,51 @@ export class MeshEditorService {
         this.cancelPlacementMode();
       }
     });
+
+    // Prevent browser middle-click autoscroll so middle-drag cleanly orbits at camera position
+    this.onCanvasMouseDownHandler = (e: MouseEvent) => {
+      if (e.button === 1) {
+        e.preventDefault();
+      }
+    };
+    this.canvas.addEventListener('mousedown', this.onCanvasMouseDownHandler);
+
+    this.onCanvasAuxClickHandler = (e: MouseEvent) => {
+      if (e.button === 1) {
+        e.preventDefault();
+      }
+    };
+    this.canvas.addEventListener('auxclick', this.onCanvasAuxClickHandler);
+
+    // Mouse wheel forward/backward moves camera forward (W) / backward (S)
+    this.onCanvasWheelHandler = (e: WheelEvent) => {
+      if (this.isSceneInteractionLocked || !this.camera) return;
+      if (!Number.isFinite(e.deltaY) || e.deltaY === 0) return;
+
+      e.preventDefault();
+      if (this.isViewportRotationActive()) {
+        this.setViewportRotation(false);
+      }
+
+      let deltaY = e.deltaY;
+      if (e.deltaMode === 1) {
+        // DOM_DELTA_LINE
+        deltaY *= 33;
+      } else if (e.deltaMode === 2) {
+        // DOM_DELTA_PAGE
+        deltaY *= 400;
+      }
+      const clampedDeltaY = Math.max(-600, Math.min(600, deltaY));
+      // Wheel forward (deltaY < 0) moves camera forward (+1, like W);
+      // wheel backward (deltaY > 0) moves camera backward (-1, like S).
+      const notches = -clampedDeltaY / 100;
+      const step = notches * Math.max(0.05, this.camera.speed) * 1.5;
+
+      this.camera.computeWorldMatrix();
+      const forward = this.camera.getDirection(Vector3.Forward());
+      this.camera.position.addInPlace(forward.scale(step));
+    };
+    this.canvas.addEventListener('wheel', this.onCanvasWheelHandler, { passive: false });
 
     // Use traditional Maya/Blender orbit navigation with Alt or Right click
     this.ambientLight = new HemisphericLight('ambientLight', new Vector3(0, 1, 0), this.scene);
@@ -826,6 +876,18 @@ export class MeshEditorService {
     if (this.onWindowKeyDownHandler && typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.onWindowKeyDownHandler);
       this.onWindowKeyDownHandler = null;
+    }
+    if (this.onCanvasWheelHandler && this.canvas) {
+      this.canvas.removeEventListener('wheel', this.onCanvasWheelHandler);
+      this.onCanvasWheelHandler = null;
+    }
+    if (this.onCanvasMouseDownHandler && this.canvas) {
+      this.canvas.removeEventListener('mousedown', this.onCanvasMouseDownHandler);
+      this.onCanvasMouseDownHandler = null;
+    }
+    if (this.onCanvasAuxClickHandler && this.canvas) {
+      this.canvas.removeEventListener('auxclick', this.onCanvasAuxClickHandler);
+      this.onCanvasAuxClickHandler = null;
     }
     if (this.loaderObserver) {
       SceneLoader.OnPluginActivatedObservable.remove(this.loaderObserver);
@@ -1341,6 +1403,7 @@ export class MeshEditorService {
           return;
         }
 
+        if (!isTouch && evt && evt.button === 1) return; // Middle click orbits camera, never selects/deselects
         if (!isTouch && dist > 6) return; // Camera orbit or drag, ignore click
 
         const pick = pointerInfo.pickInfo;
@@ -10128,8 +10191,7 @@ export class MeshEditorService {
 
         try {
           const serialized = SceneSerializer.Serialize(this.scene);
-          const jsonText = JSON.stringify(serialized, null, 2);
-          exportedBlob = new Blob([jsonText], { type: 'application/json' });
+          exportedBlob = serializeJsonToBlob(serialized, 'application/json');
           downloadFallback = () => {
             const url = URL.createObjectURL(exportedBlob!);
             const a = document.createElement('a');
