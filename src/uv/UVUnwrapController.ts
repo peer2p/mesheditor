@@ -803,45 +803,63 @@ export class UVUnwrapController {
     worldMatrix: Matrix
   ): UVIsland[] {
     const numTris = Math.floor(indices.length / 3);
+    const numVerts = Math.floor(uvs.length / 2);
     const uvQuant = 100000;
     const uvEdgeToTris = new Map<string, number[]>();
 
-    const getUVKey = (vi: number): string => {
+    // Precompute quantized UV keys once per vertex to avoid repeated allocations
+    const uvKeys: string[] = new Array(numVerts);
+    for (let vi = 0; vi < numVerts; vi++) {
       const u = Math.round(uvs[vi * 2] * uvQuant);
       const v = Math.round(uvs[vi * 2 + 1] * uvQuant);
-      return `${u}:${v}`;
+      uvKeys[vi] = `${u}:${v}`;
+    }
+
+    const addEdge = (a: string, b: string, face: number) => {
+      const ek = a < b ? `${a}|${b}` : `${b}|${a}`;
+      let list = uvEdgeToTris.get(ek);
+      if (!list) {
+        list = [];
+        uvEdgeToTris.set(ek, list);
+      }
+      list.push(face);
     };
 
     for (let f = 0; f < numTris; f++) {
-      const i0 = indices[f * 3];
-      const i1 = indices[f * 3 + 1];
-      const i2 = indices[f * 3 + 2];
-      const k0 = getUVKey(i0);
-      const k1 = getUVKey(i1);
-      const k2 = getUVKey(i2);
-      const edges = [
-        k0 < k1 ? `${k0}|${k1}` : `${k1}|${k0}`,
-        k1 < k2 ? `${k1}|${k2}` : `${k2}|${k1}`,
-        k2 < k0 ? `${k2}|${k0}` : `${k0}|${k2}`,
-      ];
-      for (const ek of edges) {
-        if (!uvEdgeToTris.has(ek)) uvEdgeToTris.set(ek, []);
-        uvEdgeToTris.get(ek)!.push(f);
-      }
+      const k0 = uvKeys[indices[f * 3]];
+      const k1 = uvKeys[indices[f * 3 + 1]];
+      const k2 = uvKeys[indices[f * 3 + 2]];
+      addEdge(k0, k1, f);
+      addEdge(k1, k2, f);
+      addEdge(k2, k0, f);
     }
 
     const visited = new Uint8Array(numTris);
     const islands: UVIsland[] = [];
+
+    const visitEdgeNeighbors = (a: string, b: string, queue: number[]) => {
+      const ek = a < b ? `${a}|${b}` : `${b}|${a}`;
+      const nbrs = uvEdgeToTris.get(ek);
+      if (!nbrs) return;
+      for (let i = 0; i < nbrs.length; i++) {
+        const nb = nbrs[i];
+        if (!visited[nb]) {
+          visited[nb] = 1;
+          queue.push(nb);
+        }
+      }
+    };
 
     for (let f = 0; f < numTris; f++) {
       if (visited[f]) continue;
       const faceIndices: number[] = [];
       const vertexIndices = new Set<number>();
       const queue: number[] = [f];
+      let qHead = 0;
       visited[f] = 1;
 
-      while (queue.length > 0) {
-        const curr = queue.shift()!;
+      while (qHead < queue.length) {
+        const curr = queue[qHead++];
         faceIndices.push(curr);
         const i0 = indices[curr * 3];
         const i1 = indices[curr * 3 + 1];
@@ -850,23 +868,12 @@ export class UVUnwrapController {
         vertexIndices.add(i1);
         vertexIndices.add(i2);
 
-        const k0 = getUVKey(i0);
-        const k1 = getUVKey(i1);
-        const k2 = getUVKey(i2);
-        const edges = [
-          k0 < k1 ? `${k0}|${k1}` : `${k1}|${k0}`,
-          k1 < k2 ? `${k1}|${k2}` : `${k2}|${k1}`,
-          k2 < k0 ? `${k2}|${k0}` : `${k0}|${k2}`,
-        ];
-        for (const ek of edges) {
-          const nbrs = uvEdgeToTris.get(ek) || [];
-          for (const nb of nbrs) {
-            if (!visited[nb]) {
-              visited[nb] = 1;
-              queue.push(nb);
-            }
-          }
-        }
+        const k0 = uvKeys[i0];
+        const k1 = uvKeys[i1];
+        const k2 = uvKeys[i2];
+        visitEdgeNeighbors(k0, k1, queue);
+        visitEdgeNeighbors(k1, k2, queue);
+        visitEdgeNeighbors(k2, k0, queue);
       }
 
       let worldArea = 0;
@@ -1321,7 +1328,12 @@ export class UVUnwrapController {
     ctx.lineWidth = 1;
 
     const numTris = Math.floor(indices.length / 3);
-    for (let t = 0; t < numTris; t++) {
+    const maxPreviewTris = 40000;
+    const step = numTris > maxPreviewTris ? Math.ceil(numTris / maxPreviewTris) : 1;
+
+    // Batch all triangles into a single canvas path for high-poly responsiveness
+    ctx.beginPath();
+    for (let t = 0; t < numTris; t += step) {
       const i0 = indices[t * 3];
       const i1 = indices[t * 3 + 1];
       const i2 = indices[t * 3 + 2];
@@ -1333,14 +1345,15 @@ export class UVUnwrapController {
       const x2 = uvs[i2 * 2] * w;
       const y2 = (1 - uvs[i2 * 2 + 1]) * h;
 
-      ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.lineTo(x1, y1);
       ctx.lineTo(x2, y2);
       ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
     }
+    if (numTris <= maxPreviewTris) {
+      ctx.fill();
+    }
+    ctx.stroke();
   }
 
   public dispose(): void {

@@ -356,6 +356,11 @@ export class KeyframeAnimatorUIService {
   public refreshUI(): void {
     const svc = this.app.service?.keyframeAnimationService;
     if (!svc) return;
+    const dialog = this.app.getElement('dialog-keyframe-animator');
+    const dock = document.getElementById('kfTimelineDock');
+    const dialogHidden = !dialog || dialog.style.display === 'none' || dialog.classList.contains('minimized');
+    const dockHidden = !dock || dock.style.display === 'none';
+    if (dialogHidden && dockHidden) return;
     const clip = svc.ensureDefaultClip();
 
     // Clip dropdown & name
@@ -435,7 +440,8 @@ export class KeyframeAnimatorUIService {
 
     this.refreshTimelinePlayheadOnly();
     this.renderTimelineTracks(clip);
-    this.app.refreshIcons();
+    if (dialog && !dialogHidden) this.app.refreshIcons(dialog);
+    if (dock && !dockHidden) this.app.refreshIcons(dock);
   }
 
   private renderTimelineTracks(clip: ReturnType<KeyframeAnimatorUIService['app']['service']['keyframeAnimationService']['ensureDefaultClip']>): void {

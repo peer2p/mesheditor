@@ -293,7 +293,7 @@ export class RiggingUIService {
 
   public updateRiggingUI(): void {
     const dialog = this.app.getElement('dialog-rigging');
-    if (!dialog) return;
+    if (!dialog || dialog.style.display === 'none' || dialog.classList.contains('minimized')) return;
 
     const mesh = this.app.service.weightPaintController.getActiveTargetMesh();
     const stats = this.app.service.weightPaintController.analyzeWeights(mesh);

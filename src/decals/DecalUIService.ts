@@ -155,7 +155,7 @@ export class DecalUIService {
 
   public updateDecalUI(): void {
     const dialog = this.app.getElement('dialog-decal');
-    if (!dialog) return;
+    if (!dialog || dialog.style.display === 'none') return;
 
     const ctrl = this.app.service.decalController;
     const btnToggleMode = this.app.getElement<HTMLButtonElement>('btnToggleDecalPaintMode');

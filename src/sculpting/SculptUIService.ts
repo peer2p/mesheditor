@@ -237,7 +237,7 @@ export class SculptUIService {
 
   public updateSculptUI(): void {
     const dialog = this.app.getElement('dialog-sculpt');
-    if (!dialog) return;
+    if (!dialog || dialog.style.display === 'none') return;
 
     const isSculptActive = Boolean(this.app.service.sculptController?.isActive);
     const activeBrush = this.app.service.sculptController?.brushType || 'clay';

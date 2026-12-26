@@ -351,7 +351,7 @@ export class MeshEditorApp {
         this.updateMeshGUI();
         this.updateMaterialGUI();
         this.updateFacetSurfaceUI();
-        this.updateOutliner();
+        this.syncOutlinerSelection();
         this.updateCSGGUI();
         this.updateSculptUI();
         this.updateUVUnwrapUI();
@@ -1877,6 +1877,10 @@ export class MeshEditorApp {
      ========================================================================= */
   public updateOutliner(): void {
     this.sceneOutliner.updateOutliner();
+  }
+
+  public syncOutlinerSelection(): void {
+    this.sceneOutliner.syncSelection();
   }
 
   /* =========================================================================

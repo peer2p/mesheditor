@@ -2522,17 +2522,27 @@ export class MeshEditorService {
   public collectNodeAndDescendants(node: TransformNode | AbstractMesh): { meshes: Mesh[]; transformNodes: TransformNode[] } {
     const meshes: Mesh[] = [];
     const transformNodes: TransformNode[] = [];
+    const seenMeshes = new Set<Mesh>();
+    const seenTransformNodes = new Set<TransformNode>();
+    const visited = new Set<any>();
 
     const recurse = (current: any) => {
-      if (!current || this.isEditorHelper(current) || current.isDisposed()) return;
+      if (!current || visited.has(current) || this.isEditorHelper(current) || current.isDisposed()) return;
+      visited.add(current);
       if (current instanceof Mesh) {
-        if (!meshes.includes(current)) meshes.push(current);
+        if (!seenMeshes.has(current)) {
+          seenMeshes.add(current);
+          meshes.push(current);
+        }
       } else if (current instanceof TransformNode) {
-        if (!transformNodes.includes(current)) transformNodes.push(current);
+        if (!seenTransformNodes.has(current)) {
+          seenTransformNodes.add(current);
+          transformNodes.push(current);
+        }
       }
       const children = current.getChildren ? current.getChildren() : [];
-      for (const c of children) {
-        recurse(c);
+      for (let i = 0; i < children.length; i++) {
+        recurse(children[i]);
       }
     };
     recurse(node);

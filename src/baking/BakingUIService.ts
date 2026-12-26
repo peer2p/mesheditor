@@ -182,7 +182,7 @@ export class BakingUIService {
 
   public updateBakingUI(): void {
     const dialog = this.app.getElement('dialog-baking');
-    if (!dialog) return;
+    if (!dialog || dialog.style.display === 'none') return;
 
     const selectLow = this.app.getElement<HTMLSelectElement>('selectBakeLowPoly');
     const selectHigh = this.app.getElement<HTMLSelectElement>('selectBakeHighPoly');

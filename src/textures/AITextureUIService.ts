@@ -286,7 +286,7 @@ export class AITextureUIService {
 
   public updateAITextureUI(): void {
     const dialog = this.app.getElement('dialog-ai-texture');
-    if (!dialog) return;
+    if (!dialog || dialog.style.display === 'none') return;
 
     const history = this.app.service.aiTextureGenerator.getHistory();
     const countBadge = this.app.getElement('aiTextureCountBadge');

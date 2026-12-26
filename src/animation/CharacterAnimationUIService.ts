@@ -470,12 +470,17 @@ export class CharacterAnimationUIService {
       });
     });
 
-    this.app.refreshIcons();
+    const dialog = this.app.getElement('dialog-character-animation');
+    if (dialog) {
+      this.app.refreshIcons(dialog);
+    }
   }
 
   public refreshUI(): void {
     const svc = this.app.service?.characterAnimationService;
     if (!svc) return;
+    const dialog = this.app.getElement('dialog-character-animation');
+    if (dialog && (dialog.style.display === 'none' || dialog.classList.contains('minimized'))) return;
 
     const rigged = svc.getActiveRiggedMesh();
     const statusEl = document.getElementById('charAnimRigStatus');
@@ -560,6 +565,8 @@ export class CharacterAnimationUIService {
       }
     }
 
-    this.app.refreshIcons();
+    if (dialog) {
+      this.app.refreshIcons(dialog);
+    }
   }
 }

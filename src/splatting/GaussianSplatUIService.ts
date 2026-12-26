@@ -279,6 +279,9 @@ export class GaussianSplatUIService {
   }
 
   public updateGaussianSplatUI(): void {
+    const dialog = this.app.getElement('dialog-gaussian-splat');
+    if (dialog && dialog.style.display === 'none') return;
+
     const ctrl = this.app.service.gaussianSplatController;
     const allSplats = ctrl.getAllSplatMeshes();
     const active = this.resolveCurrentTargetMesh();

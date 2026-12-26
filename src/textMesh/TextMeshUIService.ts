@@ -108,7 +108,7 @@ export class TextMeshUIService {
 
   public updateTextMeshUI(): void {
     const dialog = this.app.getElement('dialog-text-mesh');
-    if (!dialog) return;
+    if (!dialog || dialog.style.display === 'none') return;
 
     const sel = this.app.service.selectedMesh;
     const isText = Boolean(sel && this.app.service.textMeshController.isTextMesh(sel));

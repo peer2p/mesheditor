@@ -487,7 +487,7 @@ export class HeightmapUIService {
 
   public updateHeightmapUI(): void {
     const dialog = this.app.getElement('dialog-heightmap');
-    if (!dialog) return;
+    if (!dialog || dialog.style.display === 'none') return;
 
     const ctrl = this.app.service.heightmapController;
     const sel = this.app.service.selectedMesh;

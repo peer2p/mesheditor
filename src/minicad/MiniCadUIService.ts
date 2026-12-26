@@ -311,6 +311,14 @@ export class MiniCadUIService {
 
   public updateMiniCadUI(): void {
     const ctrl = this.app.service.miniCadController;
+    const dialog = this.app.getElement('dialog-minicad');
+    if (dialog && (dialog.style.display === 'none' || dialog.classList.contains('minimized'))) {
+      if (ctrl.isActive) {
+        this.updateViewportHud();
+      }
+      return;
+    }
+
     const btnToggle = this.app.getElement<HTMLButtonElement>('btnMiniCadToggleMode');
     if (btnToggle) {
       btnToggle.classList.toggle('active', ctrl.isActive);
@@ -383,7 +391,9 @@ export class MiniCadUIService {
       if (emptySection) emptySection.style.display = 'block';
     }
 
-    this.app.refreshIcons();
+    if (dialog) {
+      this.app.refreshIcons(dialog);
+    }
     this.updateViewportHud();
   }
 

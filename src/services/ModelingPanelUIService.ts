@@ -98,6 +98,9 @@ export class ModelingPanelUIService {
   }
 
   public updateCSGGUI(): void {
+    const dialog = this.app.getElement('dialog-csg');
+    if (dialog && dialog.style.display === 'none') return;
+
     const validMeshes = this.app.service.importedMeshes.filter(
       (m) =>
         !this.app.service.isEditorHelper(m) &&

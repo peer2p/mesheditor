@@ -152,7 +152,7 @@ export class UVUnwrapUIService {
 
   public updateUVUnwrapUI(): void {
     const dialog = this.app.getElement('dialog-uv-unwrap');
-    if (!dialog) return;
+    if (!dialog || dialog.style.display === 'none' || dialog.classList.contains('minimized')) return;
 
     const mesh = this.app.service.uvUnwrapController.getActiveTargetMesh();
     const selectRes = this.app.getElement<HTMLSelectElement>('selectUVTextureRes');
