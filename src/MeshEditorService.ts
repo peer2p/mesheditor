@@ -8,6 +8,7 @@ import {
   DirectionalLight,
   Engine,
   FilesInputStore,
+  GizmoAnchorPoint,
   GizmoManager,
   HemisphericLight,
   HighlightLayer,
@@ -32,6 +33,7 @@ import {
   SceneLoader,
   SceneSerializer,
   Skeleton,
+  Space,
   StandardMaterial,
   SubMesh,
   Texture,
@@ -74,6 +76,11 @@ import {
   worldToUnskinnedLocalPosition,
 } from './geometry/vertexSkinningUtils';
 import { KeyframeAnimationService } from './animation/KeyframeAnimationService';
+import { MaterialAndTextureService } from './services/editor/MaterialAndTextureService';
+import { FacetEditingService } from './services/editor/FacetEditingService';
+import { MeshTopologyService } from './services/editor/MeshTopologyService';
+import { SceneIOService } from './services/editor/SceneIOService';
+import { ViewportAndSceneSettingsService } from './services/editor/ViewportAndSceneSettingsService';
 import { CharacterAnimationService } from './animation/CharacterAnimationLibrary';
 import { ColladaConverter } from './loaders/ColladaConverter';
 import { createProceduralEnvironmentTexture } from './utils/proceduralEnvironment';
@@ -189,101 +196,6 @@ import { createZipArchive, ZipEntryInput } from './utils/zipBuilder';
 // Register WebP extension for GLTF serializer
 RegisterEXT_texture_webp();
 
-function setExtendedVertexBuffer(
-  mesh: Mesh,
-  kind: string,
-  source: VertexBuffer,
-  values: number[],
-  stride: number
-): void {
-  let type = source.type;
-  let normalized = source.normalized;
-  let data: Float32Array | Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array | Int32Array;
-
-  switch (type) {
-    case VertexBuffer.BYTE:
-      data = Int8Array.from(values, (value) =>
-        normalized ? Math.round(Math.max(-1, Math.min(1, value)) * 127) : Math.round(value)
-      );
-      break;
-    case VertexBuffer.UNSIGNED_BYTE:
-      data = Uint8Array.from(values, (value) =>
-        normalized ? Math.round(Math.max(0, Math.min(1, value)) * 255) : Math.round(value)
-      );
-      break;
-    case VertexBuffer.SHORT:
-      data = Int16Array.from(values, (value) =>
-        normalized ? Math.round(Math.max(-1, Math.min(1, value)) * 32767) : Math.round(value)
-      );
-      break;
-    case VertexBuffer.UNSIGNED_SHORT:
-      data = Uint16Array.from(values, (value) =>
-        normalized ? Math.round(Math.max(0, Math.min(1, value)) * 65535) : Math.round(value)
-      );
-      break;
-    case VertexBuffer.INT:
-      data = Int32Array.from(values, Math.round);
-      break;
-    case VertexBuffer.UNSIGNED_INT:
-      data = Uint32Array.from(values, Math.round);
-      break;
-    case VertexBuffer.HALF_FLOAT:
-      data = Float32Array.from(values);
-      type = VertexBuffer.FLOAT;
-      normalized = false;
-      break;
-    default:
-      data = Float32Array.from(values);
-      type = VertexBuffer.FLOAT;
-      normalized = false;
-      break;
-  }
-
-  mesh.setVerticesBuffer(
-    new VertexBuffer(
-      mesh.getEngine(),
-      data,
-      kind,
-      source.isUpdatable(),
-      false,
-      stride,
-      source.getIsInstanced(),
-      0,
-      stride,
-      type,
-      normalized
-    )
-  );
-}
-
-function extendVertexAttributes(mesh: Mesh, sourceVertexIndices: number[]): void {
-  const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-  if (!positions || sourceVertexIndices.length === 0) return;
-  const originalVertexCount = Math.floor(positions.length / 3);
-
-  for (const kind of mesh.getVerticesDataKinds()) {
-    if (
-      kind === VertexBuffer.PositionKind ||
-      kind === VertexBuffer.NormalKind ||
-      kind === VertexBuffer.UVKind
-    ) {
-      continue;
-    }
-    const buffer = mesh.getVertexBuffer(kind);
-    if (!buffer || buffer.getIsInstanced()) continue;
-    const stride = buffer.getSize();
-    const data = mesh.getVerticesData(kind);
-    if (!data || stride <= 0 || data.length !== originalVertexCount * stride) continue;
-
-    const values = Array.from(data);
-    for (const vertexIndex of sourceVertexIndices) {
-      const start = vertexIndex * stride;
-      values.push(...Array.from(data.slice(start, start + stride)));
-    }
-    setExtendedVertexBuffer(mesh, kind, buffer, values, stride);
-  }
-}
-
 export class MeshEditorService {
   // Babylon Core
   public canvas: HTMLCanvasElement;
@@ -310,6 +222,11 @@ export class MeshEditorService {
     resetState?: () => void;
   };
   public textureAtlasManager: TextureAtlasManager;
+  public readonly materialService: MaterialAndTextureService = new MaterialAndTextureService(this);
+  public readonly facetEditingService: FacetEditingService = new FacetEditingService(this);
+  public readonly topologyService: MeshTopologyService = new MeshTopologyService(this);
+  public readonly sceneIOService: SceneIOService = new SceneIOService(this);
+  public readonly viewportService: ViewportAndSceneSettingsService = new ViewportAndSceneSettingsService(this);
   public voxelPainter: VoxelPainterController;
   public pathExtrusion: PathExtrusionController;
   public sculptController: SculptController;
@@ -337,7 +254,8 @@ export class MeshEditorService {
   public importedMeshes: Mesh[] = [];
   public selectedNodes: TransformNode[] = [];
   public groups: TransformNode[] = [];
-  private groupCounter: number = 0;
+  /** @internal */
+  public groupCounter: number = 0;
   private lastClickedNode: TransformNode | null = null;
   public selectionProxyNode: Nullable<TransformNode> = null;
   public selectionProxyActive: boolean = false;
@@ -347,26 +265,33 @@ export class MeshEditorService {
   public selectedSubMeshId: number | null = null;
   public static readonly DEFAULT_SCENE_NAME: string = 'untitled_scene';
   public currentFilename: string = 'model.glb';
-  private sceneName: string = MeshEditorService.DEFAULT_SCENE_NAME;
-  private hasCustomSceneName: boolean = false;
-  private isDocumentDirty: boolean = false;
-  private savedUndoAction: ActionRecord | null | 'NEVER_MATCH' = null;
+  /** @internal */
+  public sceneName: string = MeshEditorService.DEFAULT_SCENE_NAME;
+  /** @internal */
+  public hasCustomSceneName: boolean = false;
+  /** @internal */
+  public isDocumentDirty: boolean = false;
+  /** @internal */
+  public savedUndoAction: ActionRecord | null | 'NEVER_MATCH' = null;
   public clipboardMesh: Mesh | null = null;
   public isPlaceModeActive: boolean = false;
-  private pendingPlacementConfig: PrimitiveConfig | null = null;
   public lastPointerX: number = 0;
   public lastPointerY: number = 0;
 
   // In-memory files cache for drag-and-drop & blob tracking
-  private inMemoryFiles: Map<string, File> = new Map();
-  private objectUrls: Set<string> = new Set();
+  /** @internal */
+  public inMemoryFiles: Map<string, File> = new Map();
+  /** @internal */
+  public objectUrls: Set<string> = new Set();
 
   // Undo / Redo History state
   public undoStack: ActionRecord[] = [];
   public redoStack: ActionRecord[] = [];
   private readonly maxHistorySteps: number = 100;
-  private historySuppressionDepth: number = 0;
-  private capturedActionBatches: ActionRecord[][] = [];
+  /** @internal */
+  public historySuppressionDepth: number = 0;
+  /** @internal */
+  public capturedActionBatches: ActionRecord[][] = [];
   private preDragSnapshots: Map<TransformNode, TransformSnapshot> = new Map();
 
   // CSG2 Boolean Sculpting state
@@ -388,18 +313,12 @@ export class MeshEditorService {
   public selectedVertexIndex: number | null = null;
   public selectedVertexIndices: number[] = [];
   public selectedFaceVertexIndices: number[] = [];
-  private hoveredVertexMesh: Mesh | null = null;
-  private hoveredVertexFaceId: number | null = null;
-  private hoveredFaceMesh: Mesh | null = null;
-  private hoveredFaceId: number | null = null;
-  private hoveredFaceHighlightMesh: LinesMesh | null = null;
   public createFaceSelectionActive: boolean = false;
   public vertexHandles: Mesh[] = [];
   public vertexHandleSizeMultiplier: number = 1;
   public activeVertexHandle: Mesh | null = null;
   public vertexGizmoNode: TransformNode | null = null;
   public isDraggingVertex: boolean = false;
-  private vertexPreDragPos: Vector3 = Vector3.Zero();
 
   // Marquee selection state
   public isGizmoDragging: boolean = false;
@@ -418,23 +337,20 @@ export class MeshEditorService {
 
   // Touch camera & gesture state (separates single-tap selection from 1-finger orbit & 2-finger pinch/pan)
   public touchOrbitTarget: Vector3 = new Vector3(0, 1, 0);
-  private viewportRotationActive: boolean = false;
-  private viewportRotationTarget: Vector3 = new Vector3(0, 1, 0);
-  private viewportRotationLastTime: number | null = null;
-  private viewportRotationSpeed: number = 0.35; // radians per second
-  private cameraHasNativeAutoRotation: boolean = false;
-  private viewportShadingMode: ViewportShadingMode = 'textured';
-  private lastNonWireframeShadingMode: ViewportShadingMode = 'textured';
-  private viewportSolidMaterial: StandardMaterial | null = null;
-  private viewportWireframeOverlayMaterial: StandardMaterial | null = null;
-  private viewportWireframeOverlayRenderPassId: number | null = null;
-  private viewportShadingAppliedMeshes: Set<Mesh> = new Set();
-  private viewportShadingDirty: boolean = false;
-  private viewportShadingLastMeshCount: number = -1;
-  private viewportShadingSuspendedForExport: boolean = false;
-  private viewportShadingNewMeshObserver: Observer<AbstractMesh> | null = null;
-  private viewportShadingBeforeRenderObserver: Observer<Scene> | null = null;
-  private viewportShadingAfterDrawObserver: Observer<Scene> | null = null;
+  /** @internal */
+  public viewportRotationActive: boolean = false;
+  /** @internal */
+  public cameraHasNativeAutoRotation: boolean = false;
+  /** @internal */
+  public viewportShadingMode: ViewportShadingMode = 'textured';
+  /** @internal */
+  public viewportSolidMaterial: StandardMaterial | null = null;
+  /** @internal */
+  public viewportWireframeOverlayMaterial: StandardMaterial | null = null;
+  /** @internal */
+  public viewportShadingAppliedMeshes: Set<Mesh> = new Set();
+  /** @internal */
+  public viewportShadingSuspendedForExport: boolean = false;
   public touchDragMode: 'orbit' | 'marquee' = 'orbit';
   public touchMultiSelectActive: boolean = false;
   public touchSnapActive: boolean = false;
@@ -498,8 +414,10 @@ export class MeshEditorService {
     highPolyHighlightThreshold: 200000,
     idleRenderThrottling: false,
   };
-  private boundingBoxHighlightedMeshes: Set<Mesh> = new Set();
-  private cachedTotalScenePolys: number = 0;
+  /** @internal */
+  public boundingBoxHighlightedMeshes: Set<Mesh> = new Set();
+  /** @internal */
+  public cachedTotalScenePolys: number = 0;
   private lastRenderActivityTime: number = typeof performance !== 'undefined' ? performance.now() : Date.now();
   private lastIdleRenderTime: number = 0;
   private renderActivityCleanupFns: Array<() => void> = [];
@@ -572,7 +490,8 @@ export class MeshEditorService {
     return sanitized;
   }
 
-  private setDocumentDirty(dirty: boolean): void {
+  /** @internal */
+  public setDocumentDirty(dirty: boolean): void {
     if (this.isDocumentDirty === dirty) return;
     this.isDocumentDirty = dirty;
     this.events.onDocumentStateChanged?.(this.sceneName, this.isDocumentDirty);
@@ -591,7 +510,8 @@ export class MeshEditorService {
   }
 
   // Asset Resolution & Loader Interceptors
-  private loaderObserver: Nullable<Observer<any>> = null;
+  /** @internal */
+  public loaderObserver: Nullable<Observer<any>> = null;
   private resizeHandler: (() => void) | null = null;
   private resizeObserver: ResizeObserver | null = null;
 
@@ -942,7 +862,6 @@ export class MeshEditorService {
 
   public dispose(): void {
     this.viewportRotationActive = false;
-    this.viewportRotationLastTime = null;
     this.clearSelectionBoundingBoxes();
     for (const cleanup of this.renderActivityCleanupFns) {
       cleanup();
@@ -1142,6 +1061,50 @@ export class MeshEditorService {
 
       for (const { gizmo, name } of gizmoConfigs) {
         if (!gizmo) continue;
+        if (name === 'Bounds') {
+          gizmo.includeChildPredicate = (m: AbstractMesh) => !this.isEditorHelper(m);
+          if (!(gizmo as any)._editorBoundsDragHooked) {
+            (gizmo as any)._editorBoundsDragHooked = true;
+            const handleBoundsDragStart = () => {
+              this.isGizmoDragging = true;
+              this.updateGizmoSnapping();
+              if (this.keyframeAnimationService?.isPlaying) {
+                this.keyframeAnimationService.pause();
+              }
+              if (this.selectedMesh && this.scene.animationGroups.length > 0) {
+                for (const ag of this.scene.animationGroups) {
+                  if (
+                    ag.isPlaying &&
+                    ag.targetedAnimations.some((ta) => ta.target === this.selectedMesh)
+                  ) {
+                    ag.pause();
+                    if (ag === this.activeAnimationGroup) {
+                      this.isAnimPlaying = false;
+                    }
+                  }
+                }
+              }
+              capturePreDrag();
+            };
+            const handleBoundsDragEnd = () => {
+              this.isGizmoDragging = false;
+              commitPostDrag('Bounds');
+            };
+            gizmo.onDragStartObservable?.add(handleBoundsDragStart);
+            gizmo.onScaleBoxDragEndObservable?.add(handleBoundsDragEnd);
+            gizmo.onRotationSphereDragEndObservable?.add(handleBoundsDragEnd);
+            const bodyDrag = this.gizmoManager.boundingBoxDragBehavior;
+            if (bodyDrag && !(bodyDrag as any)._editorDragHooked) {
+              (bodyDrag as any)._editorDragHooked = true;
+              bodyDrag.onDragStartObservable.add(handleBoundsDragStart);
+              bodyDrag.onDragEndObservable.add(handleBoundsDragEnd);
+            }
+          }
+          continue;
+        }
+        if ('anchorPoint' in gizmo) {
+          gizmo.anchorPoint = GizmoAnchorPoint.Pivot;
+        }
         ['xGizmo', 'yGizmo', 'zGizmo', 'uniformGizmo', 'planeGizmo', 'xPlaneGizmo', 'yPlaneGizmo', 'zPlaneGizmo'].forEach((partName) => {
           const part = (gizmo as any)[partName];
           if (part && part.dragBehavior && !(part.dragBehavior as any)._editorDragHooked) {
@@ -1858,7 +1821,7 @@ export class MeshEditorService {
       }
     }
     this.selectionProxyMap.clear();
-    this.gizmoManager.attachToNode(null);
+    this.attachGizmoTarget(null);
     this.selectionProxyNode.dispose();
     this.selectionProxyNode = null;
     this.selectionProxyActive = false;
@@ -1890,10 +1853,13 @@ export class MeshEditorService {
 
     const center = min.x !== Infinity ? min.add(max).scale(0.5) : Vector3.Zero();
 
-    this.selectionProxyNode = new TransformNode('editor_selection_proxy', this.scene);
-    (this.selectionProxyNode as any).metadata = { isEditorHelper: true };
-    this.selectionProxyNode.position.copyFrom(center);
-    this.selectionProxyNode.computeWorldMatrix(true);
+    const proxyMesh = new Mesh('editor_selection_proxy', this.scene);
+    proxyMesh.isVisible = false;
+    proxyMesh.isPickable = false;
+    proxyMesh.metadata = { isEditorHelper: true };
+    proxyMesh.position.copyFrom(center);
+    proxyMesh.computeWorldMatrix(true);
+    this.selectionProxyNode = proxyMesh;
 
     this.selectionProxyMap.clear();
     for (const node of validNodes) {
@@ -1902,7 +1868,7 @@ export class MeshEditorService {
     }
 
     this.selectionProxyActive = true;
-    this.gizmoManager.attachToNode(this.isSceneInteractionLocked ? null : this.selectionProxyNode);
+    this.attachGizmoTarget(this.isSceneInteractionLocked ? null : this.selectionProxyNode);
   }
 
   public consumeMarqueeEscape(e: KeyboardEvent): boolean {
@@ -1913,7 +1879,8 @@ export class MeshEditorService {
     return false;
   }
 
-  private normalizeHexColor(hex: string, fallback: string): string {
+  /** @internal */
+  public normalizeHexColor(hex: string, fallback: string): string {
     if (typeof hex !== 'string') return fallback;
     const trimmed = hex.trim();
     const match6 = /^#?([0-9a-fA-F]{6})$/.exec(trimmed);
@@ -1934,7 +1901,8 @@ export class MeshEditorService {
     return Color3.FromHexString(this.normalizeHexColor(this.sceneParams.gridFillColor, '#ffffff'));
   }
 
-  private applyGridAppearance(): void {
+  /** @internal */
+  public applyGridAppearance(): void {
     if (!this.gridMaterial) return;
     const lineColor = this.getGridLineColor3();
     const fillColor = this.getGridFillColor3();
@@ -2237,7 +2205,8 @@ export class MeshEditorService {
     this.applyPickedMeshSelection(bestMesh, isAdditive, bestSubMeshId);
   }
 
-  private applySelectionHighlights(): void {
+  /** @internal */
+  public applySelectionHighlights(): void {
     this.highlightLayer.removeAllMeshes();
     this.clearSelectionBoundingBoxes();
     this.markRenderDirty();
@@ -2328,7 +2297,8 @@ export class MeshEditorService {
     }
   }
 
-  private getVertexHandleColor(indices: number[]): Color3 {
+  /** @internal */
+  public getVertexHandleColor(indices: number[]): Color3 {
     const createFaceSelectionOrder = this.createFaceSelectionActive
       ? this.selectedFaceVertexIndices.findIndex((index) => indices.includes(index))
       : -1;
@@ -2368,7 +2338,7 @@ export class MeshEditorService {
       this.selectedMesh = null;
       this.selectedSubMeshId = null;
       this.selectedFaceVertexIndices = [];
-      this.gizmoManager.attachToNode(null);
+      this.attachGizmoTarget(null);
       if (this.facetEditorActive) {
         this.clearVertexSelection();
         this.disposeVertexHandles();
@@ -2397,10 +2367,10 @@ export class MeshEditorService {
         if (this.selectedVertexIndex !== null && !this.isSceneInteractionLocked) {
           this.attachVertexGizmo();
         } else {
-          this.gizmoManager.attachToNode(null);
+          this.attachGizmoTarget(null);
         }
       } else {
-        this.gizmoManager.attachToNode(this.isSceneInteractionLocked ? null : single);
+        this.attachGizmoTarget(this.isSceneInteractionLocked ? null : single);
       }
     } else {
       this.selectedMesh = null;
@@ -3012,2790 +2982,243 @@ export class MeshEditorService {
     return pastedNodes;
   }
 
+  // --- Delegated to MeshTopologyService ---
   public duplicateSelectedMesh(): void {
-    if (this.selectedNodes.length > 0) {
-      this.clipboardNodes = [...this.selectedNodes];
-      this.pasteAtCursor(this.scene.pointerX + 30, this.scene.pointerY + 30);
-    } else if (this.selectedMesh) {
-      this.clipboardNodes = [this.selectedMesh];
-      this.pasteAtCursor(this.scene.pointerX + 30, this.scene.pointerY + 30);
-    } else {
-      this.events.onToast?.('Please select a mesh to duplicate.', 'info');
-    }
+    this.topologyService.duplicateSelectedMesh();
   }
 
   public collectNodeAndDescendants(node: TransformNode | AbstractMesh): { meshes: Mesh[]; transformNodes: TransformNode[] } {
-    const meshes: Mesh[] = [];
-    const transformNodes: TransformNode[] = [];
-    const seenMeshes = new Set<Mesh>();
-    const seenTransformNodes = new Set<TransformNode>();
-    const visited = new Set<any>();
-
-    const recurse = (current: any) => {
-      if (!current || visited.has(current) || this.isEditorHelper(current) || current.isDisposed()) return;
-      visited.add(current);
-      if (current instanceof Mesh) {
-        if (!seenMeshes.has(current)) {
-          seenMeshes.add(current);
-          meshes.push(current);
-        }
-      } else if (current instanceof TransformNode) {
-        if (!seenTransformNodes.has(current)) {
-          seenTransformNodes.add(current);
-          transformNodes.push(current);
-        }
-      }
-      const children = current.getChildren ? current.getChildren() : [];
-      for (let i = 0; i < children.length; i++) {
-        recurse(children[i]);
-      }
-    };
-    recurse(node);
-    return { meshes, transformNodes };
+    return this.topologyService.collectNodeAndDescendants(node);
   }
 
   public deleteSelected(): void {
-    const nodesToDelete =
-      this.selectedNodes.length > 0
-        ? [...this.selectedNodes]
-        : this.selectedMesh
-        ? [this.selectedMesh]
-        : [];
-
-    if (nodesToDelete.length === 0) {
-      this.events.onToast?.('No mesh or group selected to delete.', 'info');
-      return;
-    }
-
-    this.clearSelectionProxy();
-
-    const affectedMeshes: Mesh[] = [];
-    const affectedTransformNodes: TransformNode[] = [];
-
-    for (const node of nodesToDelete) {
-      const { meshes, transformNodes } = this.collectNodeAndDescendants(node);
-      for (const m of meshes) {
-        if (!affectedMeshes.includes(m)) affectedMeshes.push(m);
-      }
-      for (const tn of transformNodes) {
-        if (!affectedTransformNodes.includes(tn)) affectedTransformNodes.push(tn);
-      }
-    }
-
-    for (const m of affectedMeshes) {
-      m.setEnabled(false);
-      const idx = this.importedMeshes.indexOf(m);
-      if (idx !== -1) this.importedMeshes.splice(idx, 1);
-    }
-    for (const tn of affectedTransformNodes) {
-      tn.setEnabled(false);
-      const idx = this.groups.indexOf(tn);
-      if (idx !== -1) this.groups.splice(idx, 1);
-    }
-
-    this.selectNodes([]);
-
-    this.recordAction({
-      name: `Delete ${nodesToDelete.length} object(s)`,
-      undo: () => {
-        for (const m of affectedMeshes) {
-          m.setEnabled(true);
-          if (!this.importedMeshes.includes(m)) this.importedMeshes.push(m);
-        }
-        for (const tn of affectedTransformNodes) {
-          tn.setEnabled(true);
-          if (this.isGroupNode(tn) && !this.groups.includes(tn)) this.groups.push(tn);
-        }
-        this.selectNodes(nodesToDelete);
-      },
-      redo: () => {
-        this.clearSelectionProxy();
-        for (const m of affectedMeshes) {
-          m.setEnabled(false);
-          const idx = this.importedMeshes.indexOf(m);
-          if (idx !== -1) this.importedMeshes.splice(idx, 1);
-        }
-        for (const tn of affectedTransformNodes) {
-          tn.setEnabled(false);
-          const idx = this.groups.indexOf(tn);
-          if (idx !== -1) this.groups.splice(idx, 1);
-        }
-        this.selectNodes([]);
-      },
-    });
-
-    this.updateStats();
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Deleted ${nodesToDelete.length} object(s).`, 'success');
+    this.topologyService.deleteSelected();
   }
 
-  /* =========================================================================
-     6. TRANSFORMS & PIVOTS
-     ========================================================================= */
   public snapSelectedToGround(): void {
-    if (!this.selectedMesh) {
-      this.events.onToast?.('Select a mesh to snap to ground.', 'info');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const prevY = mesh.position.y;
-    mesh.computeWorldMatrix(true);
-    const bounds = mesh.getBoundingInfo().boundingBox;
-    const lowestY = bounds.minimumWorld.y;
-    const nextY = prevY - lowestY;
-    mesh.position.y = nextY;
-
-    if (Math.abs(nextY - prevY) > 1e-6) {
-      this.recordAction({
-        name: `Snap "${mesh.name}" to Ground`,
-        undo: () => {
-          if (mesh.isDisposed()) return;
-          mesh.position.y = prevY;
-          mesh.computeWorldMatrix(true);
-        },
-        redo: () => {
-          if (mesh.isDisposed()) return;
-          mesh.position.y = nextY;
-          mesh.computeWorldMatrix(true);
-        },
-      });
-    }
-
-    this.events.onSceneModified?.();
-    this.events.onToast?.('Snapped mesh to ground plane.', 'success');
+    this.topologyService.snapSelectedToGround();
   }
 
   public centerSelectedToOrigin(): void {
-    if (!this.selectedMesh) return;
-    const mesh = this.selectedMesh;
-    const prevPos = mesh.position.clone();
-    mesh.position.set(0, 0, 0);
-
-    if (prevPos.lengthSquared() > 1e-10) {
-      this.recordAction({
-        name: `Center "${mesh.name}" to Origin`,
-        undo: () => {
-          if (mesh.isDisposed()) return;
-          mesh.position.copyFrom(prevPos);
-          mesh.computeWorldMatrix(true);
-        },
-        redo: () => {
-          if (mesh.isDisposed()) return;
-          mesh.position.set(0, 0, 0);
-          mesh.computeWorldMatrix(true);
-        },
-      });
-    }
-
-    this.events.onSceneModified?.();
-    this.events.onToast?.('Moved mesh to world origin (0, 0, 0).', 'info');
+    this.topologyService.centerSelectedToOrigin();
   }
 
   public centerMeshPivot(mesh: Mesh): void {
-    if (!mesh || mesh.isDisposed() || isGaussianSplatMesh(mesh)) return;
-    mesh.computeWorldMatrix(true);
-    const bb = mesh.getBoundingInfo().boundingBox;
-    const center = bb.centerWorld.clone();
+    this.topologyService.centerMeshPivot(mesh);
+  }
 
-    const delta = center.subtract(mesh.getAbsolutePosition());
-    if (delta.lengthSquared() < 1e-10) return;
-
-    mesh.makeGeometryUnique();
-    mesh.setAbsolutePosition(center);
-
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    if (positions) {
-      const invMat = Matrix.Invert(mesh.getWorldMatrix());
-      const localDelta = Vector3.TransformNormal(delta, invMat);
-
-      for (let i = 0; i < positions.length; i += 3) {
-        positions[i] -= localDelta.x;
-        positions[i + 1] -= localDelta.y;
-        positions[i + 2] -= localDelta.z;
-      }
-      mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-      mesh.computeWorldMatrix(true);
-      mesh.refreshBoundingInfo();
-    }
+  public centerNodePivot(node: TransformNode, recursive: boolean = true): { processedCount: number; movedCount: number } {
+    return this.topologyService.centerNodePivot(node, recursive);
   }
 
   public centerSelectedPivot(): void {
-    if (!this.selectedMesh) {
-      this.events.onToast?.('Select a mesh first.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const beforePos = mesh.position.clone();
-    const beforeVerts = mesh.getVerticesData(VertexBuffer.PositionKind);
-    const beforeVertsCopy = beforeVerts ? Array.from(beforeVerts) : null;
-
-    this.centerMeshPivot(mesh);
-
-    const afterPos = mesh.position.clone();
-    const afterVerts = mesh.getVerticesData(VertexBuffer.PositionKind);
-    const afterVertsCopy = afterVerts ? Array.from(afterVerts) : null;
-
-    if (Vector3.DistanceSquared(beforePos, afterPos) > 1e-10) {
-      this.recordAction({
-        name: `Center Pivot "${mesh.name}"`,
-        undo: () => {
-          if (mesh.isDisposed()) return;
-          mesh.position.copyFrom(beforePos);
-          if (beforeVertsCopy) mesh.setVerticesData(VertexBuffer.PositionKind, [...beforeVertsCopy], true);
-          mesh.computeWorldMatrix(true);
-          mesh.refreshBoundingInfo();
-        },
-        redo: () => {
-          if (mesh.isDisposed()) return;
-          mesh.position.copyFrom(afterPos);
-          if (afterVertsCopy) mesh.setVerticesData(VertexBuffer.PositionKind, [...afterVertsCopy], true);
-          mesh.computeWorldMatrix(true);
-          mesh.refreshBoundingInfo();
-        },
-      });
-    }
-
-    this.selectMesh(mesh);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Pivot centered to visual geometry for "${mesh.name}".`, 'success');
+    this.topologyService.centerSelectedPivot();
   }
 
   public centerAllMeshPivots(): void {
-    const entries: Array<{
-      mesh: Mesh;
-      beforePos: Vector3;
-      beforeVerts: number[] | null;
-      afterPos: Vector3;
-      afterVerts: number[] | null;
-    }> = [];
+    this.topologyService.centerAllMeshPivots();
+  }
 
-    let count = 0;
-    for (const mesh of this.importedMeshes) {
-      if (!this.isEditorHelper(mesh) && !mesh.isDisposed()) {
-        const beforePos = mesh.position.clone();
-        const bv = mesh.getVerticesData(VertexBuffer.PositionKind);
-        const beforeVerts = bv ? Array.from(bv) : null;
+  public getNodePivotPoint(node: TransformNode): Vector3 {
+    return this.topologyService.getNodePivotPoint(node);
+  }
 
-        this.centerMeshPivot(mesh);
-        count++;
+  public setNodePivotPoint(node: TransformNode, pivot: Vector3, preserveVisualPosition: boolean = true): void {
+    this.topologyService.setNodePivotPoint(node, pivot, preserveVisualPosition);
+  }
 
-        const afterPos = mesh.position.clone();
-        const av = mesh.getVerticesData(VertexBuffer.PositionKind);
-        const afterVerts = av ? Array.from(av) : null;
-
-        if (Vector3.DistanceSquared(beforePos, afterPos) > 1e-10) {
-          entries.push({ mesh, beforePos, beforeVerts, afterPos, afterVerts });
-        }
-      }
-    }
-
-    if (entries.length > 0) {
-      this.recordAction({
-        name: `Center All Pivots (${entries.length} meshes)`,
-        undo: () => {
-          for (const e of entries) {
-            if (e.mesh.isDisposed()) continue;
-            e.mesh.position.copyFrom(e.beforePos);
-            if (e.beforeVerts) e.mesh.setVerticesData(VertexBuffer.PositionKind, [...e.beforeVerts], true);
-            e.mesh.computeWorldMatrix(true);
-            e.mesh.refreshBoundingInfo();
-          }
-        },
-        redo: () => {
-          for (const e of entries) {
-            if (e.mesh.isDisposed()) continue;
-            e.mesh.position.copyFrom(e.afterPos);
-            if (e.afterVerts) e.mesh.setVerticesData(VertexBuffer.PositionKind, [...e.afterVerts], true);
-            e.mesh.computeWorldMatrix(true);
-            e.mesh.refreshBoundingInfo();
-          }
-        },
-      });
-    }
-
-    this.selectNodes(this.selectedNodes);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Centered pivots for ${count} meshes in scene!`, 'success');
+  public setSelectedPivotToBottomCenter(): void {
+    this.topologyService.setSelectedPivotToBottomCenter();
   }
 
   public bakeSelectedTransform(): void {
-    if (!this.selectedMesh) return;
-    const mesh = this.selectedMesh;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const beforeTransform: TransformSnapshot = {
-      position: mesh.position.clone(),
-      rotation: mesh.rotation.clone(),
-      rotationQuaternion: mesh.rotationQuaternion ? mesh.rotationQuaternion.clone() : null,
-      scaling: mesh.scaling.clone(),
-    };
-
-    mesh.bakeCurrentTransformIntoVertices();
-    mesh.refreshBoundingInfo();
-
-    const afterSnap = captureMeshSurfaceSnapshot(mesh);
-    const afterTransform: TransformSnapshot = {
-      position: mesh.position.clone(),
-      rotation: mesh.rotation.clone(),
-      rotationQuaternion: mesh.rotationQuaternion ? mesh.rotationQuaternion.clone() : null,
-      scaling: mesh.scaling.clone(),
-    };
-
-    const applyTransform = (t: TransformSnapshot) => {
-      mesh.position.copyFrom(t.position);
-      mesh.rotation.copyFrom(t.rotation);
-      mesh.rotationQuaternion = t.rotationQuaternion ? t.rotationQuaternion.clone() : null;
-      mesh.scaling.copyFrom(t.scaling);
-      mesh.computeWorldMatrix(true);
-      mesh.refreshBoundingInfo();
-    };
-
-    this.recordAction({
-      name: `Bake Transform "${mesh.name}"`,
-      undo: () => {
-        if (mesh.isDisposed()) return;
-        restoreMeshSurfaceSnapshot(mesh, beforeSnap);
-        applyTransform(beforeTransform);
-      },
-      redo: () => {
-        if (mesh.isDisposed()) return;
-        restoreMeshSurfaceSnapshot(mesh, afterSnap);
-        applyTransform(afterTransform);
-      },
-    });
-
-    this.events.onSceneModified?.();
-    this.events.onToast?.('Current transforms baked into mesh geometry.', 'success');
+    this.topologyService.bakeSelectedTransform();
   }
 
-  /* =========================================================================
-     WIREFRAME UTILITIES
-     ========================================================================= */
   public isMeshWireframe(mesh: Mesh): boolean {
-    if (!mesh || mesh.isDisposed()) return false;
-    if (mesh.material) {
-      return !!(mesh.material as any).wireframe;
-    }
-    return false;
+    return this.topologyService.isMeshWireframe(mesh);
   }
 
   public setMeshWireframe(mesh: Mesh, wireframe: boolean): void {
-    if (!mesh || mesh.isDisposed() || isGaussianSplatMesh(mesh)) return;
-    const prevMat = mesh.material;
-    const prevWireframe = this.isMeshWireframe(mesh);
-    if (prevMat && prevWireframe === wireframe) return;
-
-    if (!mesh.material) {
-      const mat = new StandardMaterial(`${mesh.name}_wiremat`, this.scene);
-      mat.diffuseColor = new Color3(0.85, 0.85, 0.85);
-      mesh.material = mat;
-    } else {
-      const sharing = this.importedMeshes.filter((m) => m !== mesh && m.material === mesh.material);
-      if (sharing.length > 0) {
-        mesh.material = mesh.material.clone(`${mesh.name}_wireframe_mat`);
-      }
-    }
-    const nextMat = mesh.material;
-    (nextMat as any).wireframe = wireframe;
-
-    this.recordAction({
-      name: `${wireframe ? 'Enable' : 'Disable'} Wireframe "${mesh.name}"`,
-      undo: () => {
-        if (mesh.isDisposed()) return;
-        mesh.material = prevMat;
-        if (prevMat) (prevMat as any).wireframe = prevWireframe;
-      },
-      redo: () => {
-        if (mesh.isDisposed()) return;
-        mesh.material = nextMat;
-        if (nextMat) (nextMat as any).wireframe = wireframe;
-      },
-    });
-
-    this.events.onSceneModified?.();
+    this.topologyService.setMeshWireframe(mesh, wireframe);
   }
 
   public toggleMeshWireframe(mesh: Mesh): boolean {
-    const next = !this.isMeshWireframe(mesh);
-    this.setMeshWireframe(mesh, next);
-    return next;
+    return this.topologyService.toggleMeshWireframe(mesh);
   }
 
   public toggleSelectedWireframe(): boolean {
-    const targets: Mesh[] = [];
-    for (const node of this.selectedNodes) {
-      if (node instanceof Mesh && !this.isEditorHelper(node)) {
-        targets.push(node);
-      } else {
-        for (const child of node.getChildMeshes()) {
-          if (child instanceof Mesh && !this.isEditorHelper(child)) {
-            targets.push(child);
-          }
-        }
-      }
-    }
-    if (targets.length === 0 && this.selectedMesh) {
-      targets.push(this.selectedMesh);
-    }
-    if (targets.length === 0) {
-      this.events.onToast?.('Please select a mesh first to toggle wireframe.', 'warning');
-      return false;
-    }
-
-    const anyNotWireframe = targets.some((m) => !this.isMeshWireframe(m));
-    const entries = targets.map((m) => ({
-      mesh: m,
-      prevMat: m.material,
-      prevWireframe: this.isMeshWireframe(m),
-      nextMat: m.material as Material | null,
-    }));
-
-    this.runWithoutRecording(() => {
-      for (const e of entries) {
-        this.setMeshWireframe(e.mesh, anyNotWireframe);
-        e.nextMat = e.mesh.material;
-      }
-    });
-
-    this.recordAction({
-      name: `${anyNotWireframe ? 'Enable' : 'Disable'} Wireframe (${targets.length} mesh${targets.length === 1 ? '' : 'es'})`,
-      undo: () => {
-        for (const e of entries) {
-          if (e.mesh.isDisposed()) continue;
-          e.mesh.material = e.prevMat;
-          if (e.prevMat) (e.prevMat as any).wireframe = e.prevWireframe;
-        }
-      },
-      redo: () => {
-        for (const e of entries) {
-          if (e.mesh.isDisposed()) continue;
-          e.mesh.material = e.nextMat;
-          if (e.nextMat) (e.nextMat as any).wireframe = anyNotWireframe;
-        }
-      },
-    });
-
-    this.events.onToast?.(`Wireframe ${anyNotWireframe ? 'enabled' : 'disabled'} for ${targets.length} mesh(es)`, 'info');
-    this.events.onSceneModified?.();
-    return anyNotWireframe;
+    return this.topologyService.toggleSelectedWireframe();
   }
 
   public setMeshRotationDegrees(mesh: TransformNode, axis: 'x' | 'y' | 'z', degrees: number): void {
-    const rad = (degrees * Math.PI) / 180;
-    if (mesh.rotationQuaternion) {
-      const euler = mesh.rotationQuaternion.toEulerAngles();
-      euler[axis] = rad;
-      mesh.rotationQuaternion = Quaternion.FromEulerVector(euler);
-    } else {
-      mesh.rotation[axis] = rad;
-    }
+    this.topologyService.setMeshRotationDegrees(mesh, axis, degrees);
   }
 
   public getMeshRotationDegrees(mesh: TransformNode): Vector3 {
-    if (mesh.rotationQuaternion) {
-      const euler = mesh.rotationQuaternion.toEulerAngles();
-      return new Vector3(
-        (euler.x * 180) / Math.PI,
-        (euler.y * 180) / Math.PI,
-        (euler.z * 180) / Math.PI
-      );
-    }
-    return new Vector3(
-      (mesh.rotation.x * 180) / Math.PI,
-      (mesh.rotation.y * 180) / Math.PI,
-      (mesh.rotation.z * 180) / Math.PI
-    );
+    return this.topologyService.getMeshRotationDegrees(mesh);
   }
 
-  /* =========================================================================
-     7. SUBMESHES & LOOSE PARTS
-     ========================================================================= */
   public separateMeshLooseParts(sourceMesh: Mesh): Mesh[] {
-    if (!sourceMesh || sourceMesh.isDisposed()) return [];
-
-    const positions = sourceMesh.getVerticesData(VertexBuffer.PositionKind);
-    const indices = sourceMesh.getIndices();
-
-    if (!positions || !indices || indices.length < 3) {
-      return [sourceMesh];
-    }
-
-    const normals = sourceMesh.getVerticesData(VertexBuffer.NormalKind);
-    const uvs = sourceMesh.getVerticesData(VertexBuffer.UVKind);
-    const uv2s = sourceMesh.getVerticesData(VertexBuffer.UV2Kind);
-    const tangents = sourceMesh.getVerticesData(VertexBuffer.TangentKind);
-    const colors = sourceMesh.getVerticesData(VertexBuffer.ColorKind);
-
-    const vertexCount = positions.length / 3;
-    const triangleCount = indices.length / 3;
-
-    // Disjoint-set union-find for connected triangle clusters
-    const parent = new Int32Array(triangleCount);
-    for (let i = 0; i < triangleCount; i++) parent[i] = i;
-
-    const find = (i: number): number => {
-      let root = i;
-      while (root !== parent[root]) root = parent[root];
-      let curr = i;
-      while (curr !== root) {
-        const nxt = parent[curr];
-        parent[curr] = root;
-        curr = nxt;
-      }
-      return root;
-    };
-
-    const union = (i: number, j: number) => {
-      const rootI = find(i);
-      const rootJ = find(j);
-      if (rootI !== rootJ) parent[rootI] = rootJ;
-    };
-
-    // Quantize 3D positions to bridge split normals, UV seams, and color seams
-    const vertToPosId = new Int32Array(vertexCount);
-    const posMap = new Map<string, number>();
-
-    for (let v = 0; v < vertexCount; v++) {
-      const x = Math.round(positions[v * 3] * 10000);
-      const y = Math.round(positions[v * 3 + 1] * 10000);
-      const z = Math.round(positions[v * 3 + 2] * 10000);
-      const key = `${x}_${y}_${z}`;
-      let pid = posMap.get(key);
-      if (pid === undefined) {
-        pid = posMap.size;
-        posMap.set(key, pid);
-      }
-      vertToPosId[v] = pid;
-    }
-
-    // Connect triangles that share an edge in 3D space
-    const edgeToTriangles = new Map<string, number[]>();
-    for (let t = 0; t < triangleCount; t++) {
-      const p0 = vertToPosId[indices[t * 3]];
-      const p1 = vertToPosId[indices[t * 3 + 1]];
-      const p2 = vertToPosId[indices[t * 3 + 2]];
-
-      const e0 = p0 < p1 ? `${p0}_${p1}` : `${p1}_${p0}`;
-      const e1 = p1 < p2 ? `${p1}_${p2}` : `${p2}_${p1}`;
-      const e2 = p2 < p0 ? `${p2}_${p0}` : `${p0}_${p2}`;
-
-      for (const edgeKey of [e0, e1, e2]) {
-        let arr = edgeToTriangles.get(edgeKey);
-        if (!arr) {
-          arr = [];
-          edgeToTriangles.set(edgeKey, arr);
-        }
-        arr.push(t);
-      }
-    }
-
-    for (const [, triList] of edgeToTriangles) {
-      const first = triList[0];
-      for (let k = 1; k < triList.length; k++) {
-        union(first, triList[k]);
-      }
-    }
-
-    const clusters = new Map<number, number[]>();
-    for (let t = 0; t < triangleCount; t++) {
-      const root = find(t);
-      let arr = clusters.get(root);
-      if (!arr) {
-        arr = [];
-        clusters.set(root, arr);
-      }
-      arr.push(t);
-    }
-
-    if (clusters.size <= 1) {
-      return [sourceMesh];
-    }
-
-    const separatedMeshes: Mesh[] = [];
-    const baseName = sourceMesh.name.replace(/_part\d+$/, '');
-    let partNum = 1;
-
-    // Submesh & Material mapping
-    const sourceSubMeshes = sourceMesh.subMeshes || [];
-    const isMultiMat = sourceMesh.material instanceof MultiMaterial;
-    const multiMat = isMultiMat ? (sourceMesh.material as MultiMaterial) : null;
-
-    const getTriangleMaterialInfo = (t: number): { materialIndex: number; material: Material | null } => {
-      const offset = t * 3;
-      if (sourceSubMeshes.length > 0) {
-        for (const sm of sourceSubMeshes) {
-          if (offset >= sm.indexStart && offset < sm.indexStart + sm.indexCount) {
-            const matIdx = sm.materialIndex;
-            const mat = (multiMat ? multiMat.subMaterials[matIdx] : null) || sm.getMaterial() || sourceMesh.material;
-            return { materialIndex: matIdx, material: mat };
-          }
-        }
-      }
-      return { materialIndex: 0, material: sourceMesh.material };
-    };
-
-    for (const [, triList] of clusters) {
-      // Analyze materials used in this cluster
-      const matGroups = new Map<number, { material: Material | null; triangles: number[] }>();
-      for (const t of triList) {
-        const { materialIndex, material } = getTriangleMaterialInfo(t);
-        let group = matGroups.get(materialIndex);
-        if (!group) {
-          group = { material, triangles: [] };
-          matGroups.set(materialIndex, group);
-        }
-        group.triangles.push(t);
-      }
-
-      const hasMultipleMaterials = matGroups.size > 1;
-      const newIndices: number[] = [];
-      const newPositions: number[] = [];
-      const newNormals: number[] = normals ? [] : [];
-      const newUVs: number[] = uvs ? [] : [];
-      const newUV2s: number[] = uv2s ? [] : [];
-      const newTangents: number[] = tangents ? [] : [];
-      const newColors: number[] = colors ? [] : [];
-
-      const oldToNewVertMap = new Map<number, number>();
-      const subMeshRanges: { materialIndex: number; indexStart: number; indexCount: number }[] = [];
-
-      for (const [matIdx, group] of matGroups) {
-        const rangeStart = newIndices.length;
-
-        for (const t of group.triangles) {
-          for (let j = 0; j < 3; j++) {
-            const oldV = indices[t * 3 + j];
-            let newV = oldToNewVertMap.get(oldV);
-            if (newV === undefined) {
-              newV = newPositions.length / 3;
-              oldToNewVertMap.set(oldV, newV);
-
-              newPositions.push(positions[oldV * 3], positions[oldV * 3 + 1], positions[oldV * 3 + 2]);
-              if (normals) {
-                newNormals.push(normals[oldV * 3], normals[oldV * 3 + 1], normals[oldV * 3 + 2]);
-              }
-              if (uvs) {
-                newUVs.push(uvs[oldV * 2], uvs[oldV * 2 + 1]);
-              }
-              if (uv2s) {
-                newUV2s.push(uv2s[oldV * 2], uv2s[oldV * 2 + 1]);
-              }
-              if (tangents) {
-                newTangents.push(tangents[oldV * 4], tangents[oldV * 4 + 1], tangents[oldV * 4 + 2], tangents[oldV * 4 + 3]);
-              }
-              if (colors) {
-                newColors.push(colors[oldV * 4], colors[oldV * 4 + 1], colors[oldV * 4 + 2], colors[oldV * 4 + 3]);
-              }
-            }
-            newIndices.push(newV);
-          }
-        }
-
-        const rangeCount = newIndices.length - rangeStart;
-        subMeshRanges.push({ materialIndex: matIdx, indexStart: rangeStart, indexCount: rangeCount });
-      }
-
-      const partMesh = new Mesh(`${baseName}_part${partNum++}`, this.scene, sourceMesh.parent);
-      const vd = new VertexData();
-      vd.positions = newPositions;
-      vd.indices = newIndices;
-      if (normals) vd.normals = newNormals;
-      if (uvs) vd.uvs = newUVs;
-      if (uv2s) vd.uvs2 = newUV2s;
-      if (tangents) vd.tangents = newTangents;
-      if (colors) vd.colors = newColors;
-
-      vd.applyToMesh(partMesh, true);
-
-      if (colors) {
-        partMesh.hasVertexAlpha = sourceMesh.hasVertexAlpha;
-        if ((sourceMesh as any).useVertexColors !== undefined) {
-          (partMesh as any).useVertexColors = (sourceMesh as any).useVertexColors;
-        }
-      }
-
-      if (!hasMultipleMaterials) {
-        const singleMat = [...matGroups.values()][0]?.material || sourceMesh.material;
-        partMesh.material = singleMat;
-        partMesh.subMeshes = [new SubMesh(0, 0, newPositions.length / 3, 0, newIndices.length, partMesh)];
-      } else {
-        partMesh.material = sourceMesh.material;
-        partMesh.subMeshes = [];
-        const totalVerts = newPositions.length / 3;
-        for (const range of subMeshRanges) {
-          new SubMesh(range.materialIndex, 0, totalVerts, range.indexStart, range.indexCount, partMesh);
-        }
-      }
-
-      partMesh.position.copyFrom(sourceMesh.position);
-      if (sourceMesh.rotationQuaternion) {
-        partMesh.rotationQuaternion = sourceMesh.rotationQuaternion.clone();
-      } else {
-        partMesh.rotation.copyFrom(sourceMesh.rotation);
-      }
-      partMesh.scaling.copyFrom(sourceMesh.scaling);
-
-      this.centerMeshPivot(partMesh);
-      separatedMeshes.push(partMesh);
-    }
-
-    return separatedMeshes;
+    return this.topologyService.separateMeshLooseParts(sourceMesh);
   }
 
   public separateSelectedLooseParts(): Mesh[] {
-    const targetMeshes: Mesh[] = [];
-    const nodes = this.selectedNodes.length > 0 ? this.selectedNodes : this.selectedMesh ? [this.selectedMesh] : [];
-
-    for (const node of nodes) {
-      if (node instanceof Mesh && !this.isEditorHelper(node) && !node.isDisposed() && node.getTotalVertices() > 0) {
-        if (!targetMeshes.includes(node)) targetMeshes.push(node);
-      }
-      const children = node.getChildMeshes ? node.getChildMeshes() : [];
-      for (const cm of children) {
-        if (cm instanceof Mesh && !this.isEditorHelper(cm) && !cm.isDisposed() && cm.getTotalVertices() > 0) {
-          if (!targetMeshes.includes(cm)) targetMeshes.push(cm);
-        }
-      }
-    }
-
-    if (targetMeshes.length === 0) {
-      this.events.onToast?.('Please select a mesh to separate.', 'warning');
-      return [];
-    }
-
-    this.events.onStatusChanged?.('Analyzing connected geometry components...', true);
-
-    const allNewParts: Mesh[] = [];
-    const sourcesReplaced: Mesh[] = [];
-
-    for (const sourceMesh of targetMeshes) {
-      const parts = this.separateMeshLooseParts(sourceMesh);
-      if (parts.length > 1) {
-        sourcesReplaced.push(sourceMesh);
-        for (const p of parts) {
-          allNewParts.push(p);
-          this.importedMeshes.push(p);
-        }
-        const origIdx = this.importedMeshes.indexOf(sourceMesh);
-        if (origIdx !== -1) this.importedMeshes.splice(origIdx, 1);
-        sourceMesh.setEnabled(false);
-      }
-    }
-
-    if (allNewParts.length === 0) {
-      this.events.onStatusChanged?.('Ready', false);
-      this.events.onToast?.(
-        targetMeshes.length === 1
-          ? 'Mesh is already a single unified piece (no separate parts detected).'
-          : 'Selected meshes are already unified pieces (no separate parts detected).',
-        'info'
-      );
-      return targetMeshes;
-    }
-
-    this.recordAction({
-      name: `Separate Loose Parts (${allNewParts.length} parts)`,
-      undo: () => {
-        for (const p of allNewParts) {
-          const idx = this.importedMeshes.indexOf(p);
-          if (idx !== -1) this.importedMeshes.splice(idx, 1);
-          p.setEnabled(false);
-        }
-        for (const sm of sourcesReplaced) {
-          if (!this.importedMeshes.includes(sm)) this.importedMeshes.push(sm);
-          sm.setEnabled(true);
-        }
-        this.selectNodes(sourcesReplaced);
-      },
-      redo: () => {
-        for (const sm of sourcesReplaced) {
-          const idx = this.importedMeshes.indexOf(sm);
-          if (idx !== -1) this.importedMeshes.splice(idx, 1);
-          sm.setEnabled(false);
-        }
-        for (const p of allNewParts) {
-          if (!this.importedMeshes.includes(p)) this.importedMeshes.push(p);
-          p.setEnabled(true);
-        }
-        this.selectNodes(allNewParts);
-      },
-    });
-
-    this.selectNodes(allNewParts);
-    this.updateStats();
-    this.events.onStatusChanged?.('Ready', false);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(
-      `Separated into ${allNewParts.length} individual parts!`,
-      'success'
-    );
-    return allNewParts;
+    return this.topologyService.separateSelectedLooseParts();
   }
 
   public mergeSelectedMeshes(): Mesh | null {
-    const selected =
-      this.selectedNodes.length > 0
-        ? [...this.selectedNodes]
-        : this.selectedMesh
-        ? [this.selectedMesh]
-        : [];
-
-    const meshesToMerge: Mesh[] = [];
-    const affectedParentNodes: TransformNode[] = [];
-
-    for (const node of selected) {
-      if (node instanceof Mesh && !this.isEditorHelper(node) && !node.isDisposed() && node.getTotalVertices() > 0) {
-        if (!meshesToMerge.includes(node)) meshesToMerge.push(node);
-      } else if (node instanceof TransformNode && !this.isEditorHelper(node) && !node.isDisposed()) {
-        if (!affectedParentNodes.includes(node)) affectedParentNodes.push(node);
-      }
-      const children = node.getChildMeshes ? node.getChildMeshes() : [];
-      for (const cm of children) {
-        if (cm instanceof Mesh && !this.isEditorHelper(cm) && !cm.isDisposed() && cm.getTotalVertices() > 0) {
-          if (!meshesToMerge.includes(cm)) meshesToMerge.push(cm);
-        }
-      }
-    }
-
-    if (meshesToMerge.length < 2) {
-      this.events.onToast?.(
-        meshesToMerge.length === 1
-          ? 'Only 1 mesh found in selection. Need at least 2 meshes to merge.'
-          : 'Please select at least 2 meshes (or a parent node containing multiple meshes) to merge.',
-        'warning'
-      );
-      return null;
-    }
-
-    this.events.onStatusChanged?.('Merging meshes...', true);
-    this.clearSelectionProxy();
-
-    for (const m of meshesToMerge) {
-      m.computeWorldMatrix(true);
-    }
-    normalizeMeshesForMerge(meshesToMerge, { ensureNormals: true });
-
-    const firstMesh = meshesToMerge[0];
-    const targetParent = firstMesh.parent;
-
-    // Merge meshes into a single mesh; multiMultiMaterials preserves individual materials as subMeshes
-    const merged = Mesh.MergeMeshes(
-      meshesToMerge,
-      false,
-      true,
-      undefined,
-      false,
-      true
-    );
-
-    if (!merged) {
-      this.events.onStatusChanged?.('Ready', false);
-      this.events.onToast?.('Failed to merge meshes.', 'error');
-      return null;
-    }
-
-    const baseName = meshesToMerge[0].name.replace(/_merged(_\d+)?$/, '');
-    merged.name = `${baseName}_merged`;
-    merged.parent = targetParent;
-    this.importedMeshes.push(merged);
-
-    // Deselect source meshes before disabling them
-    this.selectNodes([]);
-
-    for (const m of meshesToMerge) {
-      m.setEnabled(false);
-      const idx = this.importedMeshes.indexOf(m);
-      if (idx !== -1) this.importedMeshes.splice(idx, 1);
-    }
-
-    // Never disable targetParent or any of its ancestors, otherwise `merged` inherits
-    // isEnabled(true) === false and disappears from the scene and all exports.
-    const mergedAncestors = new Set<any>();
-    let ancestor: any = targetParent;
-    while (ancestor) {
-      mergedAncestors.add(ancestor);
-      ancestor = ancestor.parent;
-    }
-    const parentsToDisable = affectedParentNodes.filter((g) => !mergedAncestors.has(g));
-
-    for (const g of parentsToDisable) {
-      g.setEnabled(false);
-      const idx = this.groups.indexOf(g);
-      if (idx !== -1) this.groups.splice(idx, 1);
-    }
-
-    this.recordAction({
-      name: `Merge Meshes (${meshesToMerge.length} meshes)`,
-      undo: () => {
-        this.clearSelectionProxy();
-        const idx = this.importedMeshes.indexOf(merged);
-        if (idx !== -1) this.importedMeshes.splice(idx, 1);
-        merged.setEnabled(false);
-
-        for (const m of meshesToMerge) {
-          if (!this.importedMeshes.includes(m)) this.importedMeshes.push(m);
-          m.setEnabled(true);
-        }
-        for (const g of parentsToDisable) {
-          g.setEnabled(true);
-          if (this.isGroupNode(g) && !this.groups.includes(g)) this.groups.push(g);
-        }
-        this.selectNodes(meshesToMerge);
-      },
-      redo: () => {
-        this.clearSelectionProxy();
-        for (const m of meshesToMerge) {
-          const idx = this.importedMeshes.indexOf(m);
-          if (idx !== -1) this.importedMeshes.splice(idx, 1);
-          m.setEnabled(false);
-        }
-        for (const g of parentsToDisable) {
-          g.setEnabled(false);
-          const idx = this.groups.indexOf(g);
-          if (idx !== -1) this.groups.splice(idx, 1);
-        }
-        if (!this.importedMeshes.includes(merged)) this.importedMeshes.push(merged);
-        merged.setEnabled(true);
-        this.selectMesh(merged);
-      },
-    });
-
-    this.selectMesh(merged);
-    this.updateStats();
-    this.events.onStatusChanged?.('Ready', false);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Merged ${meshesToMerge.length} meshes into "${merged.name}"!`, 'success');
-    return merged;
+    return this.topologyService.mergeSelectedMeshes();
   }
 
   public separateSelectedSubMeshes(): Mesh[] {
-    if (!this.selectedMesh) {
-      this.events.onToast?.('Please select a mesh with submeshes to separate.', 'warning');
-      return [];
-    }
-    const sourceMesh = this.selectedMesh;
-    if (!sourceMesh.subMeshes || sourceMesh.subMeshes.length <= 1) {
-      this.events.onToast?.('Selected mesh has only 1 submesh. Trying loose parts separation instead.', 'info');
-      return this.separateSelectedLooseParts();
-    }
-    return this.splitAllSubMeshesOnSelected();
+    return this.topologyService.separateSelectedSubMeshes();
   }
 
   public splitAllSubMeshesOnSelected(): Mesh[] {
-    if (!this.selectedMesh) return [];
-    const sourceMesh = this.selectedMesh;
-    const subMeshes = sourceMesh.subMeshes;
-    if (!subMeshes || subMeshes.length <= 1) return [sourceMesh];
-
-    const newMeshes: Mesh[] = [];
-    this.runWithoutRecording(() => {
-      for (let i = 0; i < subMeshes.length; i++) {
-        const part = this.extractSelectedSubMesh(i, false);
-        if (part) newMeshes.push(part);
-      }
-    });
-
-    const origIdx = this.importedMeshes.indexOf(sourceMesh);
-    if (origIdx !== -1) this.importedMeshes.splice(origIdx, 1);
-    sourceMesh.setEnabled(false);
-
-    this.recordAction({
-      name: `Split SubMeshes "${sourceMesh.name}" (${newMeshes.length})`,
-      undo: () => {
-        this.clearSelectionProxy();
-        for (const p of newMeshes) {
-          if (!p.isDisposed()) p.setEnabled(false);
-          const idx = this.importedMeshes.indexOf(p);
-          if (idx !== -1) this.importedMeshes.splice(idx, 1);
-        }
-        if (!sourceMesh.isDisposed()) {
-          sourceMesh.setEnabled(true);
-          if (!this.importedMeshes.includes(sourceMesh)) this.importedMeshes.push(sourceMesh);
-          this.selectMesh(sourceMesh);
-        }
-      },
-      redo: () => {
-        this.clearSelectionProxy();
-        if (!sourceMesh.isDisposed()) sourceMesh.setEnabled(false);
-        const idx = this.importedMeshes.indexOf(sourceMesh);
-        if (idx !== -1) this.importedMeshes.splice(idx, 1);
-        for (const p of newMeshes) {
-          if (!p.isDisposed()) {
-            p.setEnabled(true);
-            if (!this.importedMeshes.includes(p)) this.importedMeshes.push(p);
-          }
-        }
-        this.selectNodes(newMeshes);
-      },
-    });
-
-    this.selectNodes(newMeshes);
-    this.updateStats();
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Split mesh into ${newMeshes.length} submesh pieces!`, 'success');
-    return newMeshes;
+    return this.topologyService.splitAllSubMeshesOnSelected();
   }
 
   public extractSelectedSubMesh(subMeshIndex?: number, selectResult: boolean = true): Mesh | null {
-    if (!this.selectedMesh) {
-      this.events.onToast?.('Please select a mesh first.', 'warning');
-      return null;
-    }
-    const sourceMesh = this.selectedMesh;
-    const targetIdx = subMeshIndex !== undefined ? subMeshIndex : this.selectedSubMeshId || 0;
-    const subMesh = sourceMesh.subMeshes?.[targetIdx];
-    if (!subMesh) {
-      this.events.onToast?.('No submesh found at this index.', 'warning');
-      return null;
-    }
-
-    const indices = sourceMesh.getIndices();
-    const positions = sourceMesh.getVerticesData(VertexBuffer.PositionKind);
-    if (!indices || !positions) return null;
-
-    const normals = sourceMesh.getVerticesData(VertexBuffer.NormalKind);
-    const uvs = sourceMesh.getVerticesData(VertexBuffer.UVKind);
-
-    const subIndices = indices.slice(subMesh.indexStart, subMesh.indexStart + subMesh.indexCount);
-    const newPositions: number[] = [];
-    const newNormals: number[] = normals ? [] : [];
-    const newUVs: number[] = uvs ? [] : [];
-    const newIndices: number[] = [];
-
-    const map = new Map<number, number>();
-    for (let i = 0; i < subIndices.length; i++) {
-      const oldIdx = subIndices[i];
-      let newIdx = map.get(oldIdx);
-      if (newIdx === undefined) {
-        newIdx = newPositions.length / 3;
-        map.set(oldIdx, newIdx);
-        newPositions.push(positions[oldIdx * 3], positions[oldIdx * 3 + 1], positions[oldIdx * 3 + 2]);
-        if (normals) {
-          newNormals.push(normals[oldIdx * 3], normals[oldIdx * 3 + 1], normals[oldIdx * 3 + 2]);
-        }
-        if (uvs) {
-          newUVs.push(uvs[oldIdx * 2], uvs[oldIdx * 2 + 1]);
-        }
-      }
-      newIndices.push(newIdx);
-    }
-
-    const partMesh = new Mesh(`${sourceMesh.name}_submesh_${targetIdx}`, this.scene, sourceMesh.parent);
-    const vd = new VertexData();
-    vd.positions = newPositions;
-    vd.indices = newIndices;
-    if (normals) vd.normals = newNormals;
-    if (uvs) vd.uvs = newUVs;
-    vd.applyToMesh(partMesh, true);
-
-    const mat = subMesh.getMaterial();
-    partMesh.material = mat || sourceMesh.material;
-    partMesh.position.copyFrom(sourceMesh.position);
-    if (sourceMesh.rotationQuaternion) {
-      partMesh.rotationQuaternion = sourceMesh.rotationQuaternion.clone();
-    } else {
-      partMesh.rotation.copyFrom(sourceMesh.rotation);
-    }
-    partMesh.scaling.copyFrom(sourceMesh.scaling);
-
-    this.centerMeshPivot(partMesh);
-    this.importedMeshes.push(partMesh);
-
-    this.recordAction({
-      name: `Extract SubMesh "${partMesh.name}"`,
-      undo: () => {
-        this.clearSelectionProxy();
-        if (!partMesh.isDisposed()) partMesh.setEnabled(false);
-        const idx = this.importedMeshes.indexOf(partMesh);
-        if (idx !== -1) this.importedMeshes.splice(idx, 1);
-        if (!sourceMesh.isDisposed()) this.selectMesh(sourceMesh, targetIdx);
-      },
-      redo: () => {
-        this.clearSelectionProxy();
-        if (!partMesh.isDisposed()) {
-          partMesh.setEnabled(true);
-          if (!this.importedMeshes.includes(partMesh)) this.importedMeshes.push(partMesh);
-          if (selectResult) this.selectMesh(partMesh);
-        }
-      },
-    });
-
-    if (selectResult) {
-      this.selectMesh(partMesh);
-      this.events.onToast?.(`Extracted submesh as "${partMesh.name}"!`, 'success');
-      this.events.onSceneModified?.();
-    }
-    return partMesh;
+    return this.topologyService.extractSelectedSubMesh(subMeshIndex, selectResult);
   }
 
   public deleteSelectedSubMesh(): void {
-    if (!this.selectedMesh || this.selectedSubMeshId === null) {
-      this.events.onToast?.('Please pick a specific submesh first to delete it.', 'warning');
-      return;
-    }
-    const sourceMesh = this.selectedMesh;
-    const subMeshId = this.selectedSubMeshId;
-    const subMesh = sourceMesh.subMeshes?.[subMeshId];
-    if (!subMesh) return;
-
-    const indices = sourceMesh.getIndices();
-    if (!indices) return;
-
-    const beforeSnap = captureMeshSurfaceSnapshot(sourceMesh);
-
-    const nextIndices = [
-      ...indices.slice(0, subMesh.indexStart),
-      ...indices.slice(subMesh.indexStart + subMesh.indexCount),
-    ];
-
-    sourceMesh.setIndices(nextIndices);
-    sourceMesh.subMeshes.splice(subMeshId, 1);
-    this.selectedSubMeshId = null;
-
-    const afterSnap = captureMeshSurfaceSnapshot(sourceMesh);
-    this.recordAction({
-      name: `Delete SubMesh ${subMeshId} from "${sourceMesh.name}"`,
-      undo: () => {
-        if (sourceMesh.isDisposed()) return;
-        restoreMeshSurfaceSnapshot(sourceMesh, beforeSnap);
-        this.selectMesh(sourceMesh, subMeshId);
-      },
-      redo: () => {
-        if (sourceMesh.isDisposed()) return;
-        restoreMeshSurfaceSnapshot(sourceMesh, afterSnap);
-        this.selectMesh(sourceMesh, null);
-      },
-    });
-
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Deleted submesh ${subMeshId} from "${sourceMesh.name}".`, 'success');
+    this.topologyService.deleteSelectedSubMesh();
   }
 
-  /* =========================================================================
-     8. PRIMITIVES & SPAWNING
-     ========================================================================= */
   public createPrimitive(config: PrimitiveConfig): Mesh {
-    const baseName = (config.name?.trim() || config.shape).replace(/\s+/g, '_');
-    const uniqueName = `${baseName}_${Date.now().toString().slice(-4)}`;
-    let mesh: Mesh;
-
-    const diameter = config.diameter !== undefined ? config.diameter : config.size;
-    const tess = config.tessellation || 24;
-    const subs = config.subdivisions || 2;
-
-    switch (config.shape) {
-      case 'Sphere':
-        mesh = MeshBuilder.CreateSphere(uniqueName, { diameter, segments: subs || tess }, this.scene);
-        break;
-      case 'Cylinder':
-        mesh = MeshBuilder.CreateCylinder(uniqueName, { height: config.height, diameter, tessellation: tess }, this.scene);
-        break;
-      case 'Cone':
-        mesh = MeshBuilder.CreateCylinder(uniqueName, { height: config.height, diameterTop: 0, diameterBottom: diameter, tessellation: tess }, this.scene);
-        break;
-      case 'Capsule':
-        mesh = MeshBuilder.CreateCapsule(uniqueName, { height: config.height, radius: diameter * 0.5, tessellation: tess }, this.scene);
-        break;
-      case 'Torus':
-        mesh = MeshBuilder.CreateTorus(uniqueName, { diameter, thickness: config.thickness || (diameter * 0.25), tessellation: tess }, this.scene);
-        break;
-      case 'TorusKnot':
-        mesh = MeshBuilder.CreateTorusKnot(uniqueName, { radius: diameter * 0.4, tube: config.thickness || 0.1, radialSegments: tess }, this.scene);
-        break;
-      case 'Plane':
-        mesh = MeshBuilder.CreatePlane(uniqueName, { width: config.width || config.size, height: config.height || config.size }, this.scene);
-        break;
-      case 'Disc':
-        mesh = MeshBuilder.CreateDisc(uniqueName, { radius: diameter * 0.5, tessellation: tess }, this.scene);
-        break;
-      case 'Ground':
-        mesh = MeshBuilder.CreateGround(uniqueName, { width: config.width || config.size, height: config.depth || config.size, subdivisions: subs }, this.scene);
-        break;
-      case 'Polyhedron':
-        mesh = MeshBuilder.CreatePolyhedron(uniqueName, { type: config.polyType ?? 1, size: (config.size || 1) * 0.5 }, this.scene);
-        break;
-      case 'Box':
-      default:
-        mesh = MeshBuilder.CreateBox(uniqueName, { width: config.width, height: config.height, depth: config.depth }, this.scene);
-        break;
-    }
-
-    const mat = new PBRMaterial(`${uniqueName}_mat`, this.scene);
-    mat.albedoColor = Color3.FromHexString(config.color || '#4f8cf6');
-    mat.roughness = config.roughness !== undefined ? config.roughness : 0.4;
-    mat.metallic = config.metallic !== undefined ? config.metallic : 0.1;
-    mat.backFaceCulling = false;
-    mesh.material = mat;
-
-    // Center pivot
-    const prevSelected = [...this.selectedNodes];
-    this.centerMeshPivot(mesh);
-    this.importedMeshes.push(mesh);
-    this.selectMesh(mesh);
-
-    this.recordAction({
-      name: `Create ${config.shape} "${mesh.name}"`,
-      undo: () => {
-        this.clearSelectionProxy();
-        if (!mesh.isDisposed()) mesh.setEnabled(false);
-        const idx = this.importedMeshes.indexOf(mesh);
-        if (idx !== -1) this.importedMeshes.splice(idx, 1);
-        this.selectNodes(prevSelected.filter((n) => !n.isDisposed()));
-      },
-      redo: () => {
-        this.clearSelectionProxy();
-        if (!mesh.isDisposed()) {
-          mesh.setEnabled(true);
-          if (!this.importedMeshes.includes(mesh)) this.importedMeshes.push(mesh);
-          this.selectMesh(mesh);
-        }
-      },
-    });
-
-    if (this.viewportShadingMode !== 'textured' && !this.viewportShadingSuspendedForExport) {
-      this.applyViewportShadingToMesh(mesh);
-    }
-    this.updateStats();
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Created ${config.shape} "${mesh.name}"!`, 'success');
-    return mesh;
+    return this.topologyService.createPrimitive(config);
   }
 
   public startPlacementMode(config?: PrimitiveConfig): void {
-    this.isPlaceModeActive = true;
-    this.pendingPlacementConfig = config || null;
-    this.events.onToast?.('Click anywhere in scene to place mesh (Esc to cancel).', 'info');
+    this.topologyService.startPlacementMode(config);
   }
 
   public cancelPlacementMode(): void {
-    this.isPlaceModeActive = false;
-    this.pendingPlacementConfig = null;
-    this.events.onToast?.('Placement mode cancelled.', 'info');
+    this.topologyService.cancelPlacementMode();
   }
 
   public handlePlacementPointer(pointerInfo: PointerInfo): void {
-    const pick = pointerInfo.pickInfo;
-    if (pick && pick.hit && pick.pickedPoint) {
-      this.isPlaceModeActive = false;
-      const cfg = this.pendingPlacementConfig || {
-        shape: 'Box' as const,
-        size: 1,
-        width: 1,
-        height: 1,
-        depth: 1,
-        subdivisions: 1,
-        tessellation: 24,
-        color: '#4f8cf6',
-      };
-      this.pendingPlacementConfig = null;
-      const mesh = this.createPrimitive(cfg);
-      mesh.position.copyFrom(pick.pickedPoint);
-      this.selectMesh(mesh);
-    }
+    this.topologyService.handlePlacementPointer(pointerInfo);
   }
 
-  /* =========================================================================
-     9. CSG2 BOOLEAN SCULPTING
-     ========================================================================= */
   public async initCSG2(): Promise<boolean> {
-    if (this.csg2Initialized) return true;
-    try {
-      await InitializeCSG2Async();
-      this.csg2Initialized = true;
-      return true;
-    } catch (err) {
-      console.warn('CSG2 wasm init failed:', err);
-      return false;
-    }
+    return this.topologyService.initCSG2();
   }
 
   public addQuickCutter(shape: 'Box' | 'Cylinder' | 'Sphere', targetMeshName?: string): Mesh {
-    let target: Mesh | undefined;
-    if (targetMeshName && targetMeshName !== 'None') {
-      target = this.importedMeshes.find((m) => m.name === targetMeshName);
-    }
-    if (!target && this.selectedMesh && !this.isEditorHelper(this.selectedMesh) && this.selectedMesh.getTotalVertices() > 0) {
-      target = this.selectedMesh;
-    }
-    if (!target) {
-      target = this.importedMeshes.find((m) => !this.isEditorHelper(m) && m.name !== '__root__' && m.getTotalVertices() > 0);
-    }
-
-    const uniqueId = Date.now().toString().slice(-4);
-    const cutterName = `Cutter_${shape}_${uniqueId}`;
-    let cutterMesh: Mesh;
-
-    let pos = new Vector3(0, 1, 0);
-    let scaleDim = 1.0;
-    if (target) {
-      target.computeWorldMatrix(true);
-      const bbox = target.getBoundingInfo().boundingBox;
-      pos = bbox.centerWorld.clone();
-      const ext = bbox.extendSizeWorld;
-      scaleDim = Math.max(0.4, Math.min(ext.x, ext.y, ext.z) * 1.2);
-    }
-
-    if (shape === 'Box') {
-      cutterMesh = MeshBuilder.CreateBox(cutterName, { size: scaleDim }, this.scene);
-    } else if (shape === 'Cylinder') {
-      cutterMesh = MeshBuilder.CreateCylinder(cutterName, { height: scaleDim * 1.5, diameter: scaleDim, tessellation: 24 }, this.scene);
-    } else {
-      cutterMesh = MeshBuilder.CreateSphere(cutterName, { diameter: scaleDim * 1.2, segments: 24 }, this.scene);
-    }
-
-    // Translucent glowing sculpting cutter material
-    const cutterMat = new PBRMaterial(`${cutterName}_mat`, this.scene);
-    cutterMat.albedoColor = new Color3(1.0, 0.4, 0.1);
-    cutterMat.emissiveColor = new Color3(0.9, 0.3, 0.05);
-    cutterMat.alpha = 0.65;
-    cutterMat.roughness = 0.3;
-    cutterMat.metallic = 0.1;
-    cutterMat.backFaceCulling = false;
-    cutterMesh.material = cutterMat;
-
-    const prevSelected = [...this.selectedNodes];
-    cutterMesh.position.copyFrom(pos);
-    cutterMesh.computeWorldMatrix(true);
-    this.centerMeshPivot(cutterMesh);
-
-    this.importedMeshes.push(cutterMesh);
-    this.selectMesh(cutterMesh);
-
-    this.recordAction({
-      name: `Add ${shape} Cutter "${cutterName}"`,
-      undo: () => {
-        this.clearSelectionProxy();
-        if (!cutterMesh.isDisposed()) cutterMesh.setEnabled(false);
-        const idx = this.importedMeshes.indexOf(cutterMesh);
-        if (idx !== -1) this.importedMeshes.splice(idx, 1);
-        this.selectNodes(prevSelected.filter((n) => !n.isDisposed()));
-      },
-      redo: () => {
-        this.clearSelectionProxy();
-        if (!cutterMesh.isDisposed()) {
-          cutterMesh.setEnabled(true);
-          if (!this.importedMeshes.includes(cutterMesh)) this.importedMeshes.push(cutterMesh);
-          this.selectMesh(cutterMesh);
-        }
-      },
-    });
-
-    this.updateStats();
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Added ${shape} cutter "${cutterName}". Transform it into place, then click Subtract / Cut!`, 'success');
-
-    return cutterMesh;
+    return this.topologyService.addQuickCutter(shape, targetMeshName);
   }
 
   public ensureMeshHasCSGGeometry(mesh: Mesh | string | null | undefined): Mesh | null {
-    if (!mesh) return null;
-    if (typeof mesh === 'string') {
-      const found =
-        this.importedMeshes.find((m) => m.name === mesh && !m.isDisposed()) ||
-        (this.scene?.getMeshByName(mesh) as Mesh | null);
-      if (!found) return null;
-      mesh = found;
-    }
-    if (typeof mesh !== 'object') return null;
-    if (typeof (mesh as any).isDisposed === 'function' && (mesh as any).isDisposed()) return null;
-
-    const hasVertexApi =
-      typeof (mesh as any).getTotalVertices === 'function' &&
-      typeof (mesh as any).isVerticesDataPresent === 'function';
-
-    // If mesh has 0 vertices, no positions, or is a TransformNode container, check child geometry
-    if (!hasVertexApi || mesh.getTotalVertices() === 0 || !mesh.isVerticesDataPresent(VertexBuffer.PositionKind)) {
-      if (typeof (mesh as any).getChildMeshes !== 'function') return null;
-      const childMeshes = (mesh as any).getChildMeshes(
-        false,
-        (c: any) =>
-          c instanceof Mesh &&
-          typeof c.isDisposed === 'function' &&
-          !c.isDisposed() &&
-          c.getTotalVertices() > 0 &&
-          c.isVerticesDataPresent(VertexBuffer.PositionKind)
-      ) as Mesh[];
-      if (childMeshes.length === 1) {
-        return childMeshes[0];
-      }
-      if (childMeshes.length > 1) {
-        for (const cm of childMeshes) {
-          cm.computeWorldMatrix(true);
-        }
-        normalizeMeshesForMerge(childMeshes, { ensureNormals: true });
-        const merged = Mesh.MergeMeshes(childMeshes, false, true, undefined, false, true);
-        if (merged) {
-          for (const cm of childMeshes) {
-            if (!cm.isDisposed()) cm.setEnabled(false);
-          }
-          merged.name = mesh.name || 'Merged_CSG_Source';
-          const idx = this.importedMeshes.indexOf(mesh);
-          if (idx !== -1) {
-            this.importedMeshes.splice(idx, 1, merged);
-          } else {
-            this.importedMeshes.push(merged);
-          }
-          return merged;
-        }
-      }
-      return null;
-    }
-
-    // Ensure indices exist for CSG/CSG2
-    const indices = mesh.getIndices();
-    if (!indices || indices.length === 0) {
-      const vertexCount = mesh.getTotalVertices();
-      const newIndices: number[] = new Array(vertexCount);
-      for (let i = 0; i < vertexCount; i++) {
-        newIndices[i] = i;
-      }
-      mesh.setIndices(newIndices);
-    }
-
-    // Ensure normals exist
-    if (!mesh.isVerticesDataPresent(VertexBuffer.NormalKind)) {
-      mesh.createNormals(true);
-    }
-
-    return mesh;
+    return this.topologyService.ensureMeshHasCSGGeometry(mesh);
   }
 
-  public async performCSGOperation(
-    targetMesh: Mesh | string | Promise<Mesh | null>,
-    toolMesh: Mesh | string | Promise<Mesh | null>,
-    op: 'subtract' | 'union' | 'intersect',
-    keepToolMesh: boolean = false,
-    options?: {
+  public async performCSGOperation(targetMesh: Mesh | string | Promise<Mesh | null>, toolMesh: Mesh | string | Promise<Mesh | null>, op: 'subtract' | 'union' | 'intersect', keepToolMesh: boolean = false, options?: {
       nonDestructive?: boolean;
       bevelWidth?: number;
       bevelSegments?: number;
       angleThresholdDeg?: number;
-    }
-  ): Promise<Mesh | null> {
-    const resolvedTarget = await Promise.resolve(targetMesh as any);
-    const resolvedTool = await Promise.resolve(toolMesh as any);
-
-    if (!resolvedTarget || !resolvedTool) {
-      this.events.onToast?.('Please specify both a target mesh and a cutter mesh.', 'warning');
-      return null;
-    }
-    if (resolvedTarget === resolvedTool) {
-      this.events.onToast?.('Target mesh and tool mesh cannot be the same mesh.', 'warning');
-      return null;
-    }
-
-    const targetLabel = typeof resolvedTarget === 'string' ? resolvedTarget : resolvedTarget?.name || 'Target';
-    const toolLabel = typeof resolvedTool === 'string' ? resolvedTool : resolvedTool?.name || 'Tool';
-
-    const validTarget = this.ensureMeshHasCSGGeometry(resolvedTarget);
-    if (!validTarget) {
-      this.events.onStatusChanged?.('Ready', false);
-      this.events.onToast?.(`Target mesh "${targetLabel}" has no 3D vertices/geometry. Please select a valid solid mesh.`, 'warning');
-      return null;
-    }
-
-    const validTool = this.ensureMeshHasCSGGeometry(resolvedTool);
-    if (!validTool) {
-      this.events.onStatusChanged?.('Ready', false);
-      this.events.onToast?.(`Tool mesh "${toolLabel}" has no 3D vertices/geometry. Please select a valid solid mesh.`, 'warning');
-      return null;
-    }
-
-    if (validTarget === validTool) {
-      this.events.onStatusChanged?.('Ready', false);
-      this.events.onToast?.('Target mesh and tool mesh cannot be the same mesh.', 'warning');
-      return null;
-    }
-
-    this.events.onStatusChanged?.(`Executing CSG ${op}...`, true);
-
-    validTarget.computeWorldMatrix(true);
-    validTool.computeWorldMatrix(true);
-
-    const originalTargetSnapshot =
-      options?.nonDestructive !== false ? captureMeshSnapshot(validTarget) : undefined;
-    const origTargetName = validTarget.name;
-    const origToolName = validTool.name;
-
-    const targetMat = validTarget.material;
-    const targetParent = validTarget.parent;
-    const newName = `${validTarget.name}_${op}_${Date.now().toString().slice(-4)}`;
-
-    let resultMesh: Mesh | null = null;
-
-    // Attempt CSG2 (fast Manifold wasm engine) first if ready
-    if (this.csg2Initialized || (typeof IsCSG2Ready === 'function' && IsCSG2Ready())) {
-      try {
-        const targetCSG2 = CSG2.FromMesh(validTarget, false);
-        const toolCSG2 = CSG2.FromMesh(validTool, false);
-        let resCSG2: CSG2;
-
-        if (op === 'subtract') {
-          resCSG2 = targetCSG2.subtract(toolCSG2);
-        } else if (op === 'union') {
-          resCSG2 = targetCSG2.add(toolCSG2);
-        } else {
-          resCSG2 = targetCSG2.intersect(toolCSG2);
-        }
-
-        resultMesh = resCSG2.toMesh(newName, this.scene, { rebuildNormals: true });
-        resCSG2.dispose();
-        targetCSG2.dispose();
-        toolCSG2.dispose();
-      } catch (err) {
-        console.warn('CSG2 operation note (trying legacy CSG fallback):', err);
-        resultMesh = null;
-      }
-    }
-
-    // Fallback to legacy CSG
-    if (!resultMesh) {
-      try {
-        const targetCSG = CSG.FromMesh(validTarget);
-        const toolCSG = CSG.FromMesh(validTool);
-        let resCSG: CSG;
-
-        if (op === 'subtract') {
-          resCSG = targetCSG.subtract(toolCSG);
-        } else if (op === 'union') {
-          resCSG = targetCSG.union(toolCSG);
-        } else {
-          resCSG = targetCSG.intersect(toolCSG);
-        }
-
-        resultMesh = resCSG.toMesh(newName, targetMat, this.scene);
-      } catch (errLegacy: any) {
-        console.error('CSG operation failed completely:', errLegacy);
-        this.events.onStatusChanged?.('Ready', false);
-        this.events.onToast?.(`CSG ${op} failed: ${errLegacy?.message || 'Invalid or non-manifold geometry'}`, 'error');
-        return null;
-      }
-    }
-
-    if (!resultMesh) {
-      this.events.onStatusChanged?.('Ready', false);
-      this.events.onToast?.(`CSG ${op} failed to produce a valid mesh.`, 'error');
-      return null;
-    }
-
-    // Preserve material and hierarchy
-    if (targetMat && !resultMesh.material) {
-      resultMesh.material = targetMat;
-    }
-    if (resultMesh.material) {
-      resultMesh.material.backFaceCulling = false;
-    }
-    resultMesh.parent = targetParent;
-    resultMesh.computeWorldMatrix(true);
-    this.centerMeshPivot(resultMesh);
-
-    // Store Non-Destructive CSG & Bevel Modifier metadata on resultMesh
-    const unbeveledBaseSnapshot = captureMeshSnapshot(resultMesh);
-    const nonDestructiveMeta: NonDestructiveCSGMetadata = {
-      isNonDestructive: options?.nonDestructive !== false,
-      operation: op,
-      targetMeshName: origTargetName,
-      toolMeshName: origToolName,
-      originalTargetSnapshot,
-      unbeveledBaseSnapshot,
-      bevel: {
-        enabled: (options?.bevelWidth || 0) > 0,
-        width: options?.bevelWidth || 0,
-        segments: options?.bevelSegments || 2,
-        angleThresholdDeg: options?.angleThresholdDeg ?? 30,
-        sharpEdgeCount: 0,
-      },
-    };
-    if (!resultMesh.metadata) resultMesh.metadata = {};
-    resultMesh.metadata.nonDestructiveCSG = nonDestructiveMeta;
-
-    if (options?.bevelWidth && options.bevelWidth > 0) {
-      this.runWithoutRecording(() => {
-        this.applyNonDestructiveBevel(resultMesh!, {
-          width: options.bevelWidth!,
-          segments: options.bevelSegments || 2,
-          angleThresholdDeg: options.angleThresholdDeg ?? 30,
-          nonDestructive: nonDestructiveMeta.isNonDestructive,
-        });
-      });
-    }
-
-    const targetMeshObj = resolvedTarget instanceof Mesh ? resolvedTarget : validTarget;
-    const toolMeshObj = resolvedTool instanceof Mesh ? resolvedTool : validTool;
-
-    // Detach gizmos and highlights from target before disabling
-    this.clearSelectionProxy();
-    this.gizmoManager.attachToMesh(null);
-    if (this.selectedMesh === validTarget || this.selectedMesh === targetMeshObj) {
-      this.highlightLayer.removeMesh(validTarget);
-      if (validTarget !== targetMeshObj) this.highlightLayer.removeMesh(targetMeshObj);
-      this.selectedMesh = null;
-    }
-
-    // Track meshes disabled/removed so Undo can restore them cleanly
-    const removedMeshes: Mesh[] = [];
-    const removedFromImported: Mesh[] = [];
-    const disableAndTrack = (m: Mesh) => {
-      if (m.isDisposed()) return;
-      if (!removedMeshes.includes(m)) removedMeshes.push(m);
-      const idx = this.importedMeshes.indexOf(m);
-      if (idx !== -1) {
-        this.importedMeshes.splice(idx, 1);
-        if (!removedFromImported.includes(m)) removedFromImported.push(m);
-      }
-      m.setEnabled(false);
-    };
-
-    // Replace target in importedMeshes
-    const targetIdx = this.importedMeshes.indexOf(validTarget);
-    if (targetIdx !== -1) {
-      this.importedMeshes.splice(targetIdx, 1, resultMesh);
-      removedFromImported.push(validTarget);
-      removedMeshes.push(validTarget);
-      validTarget.setEnabled(false);
-    } else {
-      const origIdx = this.importedMeshes.indexOf(targetMeshObj);
-      if (origIdx !== -1) {
-        this.importedMeshes.splice(origIdx, 1, resultMesh);
-        removedFromImported.push(targetMeshObj);
-        removedMeshes.push(targetMeshObj);
-        targetMeshObj.setEnabled(false);
-      } else {
-        this.importedMeshes.push(resultMesh);
-      }
-    }
-    if (targetMeshObj !== validTarget) {
-      disableAndTrack(targetMeshObj);
-    }
-    if (!removedMeshes.includes(validTarget) && !validTarget.isDisposed()) {
-      removedMeshes.push(validTarget);
-      validTarget.setEnabled(false);
-    }
-
-    // Soft-disable tool mesh unless user toggled 'keepToolMesh'
-    if (!keepToolMesh) {
-      if (this.selectedMesh === validTool || this.selectedMesh === toolMeshObj) {
-        this.highlightLayer.removeMesh(validTool);
-        if (validTool !== toolMeshObj) this.highlightLayer.removeMesh(toolMeshObj);
-        this.selectedMesh = null;
-      }
-      disableAndTrack(validTool);
-      if (toolMeshObj !== validTool) {
-        disableAndTrack(toolMeshObj);
-      }
-    }
-
-    const finalResultMesh = resultMesh;
-    this.recordAction({
-      name: `CSG ${op} "${origTargetName}"`,
-      undo: () => {
-        this.clearSelectionProxy();
-        if (!finalResultMesh.isDisposed()) finalResultMesh.setEnabled(false);
-        const resIdx = this.importedMeshes.indexOf(finalResultMesh);
-        if (resIdx !== -1) this.importedMeshes.splice(resIdx, 1);
-
-        for (const m of removedMeshes) {
-          if (!m.isDisposed()) m.setEnabled(true);
-        }
-        for (const m of removedFromImported) {
-          if (!m.isDisposed() && !this.importedMeshes.includes(m)) {
-            this.importedMeshes.push(m);
-          }
-        }
-        const restoreSelection = [validTarget, ...(keepToolMesh ? [] : [validTool])].filter((m) => !m.isDisposed());
-        this.selectNodes(restoreSelection);
-      },
-      redo: () => {
-        this.clearSelectionProxy();
-        for (const m of removedMeshes) {
-          if (!m.isDisposed()) m.setEnabled(false);
-          const idx = this.importedMeshes.indexOf(m);
-          if (idx !== -1) this.importedMeshes.splice(idx, 1);
-        }
-        if (!finalResultMesh.isDisposed()) {
-          finalResultMesh.setEnabled(true);
-          if (!this.importedMeshes.includes(finalResultMesh)) {
-            this.importedMeshes.push(finalResultMesh);
-          }
-          this.selectMesh(finalResultMesh);
-        }
-      },
-    });
-
-    this.selectMesh(resultMesh);
-    this.updateStats();
-    this.events.onStatusChanged?.('Ready', false);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Constructive Solid Geometry ${op} successful: Created "${resultMesh.name}"!`, 'success');
-
-    return resultMesh;
+    }): Promise<Mesh | null> {
+    return this.topologyService.performCSGOperation(targetMesh, toolMesh, op, keepToolMesh, options);
   }
 
   public async applyCSGOperation(op: CSGOperationType): Promise<Mesh | null> {
-    if (this.selectedNodes.length < 2) {
-      this.events.onToast?.('Please select at least 2 meshes for sculpting (first selected is base).', 'warning');
-      return null;
-    }
-
-    const meshes = this.selectedNodes.filter((n): n is Mesh => n instanceof Mesh && !this.isEditorHelper(n));
-    if (meshes.length < 2) {
-      this.events.onToast?.('Constructive Solid Geometry requires at least 2 valid meshes.', 'warning');
-      return null;
-    }
-
-    return this.performCSGOperation(meshes[0], meshes[1], op as 'subtract' | 'union' | 'intersect');
+    return this.topologyService.applyCSGOperation(op);
   }
 
-  /**
-   * Applies or updates a Non-Destructive Bevel Modifier (Chamfer / Fillet) on `mesh`
-   * without destroying the underlying base mesh geometry.
-   */
-  public applyNonDestructiveBevel(
-    mesh: Mesh,
-    options: BevelModifierOptions
-  ): { mesh: Mesh; sharpEdgeCount: number } {
-    if (!mesh || mesh.isDisposed()) {
-      return { mesh, sharpEdgeCount: 0 };
-    }
-
-    if (!mesh.metadata) mesh.metadata = {};
-    let ndMeta: NonDestructiveCSGMetadata | undefined = mesh.metadata.nonDestructiveCSG;
-    if (!ndMeta || !ndMeta.unbeveledBaseSnapshot) {
-      const snap = captureMeshSnapshot(mesh);
-      ndMeta = {
-        isNonDestructive: options.nonDestructive !== false,
-        operation: 'bevel_only',
-        targetMeshName: mesh.name,
-        originalTargetSnapshot: snap,
-        unbeveledBaseSnapshot: snap,
-        bevel: {
-          enabled: true,
-          width: options.width,
-          segments: options.segments,
-          angleThresholdDeg: options.angleThresholdDeg ?? 30,
-          sharpEdgeCount: 0,
-        },
-      };
-      mesh.metadata.nonDestructiveCSG = ndMeta;
-    }
-
-    const preBevelSnap = captureMeshSnapshot(mesh);
-    const preBevelSurfaceSnapshot = captureMeshSurfaceSnapshot(mesh);
-    const { snapshot: beveledSnap, sharpEdgeCount } = computeBeveledSnapshot(
-      ndMeta.unbeveledBaseSnapshot,
-      options
-    );
-
-    restoreMeshSnapshot(mesh, beveledSnap);
-    ensureVertexAttributesMatchPositions(mesh, preBevelSurfaceSnapshot);
-    const postBevelSurfaceSnapshot = captureMeshSurfaceSnapshot(mesh);
-    ndMeta.bevel = {
-      enabled: options.width > 0,
-      width: options.width,
-      segments: options.segments,
-      angleThresholdDeg: options.angleThresholdDeg ?? 30,
-      sharpEdgeCount,
-    };
-
-    this.recordAction({
-      name: `Bevel Modifier (${mesh.name}, w=${options.width.toFixed(2)})`,
-      undo: () => {
-        if (!mesh.isDisposed()) {
-          restoreMeshSnapshot(mesh, preBevelSnap);
-          ensureVertexAttributesMatchPositions(mesh, preBevelSurfaceSnapshot, true);
-          this.updateStats();
-          this.events.onSceneModified?.();
-        }
-      },
-      redo: () => {
-        if (!mesh.isDisposed()) {
-          restoreMeshSnapshot(mesh, beveledSnap);
-          ensureVertexAttributesMatchPositions(mesh, postBevelSurfaceSnapshot, true);
-          this.updateStats();
-          this.events.onSceneModified?.();
-        }
-      },
-    });
-
-    this.updateStats();
-    this.events.onSceneModified?.();
-    return { mesh, sharpEdgeCount };
+  public applyNonDestructiveBevel(mesh: Mesh, options: BevelModifierOptions): { mesh: Mesh; sharpEdgeCount: number } {
+    return this.topologyService.applyNonDestructiveBevel(mesh, options);
   }
 
-  /**
-   * Non-destructively reverts `mesh` back to its un-beveled base (or pre-CSG original base).
-   */
   public revertNonDestructiveMesh(mesh: Mesh, restorePreCSG: boolean = false): boolean {
-    if (!mesh || mesh.isDisposed()) return false;
-    const ndMeta: NonDestructiveCSGMetadata | undefined = mesh.metadata?.nonDestructiveCSG;
-    if (!ndMeta) return false;
-
-    const targetSnap =
-      restorePreCSG && ndMeta.originalTargetSnapshot
-        ? ndMeta.originalTargetSnapshot
-        : ndMeta.unbeveledBaseSnapshot;
-    if (!targetSnap) return false;
-
-    const preRevertSnap = captureMeshSnapshot(mesh);
-    const preRevertSurfaceSnapshot = captureMeshSurfaceSnapshot(mesh);
-    restoreMeshSnapshot(mesh, targetSnap);
-    ensureVertexAttributesMatchPositions(mesh, preRevertSurfaceSnapshot);
-    const postRevertSurfaceSnapshot = captureMeshSurfaceSnapshot(mesh);
-    ndMeta.bevel.enabled = false;
-    ndMeta.bevel.width = 0;
-
-    this.recordAction({
-      name: `Revert Non-Destructive Base (${mesh.name})`,
-      undo: () => {
-        if (!mesh.isDisposed()) {
-          restoreMeshSnapshot(mesh, preRevertSnap);
-          ensureVertexAttributesMatchPositions(mesh, preRevertSurfaceSnapshot, true);
-          this.updateStats();
-          this.events.onSceneModified?.();
-        }
-      },
-      redo: () => {
-        if (!mesh.isDisposed()) {
-          restoreMeshSnapshot(mesh, targetSnap);
-          ensureVertexAttributesMatchPositions(mesh, postRevertSurfaceSnapshot, true);
-          this.updateStats();
-          this.events.onSceneModified?.();
-        }
-      },
-    });
-
-    this.updateStats();
-    this.events.onSceneModified?.();
-    return true;
+    return this.topologyService.revertNonDestructiveMesh(mesh, restorePreCSG);
   }
 
-  /* =========================================================================
-     10. FACET & VERTEX EDITING
-     ========================================================================= */
+
+  // --- Delegated to FacetEditingService ---
   public toggleFacetEditor(active?: boolean): boolean {
-    const nextActive = active !== undefined ? active : !this.facetEditorActive;
-    if (nextActive === this.facetEditorActive) {
-      return this.facetEditorActive;
-    }
-    if (nextActive) {
-      this.deactivateOtherInteractive3DTools('facet');
-    }
-    this.facetEditorActive = nextActive;
-    if (!this.facetEditorActive) {
-      this.createFaceSelectionActive = false;
-      this.hoveredVertexMesh = null;
-      this.hoveredVertexFaceId = null;
-      this.clearHoveredFaceHighlight();
-      if (this.facetHighlightMesh) {
-        this.facetHighlightMesh.dispose();
-        this.facetHighlightMesh = null;
-      }
-      this.selectedFaceId = null;
-      this.selectedFaceIsQuad = false;
-      this.clearVertexSelection();
-      this.disposeVertexHandles();
-      this.detachVertexGizmo();
-      this.events.onFaceSelected?.(null);
-      this.events.onVertexSelected?.(null);
-      this.refreshGizmoAttachment();
-    } else {
-      if (this.facetEditMode === 'vertex') {
-        if (this.selectedMesh) {
-          this.refreshVertexHandles();
-        }
-      } else {
-        if (this.selectedMesh && this.selectedFaceId !== null) {
-          this.highlightFace(this.selectedMesh, this.selectedFaceId);
-        }
-      }
-      this.refreshGizmoAttachment();
-    }
-    this.events.onFacetEditorStateChanged?.(this.facetEditorActive);
-    this.events.onToast?.(
-      this.facetEditorActive
-        ? `Facet & Vertex Editor enabled (${this.facetEditMode === 'vertex' ? 'Vertex' : 'Face'} Mode).`
-        : 'Facet & Vertex Editor disabled.',
-      'info'
-    );
-    return this.facetEditorActive;
+    return this.facetEditingService.toggleFacetEditor(active);
   }
 
   public setFacetEditMode(mode: 'face' | 'vertex'): void {
-    this.facetEditMode = mode;
-    if (mode !== 'vertex') {
-      this.createFaceSelectionActive = false;
-      this.hoveredVertexMesh = null;
-      this.hoveredVertexFaceId = null;
-    }
-    if (mode !== 'face') {
-      this.clearHoveredFaceHighlight();
-    }
-    if (mode === 'vertex') {
-      if (this.selectedMesh) {
-        this.refreshVertexHandles();
-      }
-      if (this.selectedVertexIndex !== null) {
-        this.attachVertexGizmo();
-      }
-    } else {
-      this.disposeVertexHandles();
-      this.detachVertexGizmo();
-      if (this.selectedMesh && this.selectedFaceId !== null) {
-        this.highlightFace(this.selectedMesh, this.selectedFaceId);
-      }
-    }
-    this.events.onFacetEditModeChanged?.(mode);
-    this.events.onToast?.(`Switched to ${mode === 'vertex' ? 'Vertex' : 'Face'} Mode.`, 'info');
+    this.facetEditingService.setFacetEditMode(mode);
   }
 
   public handleFacetPointer(pointerInfo: PointerInfo): void {
-    let pick = pointerInfo.pickInfo;
-    let picked = pick?.pickedMesh as Mesh | null | undefined;
-    const additiveSelection = !!(pointerInfo.event as PointerEvent | undefined)?.shiftKey;
-
-    // Check if clicked an interactive vertex handle directly
-    if (picked && this.isEditorHelper(picked) && (picked as any).metadata?.vertexIndex !== undefined) {
-      this.selectVertex((picked as any).metadata.vertexIndex, additiveSelection);
-      return;
-    }
-
-    if (picked && this.isGizmoMesh(picked)) return;
-    if (
-      !pick?.hit ||
-      !picked ||
-      picked === this.facetHighlightMesh ||
-      picked === this.gridMesh ||
-      this.isEditorHelper(picked)
-    ) {
-      pick = this.scene.pick(
-        this.scene.pointerX,
-        this.scene.pointerY,
-        (mesh) => mesh !== this.gridMesh && !this.isEditorHelper(mesh) && mesh.isPickable,
-        false,
-        this.camera
-      );
-      picked = pick?.pickedMesh as Mesh | null | undefined;
-    }
-    if (!pick?.hit || !picked || this.isEditorHelper(picked) || picked === this.gridMesh) return;
-
-    if (!this.selectedMesh || this.selectedMesh !== picked) {
-      this.selectMesh(picked);
-    }
-
-    if (this.facetEditMode === 'vertex') {
-      if (pick.pickedPoint) {
-        this.selectClosestVertex(picked, pick.pickedPoint, pick.faceId, additiveSelection);
-      }
-    } else {
-      if (pick.faceId !== undefined) {
-        this.selectedFaceId = pick.faceId;
-        this.highlightFace(picked, pick.faceId);
-        const quad = this.facetSingleTriangleMode ? null : this.getQuadFaceInfo(picked, pick.faceId);
-        const matInfo = getFacetMaterialInfo(picked, pick.faceId);
-        if (this.selectedSubMeshId !== matInfo.subMeshIndex) {
-          this.selectedSubMeshId = matInfo.subMeshIndex;
-          this.events.onSelectionChanged?.(this.selectedNodes, this.selectedMesh, this.selectedSubMeshId);
-        }
-        this.events.onFaceSelected?.(pick.faceId, !!quad);
-        const desc = quad ? `Quad Face #${pick.faceId} & #${quad.faceIds[1]}` : `Face #${pick.faceId}`;
-        this.events.onToast?.(`${desc} selected on "${picked.name}".`, 'info');
-      }
-    }
+    this.facetEditingService.handleFacetPointer(pointerInfo);
   }
 
   private updateHoveredVertexHandles(pointerInfo: PointerInfo): void {
-    if (!this.facetEditorActive || this.facetEditMode !== 'vertex' || !this.selectedMesh) return;
-
-    let pick = pointerInfo.pickInfo;
-    if (!pick?.hit || pick.pickedMesh !== this.selectedMesh || !Number.isInteger(pick.faceId)) {
-      pick = this.scene.pick(
-        this.scene.pointerX,
-        this.scene.pointerY,
-        (mesh) => mesh === this.selectedMesh,
-        false,
-        this.camera
-      );
-    }
-
-    const faceId =
-      pick?.hit && pick.pickedMesh === this.selectedMesh && Number.isInteger(pick.faceId) ? pick.faceId! : null;
-    const hoveredMesh = faceId === null ? null : this.selectedMesh;
-    if (this.hoveredVertexMesh === hoveredMesh && this.hoveredVertexFaceId === faceId) return;
-
-    this.hoveredVertexMesh = hoveredMesh;
-    this.hoveredVertexFaceId = faceId;
-    this.refreshVertexHandles();
+    this.facetEditingService.updateHoveredVertexHandles(pointerInfo);
   }
 
   private updateHoveredFaceHighlight(pointerInfo: PointerInfo): void {
-    if (!this.facetEditorActive || this.facetEditMode !== 'face') {
-      this.clearHoveredFaceHighlight();
-      return;
-    }
-
-    let pick = pointerInfo.pickInfo;
-    if (
-      !pick?.hit ||
-      !(pick.pickedMesh instanceof Mesh) ||
-      this.isEditorHelper(pick.pickedMesh) ||
-      !Number.isInteger(pick.faceId)
-    ) {
-      pick = this.scene.pick(
-        this.scene.pointerX,
-        this.scene.pointerY,
-        (mesh) => mesh instanceof Mesh && mesh !== this.gridMesh && !this.isEditorHelper(mesh) && mesh.isPickable,
-        false,
-        this.camera
-      );
-    }
-
-    const mesh = pick?.hit && pick.pickedMesh instanceof Mesh ? pick.pickedMesh : null;
-    const faceId = mesh && Number.isInteger(pick?.faceId) ? pick!.faceId! : null;
-    const indices = mesh?.getIndices();
-    const isValidFace =
-      mesh !== null &&
-      faceId !== null &&
-      faceId >= 0 &&
-      !!indices &&
-      faceId * 3 + 2 < indices.length;
-    const hoveredMesh = isValidFace ? mesh : null;
-    const hoveredFaceId = isValidFace ? faceId : null;
-
-    if (
-      hoveredMesh === this.selectedMesh &&
-      hoveredFaceId !== null &&
-      (hoveredFaceId === this.selectedFaceId ||
-        (!this.facetSingleTriangleMode &&
-          this.selectedFaceId !== null &&
-          this.getQuadFaceInfo(hoveredMesh, hoveredFaceId)?.faceIds.includes(this.selectedFaceId)))
-    ) {
-      this.clearHoveredFaceHighlight();
-      return;
-    }
-
-    if (this.hoveredFaceMesh === hoveredMesh && this.hoveredFaceId === hoveredFaceId) return;
-    this.clearHoveredFaceHighlight();
-    if (!hoveredMesh || hoveredFaceId === null) return;
-
-    const outline = this.createFacetOutline(hoveredMesh, hoveredFaceId, 'editor_facet_hover');
-    if (!outline) return;
-    this.hoveredFaceMesh = hoveredMesh;
-    this.hoveredFaceId = hoveredFaceId;
-    this.hoveredFaceHighlightMesh = outline.mesh;
-    this.hoveredFaceHighlightMesh.color = Color3.FromHexString('#66d9ef');
-  }
-
-  private clearHoveredFaceHighlight(): void {
-    this.hoveredFaceHighlightMesh?.dispose();
-    this.hoveredFaceHighlightMesh = null;
-    this.hoveredFaceMesh = null;
-    this.hoveredFaceId = null;
+    this.facetEditingService.updateHoveredFaceHighlight(pointerInfo);
   }
 
   public selectVertex(vertexIndex: number, additiveSelection: boolean = false): void {
-    if (!this.selectedMesh) return;
-    const mesh = this.selectedMesh;
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    if (!positions || !Number.isInteger(vertexIndex) || vertexIndex < 0 || vertexIndex * 3 + 2 >= positions.length) return;
-
-    if (!additiveSelection) {
-      this.selectedFaceVertexIndices = [vertexIndex];
-    } else if (!this.selectedFaceVertexIndices.includes(vertexIndex)) {
-      this.selectedFaceVertexIndices.push(vertexIndex);
-    }
-
-    this.selectedVertexIndex = vertexIndex;
-    const targetPos = new Vector3(
-      positions[vertexIndex * 3],
-      positions[vertexIndex * 3 + 1],
-      positions[vertexIndex * 3 + 2]
-    );
-
-    // Collect all coincident vertices sharing the exact same spatial position
-    this.selectedVertexIndices = [];
-    const totalVerts = positions.length / 3;
-    for (let i = 0; i < totalVerts; i++) {
-      const d2 =
-        (positions[i * 3] - targetPos.x) ** 2 +
-        (positions[i * 3 + 1] - targetPos.y) ** 2 +
-        (positions[i * 3 + 2] - targetPos.z) ** 2;
-      if (d2 < 0.0001) {
-        this.selectedVertexIndices.push(i);
-      }
-    }
-
-    const skinCtx = createMeshSkinningContext(mesh);
-    const worldPos = getSkinnedVertexWorldPosition(skinCtx, vertexIndex, targetPos);
-
-    this.attachVertexGizmo(worldPos);
-    this.refreshVertexHandles();
-    this.events.onVertexSelected?.(vertexIndex, worldPos);
-    this.events.onToast?.(
-      `Vertex #${vertexIndex} selected (${this.selectedVertexIndices.length} linked). Drag 3D gizmo to move.`,
-      'info'
-    );
+    this.facetEditingService.selectVertex(vertexIndex, additiveSelection);
   }
 
-  public selectClosestVertex(
-    mesh: Mesh,
-    worldPoint: Vector3,
-    faceId?: number,
-    additiveSelection: boolean = false
-  ): void {
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    const indices = mesh.getIndices();
-    if (!positions) return;
-
-    const skinCtx = createMeshSkinningContext(mesh);
-
-    let candidateIndices: number[] = [];
-    if (faceId !== undefined && indices && faceId * 3 + 2 < indices.length) {
-      const quad = this.getQuadFaceInfo(mesh, faceId);
-      if (quad) {
-        candidateIndices = [...quad.quadIndices];
-      } else {
-        candidateIndices = [indices[faceId * 3], indices[faceId * 3 + 1], indices[faceId * 3 + 2]];
-      }
-    } else {
-      const total = positions.length / 3;
-      for (let i = 0; i < total; i++) candidateIndices.push(i);
-    }
-
-    let closestIdx = candidateIndices[0];
-    let minDistSq = Infinity;
-    for (const idx of candidateIndices) {
-      const localPos = new Vector3(positions[idx * 3], positions[idx * 3 + 1], positions[idx * 3 + 2]);
-      const candidateWorld = getSkinnedVertexWorldPosition(skinCtx, idx, localPos);
-      const d2 = Vector3.DistanceSquared(candidateWorld, worldPoint);
-      if (d2 < minDistSq) {
-        minDistSq = d2;
-        closestIdx = idx;
-      }
-    }
-
-    if (closestIdx !== undefined) {
-      this.selectVertex(closestIdx, additiveSelection);
-    }
+  public selectClosestVertex(mesh: Mesh, worldPoint: Vector3, faceId?: number, additiveSelection: boolean = false): void {
+    this.facetEditingService.selectClosestVertex(mesh, worldPoint, faceId, additiveSelection);
   }
 
   public clearVertexSelection(): void {
-    this.selectedVertexIndex = null;
-    this.selectedVertexIndices = [];
-    this.selectedFaceVertexIndices = [];
-    this.detachVertexGizmo();
-    this.events.onVertexSelected?.(null);
+    this.facetEditingService.clearVertexSelection();
   }
 
   public beginCreateFaceSelection(): boolean {
-    if (!this.selectedMesh || this.selectedMesh.isDisposed()) {
-      this.events.onToast?.('Select a mesh before creating a face.', 'warning');
-      return false;
-    }
-    if (this.facetEditMode !== 'vertex') {
-      this.events.onToast?.('Switch to Vertex Mode to select vertices for a new face.', 'warning');
-      return false;
-    }
-
-    this.createFaceSelectionActive = true;
-    this.refreshVertexHandles();
-    this.events.onToast?.('Nearby vertices are visible. Shift-click three vertices, then click Create Face again.', 'info');
-    return true;
+    return this.facetEditingService.beginCreateFaceSelection();
   }
 
   public createFaceFromSelectedVertices(): boolean {
-    const mesh = this.selectedMesh;
-    if (!mesh || mesh.isDisposed()) {
-      this.events.onToast?.('Select a mesh before creating a face.', 'warning');
-      return false;
-    }
-    if (this.facetEditMode !== 'vertex') {
-      this.events.onToast?.('Switch to Vertex Mode and select three vertices first.', 'warning');
-      return false;
-    }
-    if (this.selectedFaceVertexIndices.length !== 3) {
-      this.events.onToast?.('Select exactly three vertices to create a face.', 'warning');
-      return false;
-    }
-
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    const indices = Array.from(mesh.getIndices() || []);
-    const selected = [...this.selectedFaceVertexIndices];
-    if (
-      !positions ||
-      selected.some((index) => !Number.isInteger(index) || index < 0 || index * 3 + 2 >= positions.length)
-    ) {
-      this.events.onToast?.('The selected vertices are no longer valid.', 'warning');
-      return false;
-    }
-
-    const points = selected.map(
-      (index) => new Vector3(positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2])
-    );
-    if (points.some((point) => !Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z))) {
-      this.events.onToast?.('The selected vertices do not form a valid triangle.', 'warning');
-      return false;
-    }
-
-    const positionToleranceSquared = 1e-10;
-    if (
-      Vector3.DistanceSquared(points[0], points[1]) <= positionToleranceSquared ||
-      Vector3.DistanceSquared(points[1], points[2]) <= positionToleranceSquared ||
-      Vector3.DistanceSquared(points[2], points[0]) <= positionToleranceSquared
-    ) {
-      this.events.onToast?.('The selected vertices do not form a valid triangle.', 'warning');
-      return false;
-    }
-
-    const edgeScaleSquared = Math.max(
-      Vector3.DistanceSquared(points[0], points[1]),
-      Vector3.DistanceSquared(points[1], points[2]),
-      Vector3.DistanceSquared(points[2], points[0])
-    );
-    const areaVector = Vector3.Cross(points[1].subtract(points[0]), points[2].subtract(points[0]));
-    if (edgeScaleSquared <= 0 || areaVector.lengthSquared() <= edgeScaleSquared * edgeScaleSquared * 1e-12) {
-      this.events.onToast?.('The selected vertices do not form a valid triangle.', 'warning');
-      return false;
-    }
-
-    const samePosition = (a: number, b: number): boolean => {
-      const dx = positions[a * 3] - positions[b * 3];
-      const dy = positions[a * 3 + 1] - positions[b * 3 + 1];
-      const dz = positions[a * 3 + 2] - positions[b * 3 + 2];
-      return dx * dx + dy * dy + dz * dz <= positionToleranceSquared;
-    };
-    for (let faceOffset = 0; faceOffset + 2 < indices.length; faceOffset += 3) {
-      const existingFace = indices.slice(faceOffset, faceOffset + 3);
-      const matched = new Set<number>();
-      const isDuplicate = selected.every((selectedIndex) => {
-        const match = existingFace.findIndex(
-          (existingIndex, corner) => !matched.has(corner) && samePosition(selectedIndex, existingIndex)
-        );
-        if (match < 0) return false;
-        matched.add(match);
-        return true;
-      });
-      if (isDuplicate && matched.size === 3) {
-        this.events.onToast?.('A face already exists between these vertices.', 'warning');
-        return false;
-      }
-    }
-
-    const faceIdBefore = this.selectedFaceId;
-    let orientedIndices: [number, number, number] = [selected[0], selected[1], selected[2]];
-    const candidateEdges: Array<[number, number]> = [[0, 1], [1, 2], [2, 0]];
-    let windingScore = 0;
-    let selectedFaceWindingScore = 0;
-    for (let faceOffset = 0; faceOffset + 2 < indices.length; faceOffset += 3) {
-      const existingFace = indices.slice(faceOffset, faceOffset + 3);
-      let faceWindingScore = 0;
-      for (let edge = 0; edge < 3; edge++) {
-        const start = existingFace[edge];
-        const end = existingFace[(edge + 1) % 3];
-        const startSlot = points.findIndex((point, slot) => {
-          const dx = positions[start * 3] - point.x;
-          const dy = positions[start * 3 + 1] - point.y;
-          const dz = positions[start * 3 + 2] - point.z;
-          return dx * dx + dy * dy + dz * dz <= positionToleranceSquared;
-        });
-        const endSlot = points.findIndex((point) => {
-          const dx = positions[end * 3] - point.x;
-          const dy = positions[end * 3 + 1] - point.y;
-          const dz = positions[end * 3 + 2] - point.z;
-          return dx * dx + dy * dy + dz * dz <= positionToleranceSquared;
-        });
-        if (startSlot < 0 || endSlot < 0 || startSlot === endSlot) continue;
-        const candidateEdge = candidateEdges.find(
-          ([a, b]) => (a === startSlot && b === endSlot) || (a === endSlot && b === startSlot)
-        );
-        if (!candidateEdge) continue;
-        const edgeScore = candidateEdge[0] === startSlot && candidateEdge[1] === endSlot ? -1 : 1;
-        windingScore += edgeScore;
-        faceWindingScore += edgeScore;
-      }
-      if (Math.floor(faceOffset / 3) === faceIdBefore) selectedFaceWindingScore = faceWindingScore;
-    }
-    const preferredWindingScore = selectedFaceWindingScore !== 0 ? selectedFaceWindingScore : windingScore;
-    if (preferredWindingScore < 0) {
-      orientedIndices = [orientedIndices[0], orientedIndices[2], orientedIndices[1]];
-    }
-
-    const sourceMaterialIndex =
-      faceIdBefore !== null && faceIdBefore * 3 + 2 < indices.length
-        ? getFacetMaterialInfo(mesh, faceIdBefore).materialIndex
-        : 0;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const preEditSubMeshContext = this.capturePreEditSubMeshContext(mesh);
-    const newFaceIdBeforeSubMeshRebuild = Math.floor(indices.length / 3);
-    indices.push(...orientedIndices);
-    mesh.setIndices(indices);
-
-    const normals: number[] = [];
-    VertexData.ComputeNormals(Array.from(positions), indices, normals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.refreshBoundingInfo();
-
-    const explicitTriMaterials = preEditSubMeshContext
-      ? [...preEditSubMeshContext.triMaterials, sourceMaterialIndex]
-      : undefined;
-    const faceIdMap = this.finalizeSubMeshesAfterTopologyEdit(
-      mesh,
-      preEditSubMeshContext,
-      sourceMaterialIndex,
-      undefined,
-      explicitTriMaterials
-    );
-    if (!preEditSubMeshContext) {
-      const oldSubMesh = mesh.subMeshes?.[0];
-      mesh.subMeshes = [];
-      new SubMesh(
-        oldSubMesh?.materialIndex ?? sourceMaterialIndex,
-        oldSubMesh?.verticesStart ?? 0,
-        Math.max(0, mesh.getTotalVertices() - (oldSubMesh?.verticesStart ?? 0)),
-        oldSubMesh?.indexStart ?? 0,
-        indices.length - (oldSubMesh?.indexStart ?? 0),
-        mesh
-      );
-    }
-
-    const newFaceId = faceIdMap?.[newFaceIdBeforeSubMeshRebuild] ?? newFaceIdBeforeSubMeshRebuild;
-    this.selectedFaceId = newFaceId;
-    this.selectedFaceIsQuad = false;
-    this.createFaceSelectionActive = false;
-    this.highlightFace(mesh, newFaceId);
-    const materialInfo = getFacetMaterialInfo(mesh, newFaceId);
-    this.selectedSubMeshId = materialInfo.subMeshIndex;
-    if (this.facetEditMode === 'vertex') {
-      this.refreshVertexHandles();
-    }
-    this.events.onFaceSelected?.(newFaceId, false);
-    this.events.onSelectionChanged?.(this.selectedNodes, mesh, this.selectedSubMeshId);
-    this.recordMeshSurfaceEdit(mesh, 'Create Face', beforeSnap, faceIdBefore, newFaceId);
-    this.events.onSceneModified?.();
-    this.events.onToast?.('Created a triangle from the selected vertices.', 'success');
-    return true;
+    return this.facetEditingService.createFaceFromSelectedVertices();
   }
 
   public setVertexHandleSizeMultiplier(multiplier: number): void {
-    if (!Number.isFinite(multiplier)) return;
-    const nextMultiplier = Math.max(0.05, Math.min(2, multiplier));
-    if (nextMultiplier === this.vertexHandleSizeMultiplier) return;
-
-    this.vertexHandleSizeMultiplier = nextMultiplier;
-    if (this.facetEditMode === 'vertex' && this.selectedMesh) {
-      this.refreshVertexHandles();
-    }
+    this.facetEditingService.setVertexHandleSizeMultiplier(multiplier);
   }
 
   public refreshVertexHandles(): void {
-    this.disposeVertexHandles();
-    if (!this.selectedMesh || this.selectedMesh.isDisposed()) return;
-    const mesh = this.selectedMesh;
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    if (!positions) return;
-
-    // Determine target vertex indices to show
-    const targetIndices = new Set<number>();
-    const indices = mesh.getIndices();
-    const selectedFaceId = this.selectedFaceId;
-    if (selectedFaceId !== null) {
-      const quad = this.getQuadFaceInfo(mesh, selectedFaceId);
-      if (quad) {
-        quad.quadIndices.forEach((i) => targetIndices.add(i));
-      } else {
-        if (indices && selectedFaceId * 3 + 2 < indices.length) {
-          targetIndices.add(indices[selectedFaceId * 3]);
-          targetIndices.add(indices[selectedFaceId * 3 + 1]);
-          targetIndices.add(indices[selectedFaceId * 3 + 2]);
-        }
-      }
-
-      if (this.createFaceSelectionActive && indices) {
-        const getPositionKey = (vertexIndex: number): string | null => {
-          const offset = vertexIndex * 3;
-          if (!Number.isInteger(vertexIndex) || vertexIndex < 0 || offset + 2 >= positions.length) return null;
-          return `${positions[offset].toFixed(5)},${positions[offset + 1].toFixed(5)},${positions[offset + 2].toFixed(5)}`;
-        };
-        const getEdgeKey = (start: number, end: number): string | null => {
-          const startKey = getPositionKey(start);
-          const endKey = getPositionKey(end);
-          if (startKey === null || endKey === null) return null;
-          return startKey < endKey ? `${startKey}|${endKey}` : `${endKey}|${startKey}`;
-        };
-        const selectedFaceIds = quad?.faceIds ?? [selectedFaceId];
-        const selectedFaceEdges = new Set<string>();
-
-        for (const faceId of selectedFaceIds) {
-          const offset = faceId * 3;
-          if (offset < 0 || offset + 2 >= indices.length) continue;
-          const faceVertices = [indices[offset], indices[offset + 1], indices[offset + 2]];
-          for (let edge = 0; edge < 3; edge++) {
-            const edgeKey = getEdgeKey(faceVertices[edge], faceVertices[(edge + 1) % 3]);
-            if (edgeKey !== null) selectedFaceEdges.add(edgeKey);
-          }
-        }
-
-        for (let offset = 0; offset + 2 < indices.length && targetIndices.size < 500; offset += 3) {
-          const faceVertices = [indices[offset], indices[offset + 1], indices[offset + 2]];
-          const sharesEdge = faceVertices.some((vertexIndex, corner) => {
-            const edgeKey = getEdgeKey(vertexIndex, faceVertices[(corner + 1) % 3]);
-            return edgeKey !== null && selectedFaceEdges.has(edgeKey);
-          });
-          if (sharesEdge) {
-            faceVertices.forEach((vertexIndex) => targetIndices.add(vertexIndex));
-          }
-        }
-      }
-    } else {
-      const totalVerts = positions.length / 3;
-      const limit = Math.min(totalVerts, 500);
-      for (let i = 0; i < limit; i++) {
-        targetIndices.add(i);
-      }
-    }
-
-    if (this.hoveredVertexMesh === mesh && this.hoveredVertexFaceId !== null && indices) {
-      const hoveredFaceId = this.hoveredVertexFaceId;
-      const hoveredQuad = this.facetSingleTriangleMode ? null : this.getQuadFaceInfo(mesh, hoveredFaceId);
-      if (hoveredQuad) {
-        hoveredQuad.quadIndices.forEach((i) => targetIndices.add(i));
-      } else {
-        const offset = hoveredFaceId * 3;
-        if (offset >= 0 && offset + 2 < indices.length) {
-          targetIndices.add(indices[offset]);
-          targetIndices.add(indices[offset + 1]);
-          targetIndices.add(indices[offset + 2]);
-        }
-      }
-    }
-
-    // Group coincident vertices
-    const skinCtx = createMeshSkinningContext(mesh);
-    const spatialMap = new Map<
-      string,
-      { worldPos: Vector3; localPos: Vector3; indices: number[]; primaryIndex: number }
-    >();
-
-    for (const idx of targetIndices) {
-      const lx = positions[idx * 3];
-      const ly = positions[idx * 3 + 1];
-      const lz = positions[idx * 3 + 2];
-      const key = `${lx.toFixed(3)},${ly.toFixed(3)},${lz.toFixed(3)}`;
-      if (!spatialMap.has(key)) {
-        const localPos = new Vector3(lx, ly, lz);
-        const worldPos = getSkinnedVertexWorldPosition(skinCtx, idx, localPos);
-        spatialMap.set(key, { worldPos, localPos, indices: [idx], primaryIndex: idx });
-      } else {
-        spatialMap.get(key)!.indices.push(idx);
-      }
-    }
-
-    const ext = mesh.getBoundingInfo().boundingBox.extendSize;
-    const diag = Math.max(ext.x, ext.y, ext.z);
-    const diameter = Math.max(0.06, Math.min(0.24, diag * 0.05)) * this.vertexHandleSizeMultiplier;
-
-    for (const group of spatialMap.values()) {
-      const isSelected =
-        (this.selectedVertexIndex !== null && group.indices.includes(this.selectedVertexIndex)) ||
-        this.selectedFaceVertexIndices.some((index) => group.indices.includes(index));
-
-      const handle = MeshBuilder.CreateSphere(
-        `editor_vertex_handle_${group.primaryIndex}`,
-        { diameter: isSelected ? diameter * 1.35 : diameter, segments: 8 },
-        this.scene
-      );
-      handle.position.copyFrom(group.worldPos);
-      handle.isPickable = true;
-
-      const mat = new StandardMaterial(`editor_vh_mat_${group.primaryIndex}`, this.scene);
-      mat.disableLighting = true;
-      mat.emissiveColor = this.getVertexHandleColor(group.indices);
-      handle.material = mat;
-
-      (handle as any).metadata = {
-        isEditorHelper: true,
-        vertexIndex: group.primaryIndex,
-        vertexIndices: group.indices,
-        localPos: group.localPos,
-      };
-
-      if (this.selectedVertexIndex !== null && group.indices.includes(this.selectedVertexIndex)) {
-        this.activeVertexHandle = handle;
-      }
-      this.vertexHandles.push(handle);
-    }
+    this.facetEditingService.refreshVertexHandles();
   }
 
   public disposeVertexHandles(): void {
-    for (const h of this.vertexHandles) {
-      if (!h.isDisposed()) {
-        if (h.material) h.material.dispose();
-        h.dispose();
-      }
-    }
-    this.vertexHandles = [];
-    this.activeVertexHandle = null;
+    this.facetEditingService.disposeVertexHandles();
   }
 
   public attachVertexGizmo(worldPos?: Vector3): void {
-    if (!this.vertexGizmoNode) {
-      this.vertexGizmoNode = new TransformNode('editor_vertex_gizmo_node', this.scene);
-      (this.vertexGizmoNode as any).metadata = { isEditorHelper: true };
-    }
-    if (worldPos) {
-      this.vertexGizmoNode.position.copyFrom(worldPos);
-    }
-    this.gizmoManager.attachToNode(this.vertexGizmoNode);
-    this.gizmoManager.positionGizmoEnabled = true;
-    this.gizmoManager.rotationGizmoEnabled = false;
-    this.gizmoManager.scaleGizmoEnabled = false;
-    this.gizmoManager.boundingBoxGizmoEnabled = false;
+    this.facetEditingService.attachVertexGizmo(worldPos);
   }
 
   public detachVertexGizmo(): void {
-    if (this.gizmoManager.gizmos.positionGizmo?.attachedNode === this.vertexGizmoNode) {
-      this.gizmoManager.attachToNode(null);
-    }
-    if (this.vertexGizmoNode && !this.vertexGizmoNode.isDisposed()) {
-      this.vertexGizmoNode.dispose();
-      this.vertexGizmoNode = null;
-    }
+    this.facetEditingService.detachVertexGizmo();
   }
 
   public onVertexDragStart(): void {
-    if (this.selectedVertexIndex === null || !this.selectedMesh || !this.vertexGizmoNode) return;
-    const positions = this.selectedMesh.getVerticesData(VertexBuffer.PositionKind);
-    if (!positions) return;
-
-    this.isDraggingVertex = true;
-    this.vertexPreDragPos = new Vector3(
-      positions[this.selectedVertexIndex * 3],
-      positions[this.selectedVertexIndex * 3 + 1],
-      positions[this.selectedVertexIndex * 3 + 2]
-    );
+    this.facetEditingService.onVertexDragStart();
   }
 
   public handleVertexGizmoDrag(): void {
-    if (this.selectedVertexIndex === null || !this.selectedMesh || !this.vertexGizmoNode) return;
-    const mesh = this.selectedMesh;
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    if (!positions) return;
-
-    const skinCtx = createMeshSkinningContext(mesh);
-    const localTarget = worldToUnskinnedLocalPosition(
-      skinCtx,
-      this.selectedVertexIndex,
-      this.vertexGizmoNode.position
-    );
-
-    const posArray = Array.from(positions);
-    for (const idx of this.selectedVertexIndices) {
-      posArray[idx * 3] = localTarget.x;
-      posArray[idx * 3 + 1] = localTarget.y;
-      posArray[idx * 3 + 2] = localTarget.z;
-    }
-
-    mesh.setVerticesData(VertexBuffer.PositionKind, posArray);
-    const indices = Array.from(mesh.getIndices() || []);
-    const normals: number[] = [];
-    VertexData.ComputeNormals(posArray, indices, normals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.refreshBoundingInfo();
-
-    if (this.activeVertexHandle) {
-      this.activeVertexHandle.position.copyFrom(this.vertexGizmoNode.position);
-    }
-    if (this.selectedFaceId !== null) {
-      this.highlightFace(mesh, this.selectedFaceId);
-    }
-    this.events.onVertexSelected?.(this.selectedVertexIndex, this.vertexGizmoNode.position);
+    this.facetEditingService.handleVertexGizmoDrag();
   }
 
   public onVertexDragEnd(): void {
-    if (!this.isDraggingVertex || this.selectedVertexIndex === null || !this.selectedMesh || !this.vertexGizmoNode) {
-      this.isDraggingVertex = false;
-      return;
-    }
-    this.isDraggingVertex = false;
-
-    const mesh = this.selectedMesh;
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    if (!positions) return;
-
-    const beforePos = this.vertexPreDragPos.clone();
-    const afterPos = new Vector3(
-      positions[this.selectedVertexIndex * 3],
-      positions[this.selectedVertexIndex * 3 + 1],
-      positions[this.selectedVertexIndex * 3 + 2]
-    );
-
-    if (Vector3.DistanceSquared(beforePos, afterPos) < 1e-6) return;
-
-    const indicesToRestore = [...this.selectedVertexIndices];
-    const targetMesh = mesh;
-    const vertexIdx = this.selectedVertexIndex;
-
-    this.recordAction({
-      name: `Move Vertex #${vertexIdx}`,
-      undo: () => {
-        if (targetMesh.isDisposed()) return;
-        const pos = Array.from(targetMesh.getVerticesData(VertexBuffer.PositionKind) || []);
-        for (const i of indicesToRestore) {
-          pos[i * 3] = beforePos.x;
-          pos[i * 3 + 1] = beforePos.y;
-          pos[i * 3 + 2] = beforePos.z;
-        }
-        targetMesh.setVerticesData(VertexBuffer.PositionKind, pos);
-        const norm: number[] = [];
-        VertexData.ComputeNormals(pos, Array.from(targetMesh.getIndices() || []), norm);
-        targetMesh.setVerticesData(VertexBuffer.NormalKind, norm);
-        targetMesh.refreshBoundingInfo();
-        if (this.facetEditorActive && this.facetEditMode === 'vertex') {
-          this.refreshVertexHandles();
-          if (this.selectedVertexIndex === vertexIdx && this.vertexGizmoNode) {
-            const skinCtx = createMeshSkinningContext(targetMesh);
-            this.vertexGizmoNode.position.copyFrom(
-              getSkinnedVertexWorldPosition(skinCtx, vertexIdx, beforePos)
-            );
-            this.events.onVertexSelected?.(vertexIdx, this.vertexGizmoNode.position);
-          }
-        }
-        this.events.onSceneModified?.();
-      },
-      redo: () => {
-        if (targetMesh.isDisposed()) return;
-        const pos = Array.from(targetMesh.getVerticesData(VertexBuffer.PositionKind) || []);
-        for (const i of indicesToRestore) {
-          pos[i * 3] = afterPos.x;
-          pos[i * 3 + 1] = afterPos.y;
-          pos[i * 3 + 2] = afterPos.z;
-        }
-        targetMesh.setVerticesData(VertexBuffer.PositionKind, pos);
-        const norm: number[] = [];
-        VertexData.ComputeNormals(pos, Array.from(targetMesh.getIndices() || []), norm);
-        targetMesh.setVerticesData(VertexBuffer.NormalKind, norm);
-        targetMesh.refreshBoundingInfo();
-        if (this.facetEditorActive && this.facetEditMode === 'vertex') {
-          this.refreshVertexHandles();
-          if (this.selectedVertexIndex === vertexIdx && this.vertexGizmoNode) {
-            const skinCtx = createMeshSkinningContext(targetMesh);
-            this.vertexGizmoNode.position.copyFrom(
-              getSkinnedVertexWorldPosition(skinCtx, vertexIdx, afterPos)
-            );
-            this.events.onVertexSelected?.(vertexIdx, this.vertexGizmoNode.position);
-          }
-        }
-        this.events.onSceneModified?.();
-      },
-    });
-
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Vertex #${vertexIdx} moved.`, 'info');
+    this.facetEditingService.onVertexDragEnd();
   }
 
   public setVertexPosition(x: number, y: number, z: number): void {
-    if (this.selectedVertexIndex === null || !this.selectedMesh) return;
-    const mesh = this.selectedMesh;
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    if (!positions) return;
-
-    const beforePos = new Vector3(
-      positions[this.selectedVertexIndex * 3],
-      positions[this.selectedVertexIndex * 3 + 1],
-      positions[this.selectedVertexIndex * 3 + 2]
-    );
-
-    const skinCtx = createMeshSkinningContext(mesh);
-    const localTarget = worldToUnskinnedLocalPosition(
-      skinCtx,
-      this.selectedVertexIndex,
-      new Vector3(x, y, z)
-    );
-
-    const afterPos = localTarget.clone();
-    const posArray = Array.from(positions);
-    for (const idx of this.selectedVertexIndices) {
-      posArray[idx * 3] = localTarget.x;
-      posArray[idx * 3 + 1] = localTarget.y;
-      posArray[idx * 3 + 2] = localTarget.z;
-    }
-
-    mesh.setVerticesData(VertexBuffer.PositionKind, posArray);
-    const indices = Array.from(mesh.getIndices() || []);
-    const normals: number[] = [];
-    VertexData.ComputeNormals(posArray, indices, normals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.refreshBoundingInfo();
-
-    if (this.vertexGizmoNode) {
-      this.vertexGizmoNode.position.set(x, y, z);
-    }
-    if (this.activeVertexHandle) {
-      this.activeVertexHandle.position.set(x, y, z);
-    }
-    if (this.selectedFaceId !== null) {
-      this.highlightFace(mesh, this.selectedFaceId);
-    }
-
-    const indicesToRestore = [...this.selectedVertexIndices];
-    const targetMesh = mesh;
-    const vertexIdx = this.selectedVertexIndex;
-
-    this.recordAction({
-      name: `Set Vertex #${vertexIdx} Position`,
-      undo: () => {
-        if (targetMesh.isDisposed()) return;
-        const pos = Array.from(targetMesh.getVerticesData(VertexBuffer.PositionKind) || []);
-        for (const i of indicesToRestore) {
-          pos[i * 3] = beforePos.x;
-          pos[i * 3 + 1] = beforePos.y;
-          pos[i * 3 + 2] = beforePos.z;
-        }
-        targetMesh.setVerticesData(VertexBuffer.PositionKind, pos);
-        const norm: number[] = [];
-        VertexData.ComputeNormals(pos, Array.from(targetMesh.getIndices() || []), norm);
-        targetMesh.setVerticesData(VertexBuffer.NormalKind, norm);
-        targetMesh.refreshBoundingInfo();
-        this.refreshVertexHandles();
-        this.events.onSceneModified?.();
-      },
-      redo: () => {
-        if (targetMesh.isDisposed()) return;
-        const pos = Array.from(targetMesh.getVerticesData(VertexBuffer.PositionKind) || []);
-        for (const i of indicesToRestore) {
-          pos[i * 3] = afterPos.x;
-          pos[i * 3 + 1] = afterPos.y;
-          pos[i * 3 + 2] = afterPos.z;
-        }
-        targetMesh.setVerticesData(VertexBuffer.PositionKind, pos);
-        const norm: number[] = [];
-        VertexData.ComputeNormals(pos, Array.from(targetMesh.getIndices() || []), norm);
-        targetMesh.setVerticesData(VertexBuffer.NormalKind, norm);
-        targetMesh.refreshBoundingInfo();
-        this.refreshVertexHandles();
-        this.events.onSceneModified?.();
-      },
-    });
-
-    this.events.onSceneModified?.();
-    this.events.onVertexSelected?.(this.selectedVertexIndex, new Vector3(x, y, z));
+    this.facetEditingService.setVertexPosition(x, y, z);
   }
 
   public getSelectedVertexPosition(): Vector3 | null {
-    if (this.selectedVertexIndex === null || !this.selectedMesh) return null;
-    const positions = this.selectedMesh.getVerticesData(VertexBuffer.PositionKind);
-    if (!positions || this.selectedVertexIndex * 3 + 2 >= positions.length) return null;
-    const local = new Vector3(
-      positions[this.selectedVertexIndex * 3],
-      positions[this.selectedVertexIndex * 3 + 1],
-      positions[this.selectedVertexIndex * 3 + 2]
-    );
-    this.selectedMesh.computeWorldMatrix(true);
-    return Vector3.TransformCoordinates(local, this.selectedMesh.getWorldMatrix());
+    return this.facetEditingService.getSelectedVertexPosition();
   }
 
-  public getQuadFaceInfo(
-    mesh: Mesh,
-    faceId: number
-  ): {
+  public getQuadFaceInfo(mesh: Mesh, faceId: number): {
     faceIds: [number, number];
     quadIndices: [number, number, number, number];
     quadPositions: [Vector3, Vector3, Vector3, Vector3];
@@ -5803,3450 +3226,284 @@ export class MeshEditorService {
     normal: Vector3;
     centroid: Vector3;
   } | null {
-    const indices = mesh.getIndices();
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    const uvs = mesh.getVerticesData(VertexBuffer.UVKind);
-    if (!indices || !positions || faceId * 3 + 2 >= indices.length) return null;
-
-    const numTriangles = indices.length / 3;
-    const i0 = indices[faceId * 3];
-    const i1 = indices[faceId * 3 + 1];
-    const i2 = indices[faceId * 3 + 2];
-
-    const p0 = new Vector3(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
-    const p1 = new Vector3(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
-    const p2 = new Vector3(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
-
-    const triPositions = [p0, p1, p2];
-    const triIndices = [i0, i1, i2];
-
-    const nA = Vector3.Cross(p2.subtract(p0), p1.subtract(p0));
-    const lenA = nA.length();
-    if (lenA < 1e-6) return null;
-    const normalA = nA.scale(1 / lenA);
-    const triMats = mesh.subMeshes && mesh.subMeshes.length > 1 ? getFaceTriangleMaterialIndices(mesh) : null;
-    const matA = triMats ? (triMats[faceId] ?? 0) : 0;
-
-    for (let f = 0; f < numTriangles; f++) {
-      if (f === faceId) continue;
-      if (triMats && (triMats[f] ?? 0) !== matA) continue;
-      const j0 = indices[f * 3];
-      const j1 = indices[f * 3 + 1];
-      const j2 = indices[f * 3 + 2];
-
-      const q0 = new Vector3(positions[j0 * 3], positions[j0 * 3 + 1], positions[j0 * 3 + 2]);
-      const q1 = new Vector3(positions[j1 * 3], positions[j1 * 3 + 1], positions[j1 * 3 + 2]);
-      const q2 = new Vector3(positions[j2 * 3], positions[j2 * 3 + 1], positions[j2 * 3 + 2]);
-
-      const nB = Vector3.Cross(q2.subtract(q0), q1.subtract(q0));
-      const lenB = nB.length();
-      if (lenB < 1e-6) continue;
-      const normalB = nB.scale(1 / lenB);
-
-      // Must be coplanar with same orientation
-      if (Vector3.Dot(normalA, normalB) < 0.99) continue;
-
-      // Must lie on the same plane
-      if (Math.abs(Vector3.Dot(q0.subtract(p0), normalA)) > 0.002) continue;
-
-      const otherPositions = [q0, q1, q2];
-      const otherIndices = [j0, j1, j2];
-
-      const sharedInA: number[] = [];
-      const sharedInB: number[] = [];
-      for (let a = 0; a < 3; a++) {
-        for (let b = 0; b < 3; b++) {
-          if (Vector3.DistanceSquared(triPositions[a], otherPositions[b]) < 0.0001) {
-            sharedInA.push(a);
-            sharedInB.push(b);
-            break;
-          }
-        }
-      }
-
-      if (sharedInA.length === 2) {
-        const unsharedA = [0, 1, 2].find((idx) => !sharedInA.includes(idx))!;
-        const s1A = (unsharedA + 1) % 3;
-        const s2A = (unsharedA + 2) % 3;
-
-        const unsharedB = [0, 1, 2].find((idx) => !sharedInB.includes(idx))!;
-
-        const V0 = triPositions[unsharedA];
-        const V1 = triPositions[s1A];
-        const V2 = otherPositions[unsharedB];
-        const V3 = triPositions[s2A];
-
-        const idx0 = triIndices[unsharedA];
-        const idx1 = triIndices[s1A];
-        const idx2 = otherIndices[unsharedB];
-        const idx3 = triIndices[s2A];
-
-        // Convexity check around perimeter
-        const e01 = V1.subtract(V0);
-        const e12 = V2.subtract(V1);
-        const e23 = V3.subtract(V2);
-        const e30 = V0.subtract(V3);
-
-        const c0 = Vector3.Dot(Vector3.Cross(e01, e30), normalA);
-        const c1 = Vector3.Dot(Vector3.Cross(e12, e01), normalA);
-        const c2 = Vector3.Dot(Vector3.Cross(e23, e12), normalA);
-        const c3 = Vector3.Dot(Vector3.Cross(e30, e23), normalA);
-
-        if (c0 > 0 && c1 > 0 && c2 > 0 && c3 > 0) {
-          const centroid = V0.add(V1).add(V2).add(V3).scale(0.25);
-          let quadUVs: [Vector2, Vector2, Vector2, Vector2] | null = null;
-          if (uvs && uvs.length > 0) {
-            quadUVs = [
-              new Vector2(uvs[idx0 * 2] ?? 0, uvs[idx0 * 2 + 1] ?? 0),
-              new Vector2(uvs[idx1 * 2] ?? 0, uvs[idx1 * 2 + 1] ?? 0),
-              new Vector2(uvs[idx2 * 2] ?? 0, uvs[idx2 * 2 + 1] ?? 0),
-              new Vector2(uvs[idx3 * 2] ?? 0, uvs[idx3 * 2 + 1] ?? 0),
-            ];
-          }
-
-          return {
-            faceIds: [faceId, f],
-            quadIndices: [idx0, idx1, idx2, idx3],
-            quadPositions: [V0, V1, V2, V3],
-            quadUVs,
-            normal: normalA,
-            centroid,
-          };
-        }
-      }
-    }
-
-    return null;
+    return this.facetEditingService.getQuadFaceInfo(mesh, faceId);
   }
 
   public highlightFace(mesh: Mesh, faceId: number): void {
-    this.clearHoveredFaceHighlight();
-    if (this.facetHighlightMesh) {
-      this.facetHighlightMesh.dispose();
-      this.facetHighlightMesh = null;
-    }
-
-    const outline = this.createFacetOutline(mesh, faceId, 'editor_facet_highlight');
-    this.facetHighlightMesh = outline?.mesh ?? null;
-    this.selectedFaceIsQuad = outline?.isQuad ?? false;
-    if (this.facetHighlightMesh) {
-      this.facetHighlightMesh.color = this.getFaceSelectionColor3();
-    }
-
-    if (this.facetEditMode === 'vertex') {
-      this.refreshVertexHandles();
-    }
-  }
-
-  private createFacetOutline(
-    mesh: Mesh,
-    faceId: number,
-    name: string
-  ): { mesh: LinesMesh; isQuad: boolean } | null {
-    if (mesh.isDisposed() || !Number.isInteger(faceId) || faceId < 0) return null;
-
-    const skinCtx = createMeshSkinningContext(mesh);
-    const quad = this.facetSingleTriangleMode ? null : this.getQuadFaceInfo(mesh, faceId);
-    let points: Vector3[];
-
-    if (quad) {
-      points = quad.quadPositions.map((position, cornerIdx) =>
-        getSkinnedVertexWorldPosition(skinCtx, quad.quadIndices[cornerIdx], position)
-      );
-      points.push(points[0]);
-    } else {
-      const indices = mesh.getIndices();
-      const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-      if (!indices || !positions || faceId * 3 + 2 >= indices.length) return null;
-
-      const faceIndices = [indices[faceId * 3], indices[faceId * 3 + 1], indices[faceId * 3 + 2]];
-      if (faceIndices.some((index) => !Number.isInteger(index) || index < 0 || index * 3 + 2 >= positions.length)) {
-        return null;
-      }
-      points = faceIndices.map((index) => {
-        const position = new Vector3(positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2]);
-        return getSkinnedVertexWorldPosition(skinCtx, index, position);
-      });
-      points.push(points[0]);
-    }
-
-    const outline = MeshBuilder.CreateLines(name, { points }, this.scene);
-    outline.isPickable = false;
-    (outline as any).metadata = { isEditorHelper: true };
-    return { mesh: outline, isQuad: !!quad };
-  }
-
-  private orientTriangle(
-    p0: Vector3,
-    p1: Vector3,
-    p2: Vector3,
-    expectedNormal: Vector3,
-    i0: number,
-    i1: number,
-    i2: number
-  ): [number, number, number] {
-    const p1p0 = p1.subtract(p0);
-    const p2p0 = p2.subtract(p0);
-    const calculated = Vector3.Cross(p2p0, p1p0);
-    if (Vector3.Dot(calculated, expectedNormal) < 0) {
-      return [i0, i2, i1];
-    }
-    return [i0, i1, i2];
+    this.facetEditingService.highlightFace(mesh, faceId);
   }
 
   public selectFace(mesh: Mesh, faceId: number): boolean {
-    const indices = mesh.getIndices();
-    if (!indices || faceId < 0 || faceId * 3 + 2 >= indices.length) return false;
-    this.selectMesh(mesh);
-    this.selectedFaceId = faceId;
-    this.highlightFace(mesh, faceId);
-    const quad = this.facetSingleTriangleMode ? null : this.getQuadFaceInfo(mesh, faceId);
-    const matInfo = getFacetMaterialInfo(mesh, faceId);
-    if (this.selectedSubMeshId !== matInfo.subMeshIndex) {
-      this.selectedSubMeshId = matInfo.subMeshIndex;
-      this.events.onSelectionChanged?.(this.selectedNodes, this.selectedMesh, this.selectedSubMeshId);
-    }
-    this.events.onFaceSelected?.(faceId, !!quad);
-    return true;
+    return this.facetEditingService.selectFace(mesh, faceId);
   }
 
   public setFacetSingleTriangleMode(enabled: boolean): void {
-    this.facetSingleTriangleMode = !!enabled;
-    if (this.selectedMesh && this.selectedFaceId !== null) {
-      const indices = this.selectedMesh.getIndices();
-      if (indices && this.selectedFaceId * 3 + 2 < indices.length) {
-        this.highlightFace(this.selectedMesh, this.selectedFaceId);
-        const quad = this.facetSingleTriangleMode
-          ? null
-          : this.getQuadFaceInfo(this.selectedMesh, this.selectedFaceId);
-        this.events.onFaceSelected?.(this.selectedFaceId, !!quad);
-      }
-    }
+    this.facetEditingService.setFacetSingleTriangleMode(enabled);
   }
 
-  private resolveTargetFacet(
-    mesh: Mesh,
-    faceId: number
-  ): {
+  public resolveTargetFacet(mesh: Mesh, faceId: number): {
     faceIds: number[];
     isQuad: boolean;
     normal: Vector3;
     cornerPositions: Vector3[];
   } | null {
-    const indices = mesh.getIndices();
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    if (!indices || !positions || faceId < 0 || faceId * 3 + 2 >= indices.length) return null;
-
-    const quad = this.facetSingleTriangleMode ? null : this.getQuadFaceInfo(mesh, faceId);
-    if (quad) {
-      return {
-        faceIds: [...quad.faceIds],
-        isQuad: true,
-        normal: quad.normal.clone(),
-        cornerPositions: quad.quadPositions.map((p) => p.clone()),
-      };
-    }
-
-    const i0 = indices[faceId * 3];
-    const i1 = indices[faceId * 3 + 1];
-    const i2 = indices[faceId * 3 + 2];
-    const p0 = new Vector3(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
-    const p1 = new Vector3(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
-    const p2 = new Vector3(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
-    const n = Vector3.Cross(p2.subtract(p0), p1.subtract(p0));
-    const normal = n.lengthSquared() > 1e-12 ? n.normalize() : new Vector3(0, 1, 0);
-
-    return {
-      faceIds: [faceId],
-      isQuad: false,
-      normal,
-      cornerPositions: [p0, p1, p2],
-    };
+    return this.facetEditingService.resolveTargetFacet(mesh, faceId);
   }
 
-  private capturePreEditSubMeshContext(mesh: Mesh): {
-    triMaterials: number[];
-    slotMaterials: (Material | null)[];
-    origTriCount: number;
-  } | null {
-    const isMultiMat = mesh.material instanceof MultiMaterial;
-    const hasMultipleSubMeshes = !!(mesh.subMeshes && mesh.subMeshes.length > 1);
-    if (!isMultiMat && !hasMultipleSubMeshes) {
-      return null;
-    }
-    const indices = mesh.getIndices();
-    return {
-      triMaterials: getFaceTriangleMaterialIndices(mesh),
-      slotMaterials: getMeshSlotMaterials(mesh),
-      origTriCount: Math.floor((indices?.length || 0) / 3),
-    };
+  public recordMeshSurfaceEdit(mesh: Mesh, actionName: string, beforeSnap: MeshSurfaceSnapshot, faceIdBefore: number | null, faceIdAfter: number | null): void {
+    this.facetEditingService.recordMeshSurfaceEdit(mesh, actionName, beforeSnap, faceIdBefore, faceIdAfter);
   }
 
-  private finalizeSubMeshesAfterTopologyEdit(
-    mesh: Mesh,
-    ctx: { triMaterials: number[]; slotMaterials: (Material | null)[]; origTriCount: number } | null,
-    sourceMaterialIndex: number,
-    deletedFaceIds?: Set<number>,
-    explicitTriMaterials?: number[]
-  ): Int32Array | null {
-    if (!ctx) return null;
-    const indices = mesh.getIndices();
-    const newTriCount = Math.floor((indices?.length || 0) / 3);
-    let nextTriMats: number[];
-
-    if (explicitTriMaterials) {
-      nextTriMats = explicitTriMaterials;
-    } else if (deletedFaceIds && deletedFaceIds.size > 0) {
-      nextTriMats = [];
-      for (let t = 0; t < ctx.origTriCount; t++) {
-        if (!deletedFaceIds.has(t)) {
-          nextTriMats.push(ctx.triMaterials[t] ?? 0);
-        }
-      }
-      while (nextTriMats.length < newTriCount) {
-        nextTriMats.push(sourceMaterialIndex);
-      }
-    } else {
-      nextTriMats = new Array<number>(newTriCount);
-      for (let t = 0; t < newTriCount; t++) {
-        nextTriMats[t] = t < ctx.origTriCount ? (ctx.triMaterials[t] ?? 0) : sourceMaterialIndex;
-      }
-    }
-
-    const { faceIdMap } = rebuildMeshSubMeshes(mesh, nextTriMats, ctx.slotMaterials, true);
-    if (this.selectedFaceId !== null && this.selectedFaceId >= 0 && this.selectedFaceId < faceIdMap.length) {
-      this.selectedFaceId = faceIdMap[this.selectedFaceId];
-      const matInfo = getFacetMaterialInfo(mesh, this.selectedFaceId);
-      this.selectedSubMeshId = matInfo.subMeshIndex;
-    }
-    return faceIdMap;
-  }
-
-  private recordMeshSurfaceEdit(
-    mesh: Mesh,
-    actionName: string,
-    beforeSnap: MeshSurfaceSnapshot,
-    faceIdBefore: number | null,
-    faceIdAfter: number | null
-  ): void {
-    ensureVertexAttributesMatchPositions(mesh, beforeSnap);
-    const afterSnap = captureMeshSurfaceSnapshot(mesh);
-    const applySurfaceState = (snap: MeshSurfaceSnapshot, targetFaceId: number | null) => {
-      restoreMeshSurfaceSnapshot(mesh, snap);
-      if (this.selectedMesh === mesh) {
-        const indices = mesh.getIndices();
-        const validFace = targetFaceId !== null && !!indices && targetFaceId >= 0 && targetFaceId * 3 + 2 < indices.length;
-        this.selectedFaceId = validFace ? targetFaceId : null;
-        if (validFace && targetFaceId !== null) {
-          this.highlightFace(mesh, targetFaceId);
-          const quad = this.facetSingleTriangleMode ? null : this.getQuadFaceInfo(mesh, targetFaceId);
-          const matInfo = getFacetMaterialInfo(mesh, targetFaceId);
-          this.selectedSubMeshId = matInfo.subMeshIndex;
-          this.events.onFaceSelected?.(targetFaceId, !!quad);
-        } else {
-          if (this.facetHighlightMesh) {
-            this.facetHighlightMesh.dispose();
-            this.facetHighlightMesh = null;
-          }
-          this.selectedFaceIsQuad = false;
-          this.events.onFaceSelected?.(null, false);
-        }
-      }
-      this.events.onSelectionChanged?.(this.selectedNodes, this.selectedMesh, this.selectedSubMeshId);
-      this.events.onSceneModified?.();
-    };
-
-    this.recordAction({
-      name: actionName,
-      undo: () => applySurfaceState(beforeSnap, faceIdBefore),
-      redo: () => applySurfaceState(afterSnap, faceIdAfter),
-    });
-  }
-
-  public findFaceId(
-    mesh: Mesh,
-    query: {
+  public findFaceId(mesh: Mesh, query: {
       faceId?: number;
       direction?: string;
       normal?: { x: number; y: number; z: number } | [number, number, number];
       point?: { x: number; y: number; z: number } | [number, number, number];
-    }
-  ): number | null {
-    const indices = mesh.getIndices();
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    if (!indices || !positions || indices.length < 3) return null;
-
-    if (query.faceId !== undefined && query.faceId !== null) {
-      const fid = Math.floor(Number(query.faceId));
-      if (fid >= 0 && fid * 3 + 2 < indices.length) return fid;
-    }
-
-    mesh.computeWorldMatrix(true);
-    const wm = mesh.getWorldMatrix();
-    const triCount = Math.floor(indices.length / 3);
-
-    // If query by point
-    if (query.point) {
-      const p = Array.isArray(query.point)
-        ? new Vector3(query.point[0], query.point[1], query.point[2])
-        : new Vector3(query.point.x, query.point.y, query.point.z);
-
-      let closestFid = 0;
-      let minDistSq = Infinity;
-
-      for (let t = 0; t < triCount; t++) {
-        const i0 = indices[t * 3];
-        const i1 = indices[t * 3 + 1];
-        const i2 = indices[t * 3 + 2];
-        const p0 = Vector3.TransformCoordinates(
-          new Vector3(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]),
-          wm
-        );
-        const p1 = Vector3.TransformCoordinates(
-          new Vector3(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]),
-          wm
-        );
-        const p2 = Vector3.TransformCoordinates(
-          new Vector3(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]),
-          wm
-        );
-        const centroid = p0.add(p1).add(p2).scale(1 / 3);
-        const dSq = Vector3.DistanceSquared(centroid, p);
-        if (dSq < minDistSq) {
-          minDistSq = dSq;
-          closestFid = t;
-        }
-      }
-      return closestFid;
-    }
-
-    // Target normal resolution
-    let targetNormal: Vector3 | null = null;
-    if (query.normal) {
-      targetNormal = Array.isArray(query.normal)
-        ? new Vector3(query.normal[0], query.normal[1], query.normal[2]).normalize()
-        : new Vector3(query.normal.x, query.normal.y, query.normal.z).normalize();
-    } else if (query.direction) {
-      const dir = String(query.direction).trim().toLowerCase();
-      if (dir === 'top' || dir === '+y' || dir === 'up') targetNormal = new Vector3(0, 1, 0);
-      else if (dir === 'bottom' || dir === '-y' || dir === 'down') targetNormal = new Vector3(0, -1, 0);
-      else if (dir === 'front' || dir === '+z' || dir === 'forward' || dir === 'north') targetNormal = new Vector3(0, 0, 1);
-      else if (dir === 'back' || dir === '-z' || dir === 'backward' || dir === 'south') targetNormal = new Vector3(0, 0, -1);
-      else if (dir === 'right' || dir === '+x' || dir === 'east') targetNormal = new Vector3(1, 0, 0);
-      else if (dir === 'left' || dir === '-x' || dir === 'west') targetNormal = new Vector3(-1, 0, 0);
-    }
-
-    if (!targetNormal) return 0; // Default to first face if unspecified
-
-    let bestFid = 0;
-    let bestScore = -Infinity;
-
-    for (let t = 0; t < triCount; t++) {
-      const i0 = indices[t * 3];
-      const i1 = indices[t * 3 + 1];
-      const i2 = indices[t * 3 + 2];
-      const p0 = Vector3.TransformCoordinates(
-        new Vector3(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]),
-        wm
-      );
-      const p1 = Vector3.TransformCoordinates(
-        new Vector3(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]),
-        wm
-      );
-      const p2 = Vector3.TransformCoordinates(
-        new Vector3(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]),
-        wm
-      );
-
-      const cross = Vector3.Cross(p2.subtract(p0), p1.subtract(p0));
-      const len = cross.length();
-      if (len < 1e-6) continue;
-      const normal = cross.scale(1 / len);
-      const centroid = p0.add(p1).add(p2).scale(1 / 3);
-
-      const alignment = Vector3.Dot(normal, targetNormal);
-      const distAlong = Vector3.Dot(centroid, targetNormal);
-      const score = alignment * 1000 + distAlong;
-
-      if (score > bestScore) {
-        bestScore = score;
-        bestFid = t;
-      }
-    }
-
-    return bestFid;
+    }): number | null {
+    return this.facetEditingService.findFaceId(mesh, query);
   }
 
-  public selectFaceByQuery(
-    mesh: Mesh,
-    query: {
+  public selectFaceByQuery(mesh: Mesh, query: {
       faceId?: number;
       direction?: string;
       normal?: { x: number; y: number; z: number } | [number, number, number];
       point?: { x: number; y: number; z: number } | [number, number, number];
-    }
-  ): number | null {
-    const fid = this.findFaceId(mesh, query);
-    if (fid !== null) {
-      this.selectFace(mesh, fid);
-      return fid;
-    }
-    return null;
+    }): number | null {
+    return this.facetEditingService.selectFaceByQuery(mesh, query);
   }
 
-  public extrudeFacet(
-    mesh: Mesh,
-    faceQuery?: { faceId?: number; direction?: string; normal?: any; point?: any },
-    distance: number = 0.5
-  ): boolean {
-    if (faceQuery) {
-      const fid = this.selectFaceByQuery(mesh, faceQuery);
-      if (fid === null) return false;
-    } else if (this.selectedMesh !== mesh || this.selectedFaceId === null) {
-      const fid = this.selectFaceByQuery(mesh, { direction: 'top' });
-      if (fid === null) return false;
-    }
-    this.extrudeSelectedFacet(distance);
-    return true;
+  public extrudeFacet(mesh: Mesh, faceQuery?: { faceId?: number; direction?: string; normal?: any; point?: any }, distance: number = 0.5): boolean {
+    return this.facetEditingService.extrudeFacet(mesh, faceQuery, distance);
   }
 
-  public insetFacet(
-    mesh: Mesh,
-    faceQuery?: { faceId?: number; direction?: string; normal?: any; point?: any },
-    insetAmount: number = 0.25,
-    depth: number = 0.0
-  ): boolean {
-    if (faceQuery) {
-      const fid = this.selectFaceByQuery(mesh, faceQuery);
-      if (fid === null) return false;
-    } else if (this.selectedMesh !== mesh || this.selectedFaceId === null) {
-      const fid = this.selectFaceByQuery(mesh, { direction: 'top' });
-      if (fid === null) return false;
-    }
-    this.insetSelectedFacet(insetAmount, depth);
-    return true;
+  public insetFacet(mesh: Mesh, faceQuery?: { faceId?: number; direction?: string; normal?: any; point?: any }, insetAmount: number = 0.25, depth: number = 0.0): boolean {
+    return this.facetEditingService.insetFacet(mesh, faceQuery, insetAmount, depth);
   }
 
-  public arcFacet(
-    mesh: Mesh,
-    faceQuery?: { faceId?: number; direction?: string; normal?: any; point?: any },
-    segments: number = 4,
-    height: number = 0.5
-  ): boolean {
-    if (faceQuery) {
-      const fid = this.selectFaceByQuery(mesh, faceQuery);
-      if (fid === null) return false;
-    } else if (this.selectedMesh !== mesh || this.selectedFaceId === null) {
-      const fid = this.selectFaceByQuery(mesh, { direction: 'top' });
-      if (fid === null) return false;
-    }
-    this.arcSelectedFacet(segments, height);
-    return true;
+  public arcFacet(mesh: Mesh, faceQuery?: { faceId?: number; direction?: string; normal?: any; point?: any }, segments: number = 4, height: number = 0.5): boolean {
+    return this.facetEditingService.arcFacet(mesh, faceQuery, segments, height);
   }
 
-  public cutThroughFacet(
-    mesh: Mesh,
-    faceQuery?: { faceId?: number; direction?: string; normal?: any; point?: any },
-    depth: number = 1.0
-  ): boolean {
-    if (faceQuery) {
-      const fid = this.selectFaceByQuery(mesh, faceQuery);
-      if (fid === null) return false;
-    } else if (this.selectedMesh !== mesh || this.selectedFaceId === null) {
-      const fid = this.selectFaceByQuery(mesh, { direction: 'front' });
-      if (fid === null) return false;
-    }
-    this.cutThroughSelectedFacet(depth);
-    return true;
+  public cutThroughFacet(mesh: Mesh, faceQuery?: { faceId?: number; direction?: string; normal?: any; point?: any }, depth: number = 1.0): boolean {
+    return this.facetEditingService.cutThroughFacet(mesh, faceQuery, depth);
   }
 
   public extrudeSelectedFacet(distance: number = 0.5): void {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face first.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const preCtx = this.capturePreEditSubMeshContext(mesh);
-    const srcMatIdx = getFacetMaterialInfo(mesh, faceId).materialIndex;
-    const indices = Array.from(mesh.getIndices() || []);
-    const positions = Array.from(mesh.getVerticesData(VertexBuffer.PositionKind) || []);
-    const uvs = Array.from(mesh.getVerticesData(VertexBuffer.UVKind) || []);
-    const quad = this.facetSingleTriangleMode ? null : this.getQuadFaceInfo(mesh, faceId);
-
-    if (quad) {
-      const [V0, V1, V2, V3] = quad.quadPositions;
-      const [idx0, idx1, idx2, idx3] = quad.quadIndices;
-      const [fA, fB] = quad.faceIds;
-      const normal = quad.normal;
-      const offset = normal.scale(distance);
-
-      const q0 = V0.add(offset);
-      const q1 = V1.add(offset);
-      const q2 = V2.add(offset);
-      const q3 = V3.add(offset);
-
-      const v0 = positions.length / 3;
-      positions.push(q0.x, q0.y, q0.z);
-      const v1 = positions.length / 3;
-      positions.push(q1.x, q1.y, q1.z);
-      const v2 = positions.length / 3;
-      positions.push(q2.x, q2.y, q2.z);
-      const v3 = positions.length / 3;
-      positions.push(q3.x, q3.y, q3.z);
-
-      if (uvs.length > 0 && quad.quadUVs) {
-        const [u0, u1, u2, u3] = quad.quadUVs;
-        uvs.push(u0.x, u0.y, u1.x, u1.y, u2.x, u2.y, u3.x, u3.y);
-      }
-
-      // Update top quad face (2 triangles)
-      const topTri1 = this.orientTriangle(q0, q1, q2, normal, v0, v1, v2);
-      const topTri2 = this.orientTriangle(q0, q2, q3, normal, v0, v2, v3);
-      indices[fA * 3] = topTri1[0];
-      indices[fA * 3 + 1] = topTri1[1];
-      indices[fA * 3 + 2] = topTri1[2];
-
-      indices[fB * 3] = topTri2[0];
-      indices[fB * 3 + 1] = topTri2[1];
-      indices[fB * 3 + 2] = topTri2[2];
-
-      // 4 side quads (8 triangles)
-      const nSide0 = Vector3.Cross(normal, V1.subtract(V0)).normalize();
-      const nSide1 = Vector3.Cross(normal, V2.subtract(V1)).normalize();
-      const nSide2 = Vector3.Cross(normal, V3.subtract(V2)).normalize();
-      const nSide3 = Vector3.Cross(normal, V0.subtract(V3)).normalize();
-
-      const side0A = this.orientTriangle(V0, V1, q1, nSide0, idx0, idx1, v1);
-      const side0B = this.orientTriangle(V0, q1, q0, nSide0, idx0, v1, v0);
-      const side1A = this.orientTriangle(V1, V2, q2, nSide1, idx1, idx2, v2);
-      const side1B = this.orientTriangle(V1, q2, q1, nSide1, idx1, v2, v1);
-      const side2A = this.orientTriangle(V2, V3, q3, nSide2, idx2, idx3, v3);
-      const side2B = this.orientTriangle(V2, q3, q2, nSide2, idx2, v3, v2);
-      const side3A = this.orientTriangle(V3, V0, q0, nSide3, idx3, idx0, v0);
-      const side3B = this.orientTriangle(V3, q0, q3, nSide3, idx3, v0, v3);
-
-      indices.push(
-        ...side0A, ...side0B,
-        ...side1A, ...side1B,
-        ...side2A, ...side2B,
-        ...side3A, ...side3B
-      );
-
-      extendVertexAttributes(mesh, [idx0, idx1, idx2, idx3]);
-      mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-      mesh.setIndices(indices);
-      if (uvs.length > 0) mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-
-      const normals: number[] = [];
-      VertexData.ComputeNormals(positions, indices, normals);
-      mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-      mesh.refreshBoundingInfo();
-
-      this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, srcMatIdx);
-      const nextFaceId = this.selectedFaceId ?? fA;
-      this.recordMeshSurfaceEdit(mesh, `Extrude Quad Face (${distance})`, beforeSnap, faceId, nextFaceId);
-      this.highlightFace(mesh, nextFaceId);
-      this.events.onSceneModified?.();
-      this.events.onToast?.(`Extruded Quad Face by ${distance}!`, 'success');
-      return;
-    }
-
-    if (faceId * 3 + 2 >= indices.length) return;
-
-    const i0 = indices[faceId * 3];
-    const i1 = indices[faceId * 3 + 1];
-    const i2 = indices[faceId * 3 + 2];
-
-    const p0 = new Vector3(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
-    const p1 = new Vector3(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
-    const p2 = new Vector3(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
-
-    // Face normal
-    const normal = Vector3.Cross(p2.subtract(p0), p1.subtract(p0)).normalize();
-    const offset = normal.scale(distance);
-
-    const n0 = p0.add(offset);
-    const n1 = p1.add(offset);
-    const n2 = p2.add(offset);
-
-    const newV0 = positions.length / 3;
-    positions.push(n0.x, n0.y, n0.z);
-    const newV1 = positions.length / 3;
-    positions.push(n1.x, n1.y, n1.z);
-    const newV2 = positions.length / 3;
-    positions.push(n2.x, n2.y, n2.z);
-
-    if (uvs.length > 0) {
-      uvs.push(uvs[i0 * 2] ?? 0, uvs[i0 * 2 + 1] ?? 0);
-      uvs.push(uvs[i1 * 2] ?? 0, uvs[i1 * 2 + 1] ?? 0);
-      uvs.push(uvs[i2 * 2] ?? 0, uvs[i2 * 2 + 1] ?? 0);
-    }
-
-    // Update top face
-    const topTri = this.orientTriangle(n0, n1, n2, normal, newV0, newV1, newV2);
-    indices[faceId * 3] = topTri[0];
-    indices[faceId * 3 + 1] = topTri[1];
-    indices[faceId * 3 + 2] = topTri[2];
-
-    // Create side quads (2 triangles each)
-    const nSide0 = Vector3.Cross(normal, p1.subtract(p0)).normalize();
-    const nSide1 = Vector3.Cross(normal, p2.subtract(p1)).normalize();
-    const nSide2 = Vector3.Cross(normal, p0.subtract(p2)).normalize();
-
-    const s0A = this.orientTriangle(p0, p1, n1, nSide0, i0, i1, newV1);
-    const s0B = this.orientTriangle(p0, n1, n0, nSide0, i0, newV1, newV0);
-    const s1A = this.orientTriangle(p1, p2, n2, nSide1, i1, i2, newV2);
-    const s1B = this.orientTriangle(p1, n2, n1, nSide1, i1, newV2, newV1);
-    const s2A = this.orientTriangle(p2, p0, n0, nSide2, i2, i0, newV0);
-    const s2B = this.orientTriangle(p2, n0, n2, nSide2, i2, newV0, newV2);
-
-    indices.push(...s0A, ...s0B, ...s1A, ...s1B, ...s2A, ...s2B);
-
-    extendVertexAttributes(mesh, [i0, i1, i2]);
-    mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-    mesh.setIndices(indices);
-    if (uvs.length > 0) mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-
-    const normals: number[] = [];
-    VertexData.ComputeNormals(positions, indices, normals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.refreshBoundingInfo();
-
-    this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, srcMatIdx);
-    const nextFaceId = this.selectedFaceId ?? faceId;
-    this.recordMeshSurfaceEdit(mesh, `Extrude Face (${distance})`, beforeSnap, faceId, nextFaceId);
-    this.highlightFace(mesh, nextFaceId);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Extruded face by ${distance}!`, 'success');
+    this.facetEditingService.extrudeSelectedFacet(distance);
   }
 
   public insetSelectedFacet(insetAmount: number = 0.25, depth: number = 0.0, actionLabel?: string): void {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face to inset.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const preCtx = this.capturePreEditSubMeshContext(mesh);
-    const srcMatIdx = getFacetMaterialInfo(mesh, faceId).materialIndex;
-    const indices = Array.from(mesh.getIndices() || []);
-    const positions = Array.from(mesh.getVerticesData(VertexBuffer.PositionKind) || []);
-    const uvs = Array.from(mesh.getVerticesData(VertexBuffer.UVKind) || []);
-
-    const quad = this.facetSingleTriangleMode ? null : this.getQuadFaceInfo(mesh, faceId);
-
-    if (quad) {
-      const [V0, V1, V2, V3] = quad.quadPositions;
-      const [idx0, idx1, idx2, idx3] = quad.quadIndices;
-      const [fA, fB] = quad.faceIds;
-      const centroid = quad.centroid;
-      const normal = quad.normal;
-
-      let ratio = insetAmount;
-      if (ratio > 1) {
-        const avgDist =
-          (Vector3.Distance(V0, centroid) +
-            Vector3.Distance(V1, centroid) +
-            Vector3.Distance(V2, centroid) +
-            Vector3.Distance(V3, centroid)) /
-          4;
-        ratio = Math.min(insetAmount / Math.max(avgDist, 0.001), 0.85);
-      }
-      ratio = Math.min(Math.max(ratio, 0.05), 0.95);
-
-      const q0 = V0.add(centroid.subtract(V0).scale(ratio)).add(normal.scale(depth));
-      const q1 = V1.add(centroid.subtract(V1).scale(ratio)).add(normal.scale(depth));
-      const q2 = V2.add(centroid.subtract(V2).scale(ratio)).add(normal.scale(depth));
-      const q3 = V3.add(centroid.subtract(V3).scale(ratio)).add(normal.scale(depth));
-
-      const v0 = positions.length / 3;
-      positions.push(q0.x, q0.y, q0.z);
-      const v1 = positions.length / 3;
-      positions.push(q1.x, q1.y, q1.z);
-      const v2 = positions.length / 3;
-      positions.push(q2.x, q2.y, q2.z);
-      const v3 = positions.length / 3;
-      positions.push(q3.x, q3.y, q3.z);
-
-      if (uvs.length > 0 && quad.quadUVs) {
-        const [u0, u1, u2, u3] = quad.quadUVs;
-        const cu = (u0.x + u1.x + u2.x + u3.x) / 4;
-        const cv = (u0.y + u1.y + u2.y + u3.y) / 4;
-        uvs.push(u0.x + (cu - u0.x) * ratio, u0.y + (cv - u0.y) * ratio);
-        uvs.push(u1.x + (cu - u1.x) * ratio, u1.y + (cv - u1.y) * ratio);
-        uvs.push(u2.x + (cu - u2.x) * ratio, u2.y + (cv - u2.y) * ratio);
-        uvs.push(u3.x + (cu - u3.x) * ratio, u3.y + (cv - u3.y) * ratio);
-      }
-
-      // Replace original 2 triangles with inner quad (2 triangles)
-      const inTri1 = this.orientTriangle(q0, q1, q2, normal, v0, v1, v2);
-      const inTri2 = this.orientTriangle(q0, q2, q3, normal, v0, v2, v3);
-      indices[fA * 3] = inTri1[0];
-      indices[fA * 3 + 1] = inTri1[1];
-      indices[fA * 3 + 2] = inTri1[2];
-
-      indices[fB * 3] = inTri2[0];
-      indices[fB * 3 + 1] = inTri2[1];
-      indices[fB * 3 + 2] = inTri2[2];
-
-      // Add 4 quad skirts around perimeter (8 triangles)
-      const skirt0A = this.orientTriangle(V0, q0, q1, normal, idx0, v0, v1);
-      const skirt0B = this.orientTriangle(V0, q1, V1, normal, idx0, v1, idx1);
-      const skirt1A = this.orientTriangle(V1, q1, q2, normal, idx1, v1, v2);
-      const skirt1B = this.orientTriangle(V1, q2, V2, normal, idx1, v2, idx2);
-      const skirt2A = this.orientTriangle(V2, q2, q3, normal, idx2, v2, v3);
-      const skirt2B = this.orientTriangle(V2, q3, V3, normal, idx2, v3, idx3);
-      const skirt3A = this.orientTriangle(V3, q3, q0, normal, idx3, v3, v0);
-      const skirt3B = this.orientTriangle(V3, q0, V0, normal, idx3, v0, idx0);
-
-      indices.push(
-        ...skirt0A, ...skirt0B,
-        ...skirt1A, ...skirt1B,
-        ...skirt2A, ...skirt2B,
-        ...skirt3A, ...skirt3B
-      );
-
-      mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-      mesh.setIndices(indices);
-      if (uvs.length > 0) mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-
-      const normals: number[] = [];
-      VertexData.ComputeNormals(positions, indices, normals);
-      mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-      mesh.refreshBoundingInfo();
-
-      this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, srcMatIdx);
-      const nextFaceId = this.selectedFaceId ?? fA;
-      this.recordMeshSurfaceEdit(mesh, actionLabel || `Inset Quad Face (${ratio.toFixed(2)})`, beforeSnap, faceId, nextFaceId);
-      this.highlightFace(mesh, nextFaceId);
-      this.events.onSceneModified?.();
-      this.events.onToast?.(`Inset Quad Face #${fA} & #${fB} (factor ${ratio.toFixed(2)})!`, 'success');
-      return;
-    }
-
-    if (faceId * 3 + 2 >= indices.length) return;
-
-    const i0 = indices[faceId * 3];
-    const i1 = indices[faceId * 3 + 1];
-    const i2 = indices[faceId * 3 + 2];
-
-    const p0 = new Vector3(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
-    const p1 = new Vector3(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
-    const p2 = new Vector3(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
-
-    const centroid = p0.add(p1).add(p2).scale(1 / 3);
-    const normal = Vector3.Cross(p2.subtract(p0), p1.subtract(p0)).normalize();
-
-    let ratio = insetAmount;
-    if (ratio > 1) {
-      const avgDist =
-        (Vector3.Distance(p0, centroid) + Vector3.Distance(p1, centroid) + Vector3.Distance(p2, centroid)) / 3;
-      ratio = Math.min(insetAmount / Math.max(avgDist, 0.001), 0.85);
-    }
-    ratio = Math.min(Math.max(ratio, 0.05), 0.95);
-
-    const q0 = p0.add(centroid.subtract(p0).scale(ratio)).add(normal.scale(depth));
-    const q1 = p1.add(centroid.subtract(p1).scale(ratio)).add(normal.scale(depth));
-    const q2 = p2.add(centroid.subtract(p2).scale(ratio)).add(normal.scale(depth));
-
-    const v0 = positions.length / 3;
-    positions.push(q0.x, q0.y, q0.z);
-    const v1 = positions.length / 3;
-    positions.push(q1.x, q1.y, q1.z);
-    const v2 = positions.length / 3;
-    positions.push(q2.x, q2.y, q2.z);
-
-    if (uvs.length > 0) {
-      const u0 = uvs[i0 * 2] ?? 0;
-      const v_0 = uvs[i0 * 2 + 1] ?? 0;
-      const u1 = uvs[i1 * 2] ?? 0;
-      const v_1 = uvs[i1 * 2 + 1] ?? 0;
-      const u2 = uvs[i2 * 2] ?? 0;
-      const v_2 = uvs[i2 * 2 + 1] ?? 0;
-      const cu = (u0 + u1 + u2) / 3;
-      const cv = (v_0 + v_1 + v_2) / 3;
-      uvs.push(u0 + (cu - u0) * ratio, v_0 + (cv - v_0) * ratio);
-      uvs.push(u1 + (cu - u1) * ratio, v_1 + (cv - v_1) * ratio);
-      uvs.push(u2 + (cu - u2) * ratio, v_2 + (cv - v_2) * ratio);
-    }
-
-    // Replace original face with inset face
-    const inTri = this.orientTriangle(q0, q1, q2, normal, v0, v1, v2);
-    indices[faceId * 3] = inTri[0];
-    indices[faceId * 3 + 1] = inTri[1];
-    indices[faceId * 3 + 2] = inTri[2];
-
-    // Perimeter connecting quads
-    const s0A = this.orientTriangle(p0, q0, q1, normal, i0, v0, v1);
-    const s0B = this.orientTriangle(p0, q1, p1, normal, i0, v1, i1);
-    const s1A = this.orientTriangle(p1, q1, q2, normal, i1, v1, v2);
-    const s1B = this.orientTriangle(p1, q2, p2, normal, i1, v2, i2);
-    const s2A = this.orientTriangle(p2, q2, q0, normal, i2, v2, v0);
-    const s2B = this.orientTriangle(p2, q0, p0, normal, i2, v0, i0);
-
-    indices.push(...s0A, ...s0B, ...s1A, ...s1B, ...s2A, ...s2B);
-
-    mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-    mesh.setIndices(indices);
-    if (uvs.length > 0) mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-
-    const normals: number[] = [];
-    VertexData.ComputeNormals(positions, indices, normals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.refreshBoundingInfo();
-
-    this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, srcMatIdx);
-    const nextFaceId = this.selectedFaceId ?? faceId;
-    this.recordMeshSurfaceEdit(mesh, actionLabel || `Inset Face (${ratio.toFixed(2)})`, beforeSnap, faceId, nextFaceId);
-    this.highlightFace(mesh, nextFaceId);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Inset face #${faceId} (factor ${ratio.toFixed(2)})!`, 'success');
+    this.facetEditingService.insetSelectedFacet(insetAmount, depth, actionLabel);
   }
 
   public subdivideSelectedFacet(): void {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      if (this.selectedMesh) {
-        this.subdivideMesh(this.selectedMesh);
-        return;
-      }
-      this.events.onToast?.('Please pick a face or select a mesh to subdivide.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const preCtx = this.capturePreEditSubMeshContext(mesh);
-    const srcMatIdx = getFacetMaterialInfo(mesh, faceId).materialIndex;
-    const indices = Array.from(mesh.getIndices() || []);
-    const positions = Array.from(mesh.getVerticesData(VertexBuffer.PositionKind) || []);
-    const uvs = Array.from(mesh.getVerticesData(VertexBuffer.UVKind) || []);
-
-    if (faceId * 3 + 2 >= indices.length) return;
-
-    const i0 = indices[faceId * 3];
-    const i1 = indices[faceId * 3 + 1];
-    const i2 = indices[faceId * 3 + 2];
-
-    const p0 = new Vector3(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
-    const p1 = new Vector3(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
-    const p2 = new Vector3(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
-
-    const m01 = p0.add(p1).scale(0.5);
-    const m12 = p1.add(p2).scale(0.5);
-    const m20 = p2.add(p0).scale(0.5);
-
-    const v01 = positions.length / 3;
-    positions.push(m01.x, m01.y, m01.z);
-    const v12 = positions.length / 3;
-    positions.push(m12.x, m12.y, m12.z);
-    const v20 = positions.length / 3;
-    positions.push(m20.x, m20.y, m20.z);
-
-    if (uvs.length > 0) {
-      const u0 = uvs[i0 * 2] ?? 0;
-      const v_0 = uvs[i0 * 2 + 1] ?? 0;
-      const u1 = uvs[i1 * 2] ?? 0;
-      const v_1 = uvs[i1 * 2 + 1] ?? 0;
-      const u2 = uvs[i2 * 2] ?? 0;
-      const v_2 = uvs[i2 * 2 + 1] ?? 0;
-      uvs.push((u0 + u1) * 0.5, (v_0 + v_1) * 0.5);
-      uvs.push((u1 + u2) * 0.5, (v_1 + v_2) * 0.5);
-      uvs.push((u2 + u0) * 0.5, (v_2 + v_0) * 0.5);
-    }
-
-    // Replace original face with corner triangle
-    indices[faceId * 3] = i0;
-    indices[faceId * 3 + 1] = v01;
-    indices[faceId * 3 + 2] = v20;
-
-    // Remaining 3 subtriangles
-    indices.push(v01, i1, v12);
-    indices.push(v20, v12, i2);
-    indices.push(v01, v12, v20);
-
-    mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-    mesh.setIndices(indices);
-    if (uvs.length > 0) mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-
-    const normals: number[] = [];
-    VertexData.ComputeNormals(positions, indices, normals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.refreshBoundingInfo();
-
-    this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, srcMatIdx);
-    const nextFaceId = this.selectedFaceId ?? faceId;
-    this.recordMeshSurfaceEdit(mesh, `Subdivide Face #${faceId}`, beforeSnap, faceId, nextFaceId);
-    this.highlightFace(mesh, nextFaceId);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Subdivided face #${faceId} into 4 facets!`, 'success');
+    this.facetEditingService.subdivideSelectedFacet();
   }
 
   public subdivideMesh(targetMesh?: Mesh): void {
-    const mesh = targetMesh || this.selectedMesh;
-    if (!mesh) {
-      this.events.onToast?.('Please select a mesh to subdivide.', 'warning');
-      return;
-    }
-    const faceIdBefore = this.selectedMesh === mesh ? this.selectedFaceId : null;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const indices = Array.from(mesh.getIndices() || []);
-    const positions = Array.from(mesh.getVerticesData(VertexBuffer.PositionKind) || []);
-    const uvs = Array.from(mesh.getVerticesData(VertexBuffer.UVKind) || []);
-
-    const edgeMap = new Map<string, number>();
-    const getOrAddMidpoint = (a: number, b: number): number => {
-      const key = a < b ? `${a}_${b}` : `${b}_${a}`;
-      if (edgeMap.has(key)) return edgeMap.get(key)!;
-      const midIdx = positions.length / 3;
-      const mx = (positions[a * 3] + positions[b * 3]) * 0.5;
-      const my = (positions[a * 3 + 1] + positions[b * 3 + 1]) * 0.5;
-      const mz = (positions[a * 3 + 2] + positions[b * 3 + 2]) * 0.5;
-      positions.push(mx, my, mz);
-      if (uvs.length > 0) {
-        uvs.push(
-          ((uvs[a * 2] ?? 0) + (uvs[b * 2] ?? 0)) * 0.5,
-          ((uvs[a * 2 + 1] ?? 0) + (uvs[b * 2 + 1] ?? 0)) * 0.5
-        );
-      }
-      edgeMap.set(key, midIdx);
-      return midIdx;
-    };
-
-    const newIndices: number[] = [];
-    const triCount = Math.floor(indices.length / 3);
-    for (let t = 0; t < triCount; t++) {
-      const i0 = indices[t * 3];
-      const i1 = indices[t * 3 + 1];
-      const i2 = indices[t * 3 + 2];
-
-      const m01 = getOrAddMidpoint(i0, i1);
-      const m12 = getOrAddMidpoint(i1, i2);
-      const m20 = getOrAddMidpoint(i2, i0);
-
-      newIndices.push(i0, m01, m20);
-      newIndices.push(m01, i1, m12);
-      newIndices.push(m20, m12, i2);
-      newIndices.push(m01, m12, m20);
-    }
-
-    mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-    mesh.setIndices(newIndices);
-    if (uvs.length > 0) mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-
-    // If mesh has multiple submeshes (MultiMaterial), scale their index ranges proportionally
-    if (mesh.subMeshes && mesh.subMeshes.length > 1) {
-      const oldSubMeshes = mesh.subMeshes.slice();
-      mesh.subMeshes = [];
-      const totalVerts = positions.length / 3;
-      for (const sm of oldSubMeshes) {
-        new SubMesh(
-          sm.materialIndex,
-          0,
-          totalVerts,
-          sm.indexStart * 4,
-          sm.indexCount * 4,
-          mesh
-        );
-      }
-    }
-
-    const normals: number[] = [];
-    VertexData.ComputeNormals(positions, newIndices, normals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.refreshBoundingInfo();
-
-    if (this.selectedFaceId !== null) {
-      this.selectedFaceId = null;
-      if (this.facetHighlightMesh) {
-        this.facetHighlightMesh.dispose();
-        this.facetHighlightMesh = null;
-      }
-      this.events.onFaceSelected?.(null);
-    }
-
-    this.recordMeshSurfaceEdit(mesh, `Subdivide Mesh "${mesh.name}"`, beforeSnap, faceIdBefore, null);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Subdivided "${mesh.name}" (${triCount * 4} triangles)!`, 'success');
+    this.facetEditingService.subdivideMesh(targetMesh);
   }
 
   public subDSmoothMeshOrFacet(iterations: number = 1, targetMesh?: Mesh): void {
-    const mesh = targetMesh || this.selectedMesh;
-    if (!mesh) {
-      this.events.onToast?.('Please select a mesh to apply Sub-D smoothing.', 'warning');
-      return;
-    }
-    this.selectMesh(mesh);
-
-    const faceIdBefore = this.selectedFaceId;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const clampedIterations = Math.min(3, Math.max(1, Math.round(iterations)));
-    const result = subdivideCatmullClarkMesh(mesh, clampedIterations, true);
-
-    if (this.selectedFaceId !== null) {
-      this.selectedFaceId = null;
-      if (this.facetHighlightMesh) {
-        this.facetHighlightMesh.dispose();
-        this.facetHighlightMesh = null;
-      }
-      this.events.onFaceSelected?.(null);
-    }
-
-    this.recordMeshSurfaceEdit(mesh, `Sub-D Smooth "${mesh.name}" (${clampedIterations}x)`, beforeSnap, faceIdBefore, null);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(
-      `Applied Catmull-Clark Sub-D smoothing (${clampedIterations}x, ${result.vertexCount} verts) to "${mesh.name}"!`,
-      'success'
-    );
+    this.facetEditingService.subDSmoothMeshOrFacet(iterations, targetMesh);
   }
 
   public solidifyMeshOrFacet(thickness: number = 0.2, selectedOnly: boolean = false, targetMesh?: Mesh): void {
-    const mesh = targetMesh || this.selectedMesh;
-    if (!mesh) {
-      this.events.onToast?.('Please select a mesh to solidify.', 'warning');
-      return;
-    }
-    this.selectMesh(mesh);
-    const faceIdBefore = this.selectedFaceId;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const indices = Array.from(mesh.getIndices() || []);
-    const positions = Array.from(mesh.getVerticesData(VertexBuffer.PositionKind) || []);
-    const uvs = Array.from(mesh.getVerticesData(VertexBuffer.UVKind) || []);
-
-    // If selected face only
-    if (selectedOnly && this.selectedFaceId !== null && this.selectedFaceId * 3 + 2 < indices.length) {
-      const faceId = this.selectedFaceId;
-      const preCtx = this.capturePreEditSubMeshContext(mesh);
-      const srcMatIdx = getFacetMaterialInfo(mesh, faceId).materialIndex;
-      const i0 = indices[faceId * 3];
-      const i1 = indices[faceId * 3 + 1];
-      const i2 = indices[faceId * 3 + 2];
-
-      const p0 = new Vector3(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
-      const p1 = new Vector3(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
-      const p2 = new Vector3(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
-
-      const normal = Vector3.Cross(p2.subtract(p0), p1.subtract(p0)).normalize();
-      const offset = normal.scale(-thickness);
-
-      const q0 = p0.add(offset);
-      const q1 = p1.add(offset);
-      const q2 = p2.add(offset);
-
-      const v0 = positions.length / 3;
-      positions.push(q0.x, q0.y, q0.z);
-      const v1 = positions.length / 3;
-      positions.push(q1.x, q1.y, q1.z);
-      const v2 = positions.length / 3;
-      positions.push(q2.x, q2.y, q2.z);
-
-      if (uvs.length > 0) {
-        uvs.push(uvs[i0 * 2] ?? 0, uvs[i0 * 2 + 1] ?? 0);
-        uvs.push(uvs[i1 * 2] ?? 0, uvs[i1 * 2 + 1] ?? 0);
-        uvs.push(uvs[i2 * 2] ?? 0, uvs[i2 * 2 + 1] ?? 0);
-      }
-
-      // Back face (reverse winding)
-      indices.push(v0, v2, v1);
-
-      // Side quads
-      indices.push(i0, i1, v1, i0, v1, v0);
-      indices.push(i1, i2, v2, i1, v2, v1);
-      indices.push(i2, i0, v0, i2, v0, v2);
-
-      mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-      mesh.setIndices(indices);
-      if (uvs.length > 0) mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-
-      const normals: number[] = [];
-      VertexData.ComputeNormals(positions, indices, normals);
-      mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-      mesh.refreshBoundingInfo();
-
-      this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, srcMatIdx);
-      const nextFaceId = this.selectedFaceId ?? faceId;
-      this.recordMeshSurfaceEdit(mesh, `Solidify Face #${faceId}`, beforeSnap, faceId, nextFaceId);
-      this.highlightFace(mesh, nextFaceId);
-      this.events.onSceneModified?.();
-      this.events.onToast?.(`Solidified face #${faceId} (thickness: ${thickness})!`, 'success');
-      return;
-    }
-
-    // Solidify entire mesh
-    const preCtx = this.capturePreEditSubMeshContext(mesh);
-    const origVertCount = positions.length / 3;
-    const normalsOrig: number[] = [];
-    VertexData.ComputeNormals(positions, indices, normalsOrig);
-
-    for (let v = 0; v < origVertCount; v++) {
-      const nx = normalsOrig[v * 3] || 0;
-      const ny = normalsOrig[v * 3 + 1] || 0;
-      const nz = normalsOrig[v * 3 + 2] || 0;
-      positions.push(
-        positions[v * 3] - nx * thickness,
-        positions[v * 3 + 1] - ny * thickness,
-        positions[v * 3 + 2] - nz * thickness
-      );
-      if (uvs.length > 0) {
-        uvs.push(uvs[v * 2] ?? 0, uvs[v * 2 + 1] ?? 0);
-      }
-    }
-
-    const origTriCount = Math.floor(indices.length / 3);
-    const explicitTriMats: number[] | undefined = preCtx ? [...preCtx.triMaterials] : undefined;
-    for (let t = 0; t < origTriCount; t++) {
-      const i0 = indices[t * 3];
-      const i1 = indices[t * 3 + 1];
-      const i2 = indices[t * 3 + 2];
-      indices.push(i0 + origVertCount, i2 + origVertCount, i1 + origVertCount);
-      if (explicitTriMats) {
-        explicitTriMats.push(preCtx!.triMaterials[t] ?? 0);
-      }
-    }
-
-    const edgeCounts = new Map<string, { count: number; a: number; b: number; tri: number }>();
-    for (let t = 0; t < origTriCount; t++) {
-      const tri = [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]];
-      for (let e = 0; e < 3; e++) {
-        const a = tri[e];
-        const b = tri[(e + 1) % 3];
-        const key = a < b ? `${a}_${b}` : `${b}_${a}`;
-        const cur = edgeCounts.get(key);
-        if (cur) cur.count++;
-        else edgeCounts.set(key, { count: 1, a, b, tri: t });
-      }
-    }
-
-    for (const [, val] of edgeCounts) {
-      if (val.count === 1) {
-        const a = val.a;
-        const b = val.b;
-        const aInner = a + origVertCount;
-        const bInner = b + origVertCount;
-        indices.push(a, b, bInner, a, bInner, aInner);
-        if (explicitTriMats) {
-          const borderMat = preCtx!.triMaterials[val.tri] ?? 0;
-          explicitTriMats.push(borderMat, borderMat);
-        }
-      }
-    }
-
-    mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-    mesh.setIndices(indices);
-    if (uvs.length > 0) mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-
-    const newNormals: number[] = [];
-    VertexData.ComputeNormals(positions, indices, newNormals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, newNormals);
-    mesh.refreshBoundingInfo();
-
-    this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, 0, undefined, explicitTriMats);
-    this.recordMeshSurfaceEdit(mesh, `Solidify "${mesh.name}"`, beforeSnap, faceIdBefore, this.selectedFaceId);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Solidified "${mesh.name}" with thickness ${thickness}!`, 'success');
+    this.facetEditingService.solidifyMeshOrFacet(thickness, selectedOnly, targetMesh);
   }
 
   public bevelSelectedFacet(width: number = 0.15): void {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face to bevel.', 'warning');
-      return;
-    }
-    this.insetSelectedFacet(width, width * 0.4, `Bevel Face (${width})`);
-    this.events.onToast?.(`Beveled face #${this.selectedFaceId}!`, 'success');
+    this.facetEditingService.bevelSelectedFacet(width);
   }
 
   public arcSelectedFacet(segments: number = 4, height: number = 0.5): void {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face to arc.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const preCtx = this.capturePreEditSubMeshContext(mesh);
-    const srcMatIdx = getFacetMaterialInfo(mesh, faceId).materialIndex;
-    const indices = Array.from(mesh.getIndices() || []);
-    const positions = Array.from(mesh.getVerticesData(VertexBuffer.PositionKind) || []);
-    const uvs = Array.from(mesh.getVerticesData(VertexBuffer.UVKind) || []);
-
-    if (faceId * 3 + 2 >= indices.length) return;
-
-    const prevI0 = indices[faceId * 3];
-    const prevI1 = indices[faceId * 3 + 1];
-    const prevI2 = indices[faceId * 3 + 2];
-
-    const p0 = new Vector3(positions[prevI0 * 3], positions[prevI0 * 3 + 1], positions[prevI0 * 3 + 2]);
-    const p1 = new Vector3(positions[prevI1 * 3], positions[prevI1 * 3 + 1], positions[prevI1 * 3 + 2]);
-    const p2 = new Vector3(positions[prevI2 * 3], positions[prevI2 * 3 + 1], positions[prevI2 * 3 + 2]);
-
-    const normal = Vector3.Cross(p2.subtract(p0), p1.subtract(p0)).normalize();
-    const tangent = p1.subtract(p0).normalize();
-
-    const segs = Math.max(2, Math.min(segments, 16));
-    let lastV0 = prevI0;
-    let lastV1 = prevI1;
-    let lastV2 = prevI2;
-
-    for (let s = 1; s <= segs; s++) {
-      const t = s / segs;
-      const angle = t * Math.PI;
-      const arcH = Math.sin(angle) * height;
-      const arcAdvance = (1 - Math.cos(angle)) * height * 0.75;
-      const offset = normal.scale(arcH).add(tangent.scale(arcAdvance));
-
-      const q0 = p0.add(offset);
-      const q1 = p1.add(offset);
-      const q2 = p2.add(offset);
-
-      const v0 = positions.length / 3;
-      positions.push(q0.x, q0.y, q0.z);
-      const v1 = positions.length / 3;
-      positions.push(q1.x, q1.y, q1.z);
-      const v2 = positions.length / 3;
-      positions.push(q2.x, q2.y, q2.z);
-
-      if (uvs.length > 0) {
-        uvs.push(uvs[prevI0 * 2] ?? 0, uvs[prevI0 * 2 + 1] ?? 0);
-        uvs.push(uvs[prevI1 * 2] ?? 0, uvs[prevI1 * 2 + 1] ?? 0);
-        uvs.push(uvs[prevI2 * 2] ?? 0, uvs[prevI2 * 2 + 1] ?? 0);
-      }
-
-      // Connecting side quads
-      indices.push(lastV0, v0, v1, lastV0, v1, lastV1);
-      indices.push(lastV1, v1, v2, lastV1, v2, lastV2);
-      indices.push(lastV2, v2, v0, lastV2, v0, lastV0);
-
-      lastV0 = v0;
-      lastV1 = v1;
-      lastV2 = v2;
-    }
-
-    // Replace original cap with end cap
-    indices[faceId * 3] = lastV0;
-    indices[faceId * 3 + 1] = lastV1;
-    indices[faceId * 3 + 2] = lastV2;
-
-    mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-    mesh.setIndices(indices);
-    if (uvs.length > 0) mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-
-    const normals: number[] = [];
-    VertexData.ComputeNormals(positions, indices, normals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.refreshBoundingInfo();
-
-    this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, srcMatIdx);
-    const nextFaceId = this.selectedFaceId ?? faceId;
-    this.recordMeshSurfaceEdit(mesh, `Arc Face (${segs} segments)`, beforeSnap, faceId, nextFaceId);
-    this.highlightFace(mesh, nextFaceId);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Created segmented arch (${segs} segments)!`, 'success');
+    this.facetEditingService.arcSelectedFacet(segments, height);
   }
 
   public knifeSplitFacet(actionLabel?: string): void {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face to knife split.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const preCtx = this.capturePreEditSubMeshContext(mesh);
-    const srcMatIdx = getFacetMaterialInfo(mesh, faceId).materialIndex;
-    const indices = Array.from(mesh.getIndices() || []);
-    const positions = Array.from(mesh.getVerticesData(VertexBuffer.PositionKind) || []);
-    const uvs = Array.from(mesh.getVerticesData(VertexBuffer.UVKind) || []);
-    const vertexAttributes = new Map<
-      string,
-      { buffer: VertexBuffer; stride: number; values: number[] }
-    >();
-    const originalVertexCount = Math.floor(positions.length / 3);
-    for (const kind of mesh.getVerticesDataKinds()) {
-      if (
-        kind === VertexBuffer.PositionKind ||
-        kind === VertexBuffer.NormalKind ||
-        kind === VertexBuffer.UVKind
-      ) {
-        continue;
-      }
-      const buffer = mesh.getVertexBuffer(kind);
-      if (!buffer || buffer.getIsInstanced()) continue;
-      const stride = buffer.getSize();
-      const data = mesh.getVerticesData(kind);
-      if (data && stride > 0 && data.length === originalVertexCount * stride) {
-        vertexAttributes.set(kind, { buffer, stride, values: Array.from(data) });
-      }
-    }
-
-    if (faceId * 3 + 2 >= indices.length) return;
-
-    const i0 = indices[faceId * 3];
-    const i1 = indices[faceId * 3 + 1];
-    const i2 = indices[faceId * 3 + 2];
-
-    const p0 = new Vector3(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
-    const p1 = new Vector3(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
-    const p2 = new Vector3(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
-
-    const d01 = Vector3.Distance(p0, p1);
-    const d12 = Vector3.Distance(p1, p2);
-    const d20 = Vector3.Distance(p2, p0);
-
-    let m: Vector3;
-    let edgeStart: number;
-    let edgeEnd: number;
-    const mIdx = positions.length / 3;
-    let triA: [number, number, number];
-    let triB: [number, number, number];
-
-    if (d01 >= d12 && d01 >= d20) {
-      m = p0.add(p1).scale(0.5);
-      edgeStart = i0;
-      edgeEnd = i1;
-      triA = [i0, mIdx, i2];
-      triB = [mIdx, i1, i2];
-    } else if (d12 >= d01 && d12 >= d20) {
-      m = p1.add(p2).scale(0.5);
-      edgeStart = i1;
-      edgeEnd = i2;
-      triA = [i0, i1, mIdx];
-      triB = [i0, mIdx, i2];
-    } else {
-      m = p2.add(p0).scale(0.5);
-      edgeStart = i2;
-      edgeEnd = i0;
-      triA = [i0, i1, mIdx];
-      triB = [mIdx, i1, i2];
-    }
-
-    positions.push(m.x, m.y, m.z);
-    if (uvs.length > 0) {
-      uvs.push(
-        ((uvs[edgeStart * 2] ?? 0) + (uvs[edgeEnd * 2] ?? 0)) * 0.5,
-        ((uvs[edgeStart * 2 + 1] ?? 0) + (uvs[edgeEnd * 2 + 1] ?? 0)) * 0.5
-      );
-    }
-
-    const jointInfluences = new Map<number, number>();
-    const skinAttributePairs = [
-      [VertexBuffer.MatricesIndicesKind, VertexBuffer.MatricesWeightsKind],
-      [VertexBuffer.MatricesIndicesExtraKind, VertexBuffer.MatricesWeightsExtraKind],
-    ] as const;
-    for (const [indicesKind, weightsKind] of skinAttributePairs) {
-      const indexAttribute = vertexAttributes.get(indicesKind);
-      const weightAttribute = vertexAttributes.get(weightsKind);
-      if (!indexAttribute || !weightAttribute) continue;
-      const componentCount = Math.min(indexAttribute.stride, weightAttribute.stride);
-      for (const vertexIndex of [edgeStart, edgeEnd]) {
-        for (let component = 0; component < componentCount; component++) {
-          const weight = weightAttribute.values[vertexIndex * weightAttribute.stride + component] * 0.5;
-          if (weight <= 0) continue;
-          const joint = Math.round(indexAttribute.values[vertexIndex * indexAttribute.stride + component]);
-          jointInfluences.set(joint, (jointInfluences.get(joint) ?? 0) + weight);
-        }
-      }
-    }
-    const influenceCapacity = skinAttributePairs.reduce((capacity, [indicesKind, weightsKind]) => {
-      const indicesStride = vertexAttributes.get(indicesKind)?.stride ?? 0;
-      const weightsStride = vertexAttributes.get(weightsKind)?.stride ?? 0;
-      return capacity + Math.min(indicesStride, weightsStride);
-    }, 0);
-    const sortedInfluences = Array.from(jointInfluences.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, influenceCapacity);
-    const totalInfluenceWeight = sortedInfluences.reduce((sum, [, weight]) => sum + weight, 0);
-    const midpointAttributes = new Map<string, number[]>();
-    let influenceOffset = 0;
-    for (const [indicesKind, weightsKind] of skinAttributePairs) {
-      const indexAttribute = vertexAttributes.get(indicesKind);
-      const weightAttribute = vertexAttributes.get(weightsKind);
-      if (!indexAttribute || !weightAttribute || totalInfluenceWeight <= 0) continue;
-      const componentCount = Math.min(indexAttribute.stride, weightAttribute.stride);
-      const jointValues = new Array(indexAttribute.stride).fill(0);
-      const weightValues = new Array(weightAttribute.stride).fill(0);
-      for (let component = 0; component < componentCount; component++) {
-        const influence = sortedInfluences[influenceOffset + component];
-        if (influence) {
-          jointValues[component] = influence[0];
-          weightValues[component] = influence[1] / totalInfluenceWeight;
-        }
-      }
-      midpointAttributes.set(indicesKind, jointValues);
-      midpointAttributes.set(weightsKind, weightValues);
-      influenceOffset += componentCount;
-    }
-    for (const [kind, attribute] of vertexAttributes) {
-      const midpoint = midpointAttributes.get(kind);
-      const values = midpoint ?? Array.from({ length: attribute.stride }, (_, component) => {
-        const a = attribute.values[edgeStart * attribute.stride + component] ?? 0;
-        const b = attribute.values[edgeEnd * attribute.stride + component] ?? 0;
-        return (a + b) * 0.5;
-      });
-      setExtendedVertexBuffer(mesh, kind, attribute.buffer, [...attribute.values, ...values], attribute.stride);
-    }
-
-    indices[faceId * 3] = triA[0];
-    indices[faceId * 3 + 1] = triA[1];
-    indices[faceId * 3 + 2] = triA[2];
-    indices.push(triB[0], triB[1], triB[2]);
-
-    mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-    mesh.setIndices(indices);
-    if (uvs.length > 0) mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-
-    const normals: number[] = [];
-    VertexData.ComputeNormals(positions, indices, normals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.refreshBoundingInfo();
-
-    this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, srcMatIdx);
-    const nextFaceId = this.selectedFaceId ?? faceId;
-    this.recordMeshSurfaceEdit(mesh, actionLabel || `Knife Split Face #${faceId}`, beforeSnap, faceId, nextFaceId);
-    this.highlightFace(mesh, nextFaceId);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Knife cut face #${faceId} in two!`, 'success');
+    this.facetEditingService.knifeSplitFacet(actionLabel);
   }
 
   public loopCutSelectedFacet(): void {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face for loop cut.', 'warning');
-      return;
-    }
-    this.knifeSplitFacet(`Loop Cut Face #${this.selectedFaceId}`);
-    this.events.onToast?.(`Loop cut executed on face #${this.selectedFaceId}!`, 'success');
+    this.facetEditingService.loopCutSelectedFacet();
   }
 
   public cutThroughSelectedFacet(depth: number = 1.0): void {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face to cut through.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const preCtx = this.capturePreEditSubMeshContext(mesh);
-    const srcMatIdx = getFacetMaterialInfo(mesh, faceId).materialIndex;
-    const indices = Array.from(mesh.getIndices() || []);
-    const positions = Array.from(mesh.getVerticesData(VertexBuffer.PositionKind) || []);
-    const uvs = Array.from(mesh.getVerticesData(VertexBuffer.UVKind) || []);
-
-    if (faceId * 3 + 2 >= indices.length) return;
-
-    const i0 = indices[faceId * 3];
-    const i1 = indices[faceId * 3 + 1];
-    const i2 = indices[faceId * 3 + 2];
-
-    const p0 = new Vector3(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
-    const p1 = new Vector3(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
-    const p2 = new Vector3(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
-
-    const normal = Vector3.Cross(p2.subtract(p0), p1.subtract(p0)).normalize();
-    const offset = normal.scale(-depth);
-
-    const q0 = p0.add(offset);
-    const q1 = p1.add(offset);
-    const q2 = p2.add(offset);
-
-    const v0 = positions.length / 3;
-    positions.push(q0.x, q0.y, q0.z);
-    const v1 = positions.length / 3;
-    positions.push(q1.x, q1.y, q1.z);
-    const v2 = positions.length / 3;
-    positions.push(q2.x, q2.y, q2.z);
-
-    if (uvs.length > 0) {
-      uvs.push(uvs[i0 * 2] ?? 0, uvs[i0 * 2 + 1] ?? 0);
-      uvs.push(uvs[i1 * 2] ?? 0, uvs[i1 * 2 + 1] ?? 0);
-      uvs.push(uvs[i2 * 2] ?? 0, uvs[i2 * 2 + 1] ?? 0);
-    }
-
-    // Tunnel inner walls (normals pointing inward)
-    indices[faceId * 3] = i0;
-    indices[faceId * 3 + 1] = v1;
-    indices[faceId * 3 + 2] = i1;
-
-    indices.push(i0, v0, v1);
-    indices.push(i1, v2, i2);
-    indices.push(i1, v1, v2);
-    indices.push(i2, v0, i0);
-    indices.push(i2, v2, v0);
-
-    // End cap
-    indices.push(v0, v1, v2);
-
-    mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-    mesh.setIndices(indices);
-    if (uvs.length > 0) mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-
-    const normals: number[] = [];
-    VertexData.ComputeNormals(positions, indices, normals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.refreshBoundingInfo();
-
-    this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, srcMatIdx);
-    const nextFaceId = this.selectedFaceId ?? faceId;
-    this.recordMeshSurfaceEdit(mesh, `Cut Through Face #${faceId}`, beforeSnap, faceId, nextFaceId);
-    this.highlightFace(mesh, nextFaceId);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Cut through face #${faceId} (opening created)!`, 'success');
+    this.facetEditingService.cutThroughSelectedFacet(depth);
   }
 
   public relaxSelectedFacet(): void {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face to relax.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const indices = Array.from(mesh.getIndices() || []);
-    const positions = Array.from(mesh.getVerticesData(VertexBuffer.PositionKind) || []);
-
-    if (faceId * 3 + 2 >= indices.length) return;
-
-    const targetVerts = [indices[faceId * 3], indices[faceId * 3 + 1], indices[faceId * 3 + 2]];
-
-    for (const v of targetVerts) {
-      const neighborIndices = new Set<number>();
-      for (let t = 0; t < indices.length; t += 3) {
-        if (indices[t] === v || indices[t + 1] === v || indices[t + 2] === v) {
-          neighborIndices.add(indices[t]);
-          neighborIndices.add(indices[t + 1]);
-          neighborIndices.add(indices[t + 2]);
-        }
-      }
-      neighborIndices.delete(v);
-      if (neighborIndices.size === 0) continue;
-
-      let avgX = 0;
-      let avgY = 0;
-      let avgZ = 0;
-      for (const n of neighborIndices) {
-        avgX += positions[n * 3];
-        avgY += positions[n * 3 + 1];
-        avgZ += positions[n * 3 + 2];
-      }
-      avgX /= neighborIndices.size;
-      avgY /= neighborIndices.size;
-      avgZ /= neighborIndices.size;
-
-      positions[v * 3] = positions[v * 3] * 0.6 + avgX * 0.4;
-      positions[v * 3 + 1] = positions[v * 3 + 1] * 0.6 + avgY * 0.4;
-      positions[v * 3 + 2] = positions[v * 3 + 2] * 0.6 + avgZ * 0.4;
-    }
-
-    mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-    const normals: number[] = [];
-    VertexData.ComputeNormals(positions, indices, normals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.refreshBoundingInfo();
-
-    this.recordMeshSurfaceEdit(mesh, `Relax Face #${faceId}`, beforeSnap, faceId, faceId);
-    this.highlightFace(mesh, faceId);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Relaxed vertices on face #${faceId}!`, 'success');
+    this.facetEditingService.relaxSelectedFacet();
   }
 
-  public arraySelectedFacetOrMesh(
-    count: number = 3,
-    offsetX: number = 1.0,
-    offsetY: number = 0.0,
-    offsetZ: number = 0.0
-  ): void {
-    if (!this.selectedMesh) {
-      this.events.onToast?.('Please select a mesh to create an array.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const indices = Array.from(mesh.getIndices() || []);
-    const positions = Array.from(mesh.getVerticesData(VertexBuffer.PositionKind) || []);
-    const uvs = Array.from(mesh.getVerticesData(VertexBuffer.UVKind) || []);
-
-    const numCopies = Math.max(1, Math.min(count, 10));
-
-    if (this.selectedFaceId !== null && this.selectedFaceId * 3 + 2 < indices.length) {
-      const faceId = this.selectedFaceId;
-      const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-      const preCtx = this.capturePreEditSubMeshContext(mesh);
-      const srcMatIdx = getFacetMaterialInfo(mesh, faceId).materialIndex;
-      const i0 = indices[faceId * 3];
-      const i1 = indices[faceId * 3 + 1];
-      const i2 = indices[faceId * 3 + 2];
-
-      const p0 = new Vector3(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
-      const p1 = new Vector3(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
-      const p2 = new Vector3(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
-
-      for (let c = 1; c <= numCopies; c++) {
-        const off = new Vector3(offsetX * c, offsetY * c, offsetZ * c);
-        const q0 = p0.add(off);
-        const q1 = p1.add(off);
-        const q2 = p2.add(off);
-
-        const v0 = positions.length / 3;
-        positions.push(q0.x, q0.y, q0.z);
-        const v1 = positions.length / 3;
-        positions.push(q1.x, q1.y, q1.z);
-        const v2 = positions.length / 3;
-        positions.push(q2.x, q2.y, q2.z);
-
-        if (uvs.length > 0) {
-          uvs.push(uvs[i0 * 2] ?? 0, uvs[i0 * 2 + 1] ?? 0);
-          uvs.push(uvs[i1 * 2] ?? 0, uvs[i1 * 2 + 1] ?? 0);
-          uvs.push(uvs[i2 * 2] ?? 0, uvs[i2 * 2 + 1] ?? 0);
-        }
-
-        indices.push(v0, v1, v2);
-      }
-
-      mesh.setVerticesData(VertexBuffer.PositionKind, positions);
-      mesh.setIndices(indices);
-      if (uvs.length > 0) mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-
-      const normals: number[] = [];
-      VertexData.ComputeNormals(positions, indices, normals);
-      mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-      mesh.refreshBoundingInfo();
-
-      this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, srcMatIdx);
-      this.recordMeshSurfaceEdit(mesh, `Array Face (${numCopies}x)`, beforeSnap, faceId, this.selectedFaceId ?? faceId);
-      this.events.onSceneModified?.();
-      this.events.onToast?.(`Created array of ${numCopies} faces!`, 'success');
-      return;
-    }
-
-    const createdClones: Mesh[] = [];
-    for (let c = 1; c <= numCopies; c++) {
-      const clone = mesh.clone(`${mesh.name}_array_${c}`);
-      clone.position.addInPlace(new Vector3(offsetX * c, offsetY * c, offsetZ * c));
-      this.importedMeshes.push(clone);
-      createdClones.push(clone);
-    }
-
-    if (createdClones.length > 0) {
-      this.recordAction({
-        name: `Array "${mesh.name}" (${numCopies}x)`,
-        undo: () => {
-          this.clearSelectionProxy();
-          for (const cl of createdClones) {
-            if (!cl.isDisposed()) cl.setEnabled(false);
-            const idx = this.importedMeshes.indexOf(cl);
-            if (idx !== -1) this.importedMeshes.splice(idx, 1);
-          }
-          if (!mesh.isDisposed()) this.selectMesh(mesh);
-        },
-        redo: () => {
-          this.clearSelectionProxy();
-          for (const cl of createdClones) {
-            if (!cl.isDisposed()) {
-              cl.setEnabled(true);
-              if (!this.importedMeshes.includes(cl)) this.importedMeshes.push(cl);
-            }
-          }
-          this.selectNodes([mesh, ...createdClones].filter((m) => !m.isDisposed()));
-        },
-      });
-    }
-
-    this.updateStats();
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Created array of ${numCopies} copies of "${mesh.name}"!`, 'success');
+  public arraySelectedFacetOrMesh(count: number = 3, offsetX: number = 1.0, offsetY: number = 0.0, offsetZ: number = 0.0): void {
+    this.facetEditingService.arraySelectedFacetOrMesh(count, offsetX, offsetY, offsetZ);
   }
 
   public deleteSelectedFacet(): void {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face to delete.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const preCtx = this.capturePreEditSubMeshContext(mesh);
-    const srcMatIdx = getFacetMaterialInfo(mesh, faceId).materialIndex;
-    const indices = Array.from(mesh.getIndices() || []);
-
-    const quad = this.facetSingleTriangleMode ? null : this.getQuadFaceInfo(mesh, faceId);
-    const deletedFaces = quad ? new Set(quad.faceIds) : new Set([faceId]);
-    if (quad) {
-      const facesToDelete = new Set(quad.faceIds);
-      const newIndices: number[] = [];
-      const numTriangles = indices.length / 3;
-      for (let f = 0; f < numTriangles; f++) {
-        if (!facesToDelete.has(f)) {
-          newIndices.push(indices[f * 3], indices[f * 3 + 1], indices[f * 3 + 2]);
-        }
-      }
-      mesh.setIndices(newIndices);
-    } else {
-      indices.splice(faceId * 3, 3);
-      mesh.setIndices(indices);
-    }
-
-    const positions = Array.from(mesh.getVerticesData(VertexBuffer.PositionKind) || []);
-    const normals: number[] = [];
-    VertexData.ComputeNormals(positions, Array.from(mesh.getIndices() || []), normals);
-    mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.refreshBoundingInfo();
-
-    this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, srcMatIdx, deletedFaces);
-    if (this.facetHighlightMesh) {
-      this.facetHighlightMesh.dispose();
-      this.facetHighlightMesh = null;
-    }
-    this.selectedFaceId = null;
-    this.recordMeshSurfaceEdit(mesh, quad ? 'Delete Quad Face' : `Delete Face #${faceId}`, beforeSnap, faceId, null);
-    this.events.onFaceSelected?.(null);
-    this.events.onSelectionChanged?.(this.selectedNodes, this.selectedMesh, this.selectedSubMeshId);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(quad ? 'Quad face deleted.' : 'Face deleted.', 'success');
+    this.facetEditingService.deleteSelectedFacet();
   }
 
   public flipSelectedFacetNormal(): void {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face to flip.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const preCtx = this.capturePreEditSubMeshContext(mesh);
-    const srcMatIdx = getFacetMaterialInfo(mesh, faceId).materialIndex;
-    const indices = Array.from(mesh.getIndices() || []);
-
-    const quad = this.facetSingleTriangleMode ? null : this.getQuadFaceInfo(mesh, faceId);
-    if (quad) {
-      for (const f of quad.faceIds) {
-        const temp = indices[f * 3 + 1];
-        indices[f * 3 + 1] = indices[f * 3 + 2];
-        indices[f * 3 + 2] = temp;
-      }
-    } else {
-      // Swap 2 vertices to invert triangle winding
-      const temp = indices[faceId * 3 + 1];
-      indices[faceId * 3 + 1] = indices[faceId * 3 + 2];
-      indices[faceId * 3 + 2] = temp;
-    }
-
-    mesh.setIndices(indices);
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    if (positions) {
-      const normals: number[] = [];
-      VertexData.ComputeNormals(positions, indices, normals);
-      mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-    }
-    mesh.refreshBoundingInfo();
-    this.finalizeSubMeshesAfterTopologyEdit(mesh, preCtx, srcMatIdx);
-    const nextFaceId = this.selectedFaceId ?? faceId;
-    this.recordMeshSurfaceEdit(mesh, quad ? 'Flip Quad Face Normal' : `Flip Face #${faceId} Normal`, beforeSnap, faceId, nextFaceId);
-    this.highlightFace(mesh, nextFaceId);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(quad ? 'Quad face normal inverted!' : 'Face normal inverted!', 'success');
+    this.facetEditingService.flipSelectedFacetNormal();
   }
 
+
+  // --- Delegated to MaterialAndTextureService ---
   public getSceneEditableMaterials(): Material[] {
-    const result: Material[] = [];
-    const seen = new Set<Material>();
-    for (const mat of this.scene.materials) {
-      if (!mat || seen.has(mat)) continue;
-      if (mat instanceof MultiMaterial) continue;
-      if (mat === this.gridMaterial) continue;
-      if (
-        mat.name.startsWith('editor_') ||
-        mat.name === 'gridMat' ||
-        mat.name.endsWith('_wiremat') ||
-        mat.name === 'BackgroundSkyboxMaterial'
-      ) {
-        continue;
-      }
-      seen.add(mat);
-      result.push(mat);
-    }
-    return result;
+    return this.materialService.getSceneEditableMaterials();
   }
 
   public getSelectedFacetUVInfo(): FacetUVInfo | null {
-    if (!this.selectedMesh || this.selectedFaceId === null) return null;
-    const target = this.resolveTargetFacet(this.selectedMesh, this.selectedFaceId);
-    if (!target) return null;
-    return getFacetUVInfo(this.selectedMesh, target.faceIds, target.cornerPositions, target.isQuad);
+    return this.materialService.getSelectedFacetUVInfo();
   }
 
   public getSelectedFacetMaterialInfo(): FacetMaterialInfo | null {
-    if (!this.selectedMesh || this.selectedFaceId === null) return null;
-    const indices = this.selectedMesh.getIndices();
-    if (!indices || this.selectedFaceId < 0 || this.selectedFaceId * 3 + 2 >= indices.length) {
-      return null;
-    }
-    return getFacetMaterialInfo(this.selectedMesh, this.selectedFaceId);
+    return this.materialService.getSelectedFacetMaterialInfo();
   }
 
-  public projectSelectedFacetUVs(
-    mode: 'fit' | 'planar',
-    options: FacetUVProjectionOptions = {}
-  ): boolean {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face first.', 'warning');
-      return false;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const target = this.resolveTargetFacet(mesh, faceId);
-    if (!target) return false;
-
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    applyFacetUVProjection(mesh, target.faceIds, target.normal, mode, options);
-    this.highlightFace(mesh, faceId);
-    this.recordMeshSurfaceEdit(
-      mesh,
-      mode === 'fit' ? 'Facet UV Fit [0..1]' : 'Facet UV World Planar',
-      beforeSnap,
-      faceId,
-      faceId
-    );
-    this.events.onFaceSelected?.(faceId, target.isQuad);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(
-      `Projected ${mode === 'fit' ? 'Fit [0..1]' : 'World Planar'} UVs onto ${
-        target.isQuad ? 'quad' : 'face'
-      } #${faceId}.`,
-      'success'
-    );
-    return true;
+  public projectSelectedFacetUVs(mode: 'fit' | 'planar', options: FacetUVProjectionOptions = {}): boolean {
+    return this.materialService.projectSelectedFacetUVs(mode, options);
   }
 
-  public setSelectedFacetUVRect(
-    uMin: number,
-    uMax: number,
-    vMin: number,
-    vMax: number
-  ): boolean {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face first.', 'warning');
-      return false;
-    }
-    if (![uMin, uMax, vMin, vMax].every((n) => Number.isFinite(n))) {
-      this.events.onToast?.('Invalid UV bounds.', 'warning');
-      return false;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const target = this.resolveTargetFacet(mesh, faceId);
-    if (!target) return false;
-
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    remapFacetUVRect(mesh, target.faceIds, target.normal, uMin, uMax, vMin, vMax);
-    this.highlightFace(mesh, faceId);
-    this.recordMeshSurfaceEdit(mesh, 'Remap Facet UV Region', beforeSnap, faceId, faceId);
-    this.events.onFaceSelected?.(faceId, target.isQuad);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Updated UV region for ${target.isQuad ? 'quad' : 'face'} #${faceId}.`, 'success');
-    return true;
+  public setSelectedFacetUVRect(uMin: number, uMax: number, vMin: number, vMax: number): boolean {
+    return this.materialService.setSelectedFacetUVRect(uMin, uMax, vMin, vMax);
   }
 
   public transformSelectedFacetUVs(options: FacetUVTransformOptions): boolean {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face first.', 'warning');
-      return false;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const target = this.resolveTargetFacet(mesh, faceId);
-    if (!target) return false;
-
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    if (!mesh.isVerticesDataPresent(VertexBuffer.UVKind)) {
-      applyFacetUVProjection(mesh, target.faceIds, target.normal, 'fit');
-    }
-    transformFacetUVs(mesh, target.faceIds, options);
-    this.highlightFace(mesh, faceId);
-    this.recordMeshSurfaceEdit(mesh, 'Transform Facet UVs', beforeSnap, faceId, faceId);
-    this.events.onFaceSelected?.(faceId, target.isQuad);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Transformed UVs on ${target.isQuad ? 'quad' : 'face'} #${faceId}.`, 'success');
-    return true;
+    return this.materialService.transformSelectedFacetUVs(options);
   }
 
   public setSelectedFacetCornerUVs(cornerUVs: Array<{ u: number; v: number }>): boolean {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face first.', 'warning');
-      return false;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const target = this.resolveTargetFacet(mesh, faceId);
-    if (!target) return false;
-    if (
-      cornerUVs.length < target.cornerPositions.length ||
-      cornerUVs.some((c) => !Number.isFinite(c.u) || !Number.isFinite(c.v))
-    ) {
-      this.events.onToast?.('Invalid corner UV coordinates.', 'warning');
-      return false;
-    }
-
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    setFacetCornerUVs(mesh, target.faceIds, target.cornerPositions, cornerUVs);
-    this.highlightFace(mesh, faceId);
-    this.recordMeshSurfaceEdit(mesh, 'Edit Facet Corner UVs', beforeSnap, faceId, faceId);
-    this.events.onFaceSelected?.(faceId, target.isQuad);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Updated corner UVs on ${target.isQuad ? 'quad' : 'face'} #${faceId}.`, 'success');
-    return true;
-  }
-
-  private applyMaterialToTargetFacet(
-    mesh: Mesh,
-    faceIds: number[],
-    mat: Material
-  ): { newFaceId: number; isQuad: boolean } {
-    ensureBaseMaterial(mesh);
-    const triMats = getFaceTriangleMaterialIndices(mesh);
-    const slots = getMeshSlotMaterials(mesh);
-
-    let slotIdx = slots.indexOf(mat);
-    if (slotIdx === -1) {
-      slotIdx = slots.length;
-      slots.push(mat);
-    }
-
-    for (const fid of faceIds) {
-      if (fid >= 0 && fid < triMats.length) {
-        triMats[fid] = slotIdx;
-      }
-    }
-
-    const { faceIdMap } = rebuildMeshSubMeshes(mesh, triMats, slots, true);
-    const primaryOldFaceId = faceIds[0] ?? 0;
-    const newFaceId =
-      primaryOldFaceId >= 0 && primaryOldFaceId < faceIdMap.length
-        ? faceIdMap[primaryOldFaceId]
-        : primaryOldFaceId;
-
-    this.selectedFaceId = newFaceId;
-    const matInfo = getFacetMaterialInfo(mesh, newFaceId);
-    this.selectedSubMeshId = matInfo.subMeshIndex;
-    const quadAfter = this.facetSingleTriangleMode ? null : this.getQuadFaceInfo(mesh, newFaceId);
-    this.highlightFace(mesh, newFaceId);
-    return { newFaceId, isQuad: !!quadAfter };
+    return this.materialService.setSelectedFacetCornerUVs(cornerUVs);
   }
 
   public assignMaterialToSelectedFacet(materialOrId: Material | string): boolean {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face first.', 'warning');
-      return false;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const target = this.resolveTargetFacet(mesh, faceId);
-    if (!target) return false;
-
-    let mat: Material | undefined;
-    if (typeof materialOrId === 'string') {
-      mat =
-        this.getSceneEditableMaterials().find(
-          (m) => m.id === materialOrId || m.name === materialOrId
-        ) ||
-        this.scene.materials.find(
-          (m) => !(m instanceof MultiMaterial) && (m.id === materialOrId || m.name === materialOrId)
-        );
-    } else if (!(materialOrId instanceof MultiMaterial)) {
-      mat = materialOrId;
-    }
-
-    if (!mat) {
-      this.events.onToast?.('Material not found.', 'warning');
-      return false;
-    }
-
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const { newFaceId, isQuad } = this.applyMaterialToTargetFacet(mesh, target.faceIds, mat);
-    this.recordMeshSurfaceEdit(mesh, 'Assign Material to Facet', beforeSnap, faceId, newFaceId);
-    this.events.onSelectionChanged?.(this.selectedNodes, this.selectedMesh, this.selectedSubMeshId);
-    this.events.onFaceSelected?.(newFaceId, isQuad);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(
-      `Assigned material "${mat.name}" to ${isQuad ? 'quad' : 'face'} #${newFaceId}.`,
-      'success'
-    );
-    return true;
+    return this.materialService.assignMaterialToSelectedFacet(materialOrId);
   }
 
-  public assignNewColorMaterialToSelectedFacet(
-    hexColor: string,
-    name?: string
-  ): Material | null {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face first.', 'warning');
-      return null;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const target = this.resolveTargetFacet(mesh, faceId);
-    if (!target) return null;
-
-    const cleanHex = (hexColor || '#4f8cf6').trim();
-    let color: Color3;
-    try {
-      color = Color3.FromHexString(cleanHex.startsWith('#') ? cleanHex : `#${cleanHex}`);
-    } catch {
-      color = new Color3(0.31, 0.55, 0.96);
-    }
-
-    const matName =
-      name?.trim() || `FacetMat_${cleanHex.replace('#', '')}_${Date.now().toString().slice(-4)}`;
-    const mat = new PBRMaterial(matName, this.scene);
-    mat.albedoColor = color;
-    mat.roughness = 0.5;
-    mat.metallic = 0.0;
-    mat.backFaceCulling = false;
-    mat.twoSidedLighting = true;
-
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    const { newFaceId, isQuad } = this.applyMaterialToTargetFacet(mesh, target.faceIds, mat);
-    this.recordMeshSurfaceEdit(
-      mesh,
-      'Assign Color Material to Facet',
-      beforeSnap,
-      faceId,
-      newFaceId
-    );
-    this.events.onSelectionChanged?.(this.selectedNodes, this.selectedMesh, this.selectedSubMeshId);
-    this.events.onFaceSelected?.(newFaceId, isQuad);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Assigned new material "${mat.name}" to facet.`, 'success');
-    return mat;
+  public assignNewColorMaterialToSelectedFacet(hexColor: string, name?: string): Material | null {
+    return this.materialService.assignNewColorMaterialToSelectedFacet(hexColor, name);
   }
 
   public assignTextureToSelectedFacet(fileOrUrl: File | string, name?: string): boolean {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face first.', 'warning');
-      return false;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const target = this.resolveTargetFacet(mesh, faceId);
-    if (!target) return false;
-
-    let url: string;
-    let texName: string;
-    if (fileOrUrl instanceof File) {
-      url = URL.createObjectURL(fileOrUrl);
-      this.objectUrls.add(url);
-      texName = name?.trim() || fileOrUrl.name;
-      this.registerDroppedFiles([fileOrUrl]);
-    } else {
-      url = fileOrUrl;
-      texName = name?.trim() || 'FacetTexture';
-    }
-    if (!url) {
-      this.events.onToast?.('No texture source provided.', 'warning');
-      return false;
-    }
-
-    let tex = this.scene.textures.find(
-      (t): t is Texture => t instanceof Texture && !(t as any).isRenderTarget && t.url === url
-    );
-    if (!tex) {
-      tex = new Texture(url, this.scene, false, false, Texture.NEAREST_SAMPLINGMODE);
-      tex.name = texName;
-    } else if (name) {
-      tex.name = texName;
-    }
-    tex.hasAlpha = false;
-
-    let mat = this.scene.materials.find(
-      (m): m is PBRMaterial =>
-        m instanceof PBRMaterial && m.metadata && m.metadata.facetTextureUrl === url
-    );
-    if (!mat) {
-      const safeName = texName.replace(/[^a-zA-Z0-9_-]/g, '_');
-      mat = new PBRMaterial(`FacetTex_${safeName}_${Date.now().toString().slice(-4)}`, this.scene);
-      mat.albedoColor = Color3.White();
-      mat.albedoTexture = tex;
-      mat.roughness = 0.6;
-      mat.metallic = 0.0;
-      mat.useAlphaFromAlbedoTexture = false;
-      mat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-      mat.metadata = { facetTextureUrl: url };
-    }
-
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    if (!mesh.isVerticesDataPresent(VertexBuffer.UVKind)) {
-      applyFacetUVProjection(mesh, target.faceIds, target.normal, 'fit');
-    }
-    const { newFaceId, isQuad } = this.applyMaterialToTargetFacet(mesh, target.faceIds, mat);
-    this.recordMeshSurfaceEdit(mesh, 'Assign Texture to Facet', beforeSnap, faceId, newFaceId);
-    this.events.onSelectionChanged?.(this.selectedNodes, this.selectedMesh, this.selectedSubMeshId);
-    this.events.onFaceSelected?.(newFaceId, isQuad);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Applied texture "${texName}" to facet.`, 'success');
-    return true;
+    return this.materialService.assignTextureToSelectedFacet(fileOrUrl, name);
   }
 
-  public assignAtlasTileToSelectedFacet(
-    atlasId: string,
-    frameId: string,
-    assignAtlasMaterial: boolean = true
-  ): boolean {
-    if (!this.selectedMesh || this.selectedFaceId === null) {
-      this.events.onToast?.('Please pick a face first.', 'warning');
-      return false;
-    }
-    const mesh = this.selectedMesh;
-    const faceId = this.selectedFaceId;
-    const target = this.resolveTargetFacet(mesh, faceId);
-    if (!target) return false;
-
-    const atlas = this.textureAtlasManager.getAtlas(atlasId);
-    if (!atlas) {
-      this.events.onToast?.('Atlas not found.', 'error');
-      return false;
-    }
-    const frame = atlas.frames.find((f) => f.id === frameId || f.name === frameId);
-    if (!frame) {
-      this.events.onToast?.('Tile not found in atlas.', 'error');
-      return false;
-    }
-
-    const beforeSnap = captureMeshSurfaceSnapshot(mesh);
-    remapFacetUVRect(
-      mesh,
-      target.faceIds,
-      target.normal,
-      frame.uMin,
-      frame.uMax,
-      frame.vMin,
-      frame.vMax
-    );
-
-    let finalFaceId = faceId;
-    let isQuad = target.isQuad;
-    if (assignAtlasMaterial) {
-      let atlasMat = this.scene.materials.find(
-        (m): m is PBRMaterial =>
-          m instanceof PBRMaterial && m.metadata && m.metadata.atlasId === atlas.id
-      );
-      if (!atlasMat) {
-        let atlasTex = atlas.texture;
-        if (!atlasTex && atlas.dataUrl) {
-          atlasTex = new Texture(atlas.dataUrl, this.scene, false, true, Texture.NEAREST_SAMPLINGMODE);
-        }
-        atlasMat = new PBRMaterial(`Atlas_${atlas.name}`, this.scene);
-        atlasMat.albedoColor = Color3.White();
-        atlasMat.albedoTexture = atlasTex || null;
-        atlasMat.roughness = 0.85;
-        atlasMat.metallic = 0.0;
-        atlasMat.useAlphaFromAlbedoTexture = false;
-        atlasMat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-        atlasMat.metadata = { atlasId: atlas.id };
-      }
-      const res = this.applyMaterialToTargetFacet(mesh, target.faceIds, atlasMat);
-      finalFaceId = res.newFaceId;
-      isQuad = res.isQuad;
-    } else {
-      this.highlightFace(mesh, finalFaceId);
-    }
-
-    this.recordMeshSurfaceEdit(
-      mesh,
-      assignAtlasMaterial ? 'Assign Atlas Tile to Facet' : 'Map Facet UVs to Atlas Tile',
-      beforeSnap,
-      faceId,
-      finalFaceId
-    );
-    this.events.onSelectionChanged?.(this.selectedNodes, this.selectedMesh, this.selectedSubMeshId);
-    this.events.onFaceSelected?.(finalFaceId, isQuad);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(
-      `Mapped tile "${frame.name}" from "${atlas.name}" onto ${isQuad ? 'quad' : 'face'} #${finalFaceId}.`,
-      'success'
-    );
-    return true;
+  public assignAtlasTileToSelectedFacet(atlasId: string, frameId: string, assignAtlasMaterial: boolean = true): boolean {
+    return this.materialService.assignAtlasTileToSelectedFacet(atlasId, frameId, assignAtlasMaterial);
   }
 
-  /* =========================================================================
-     11. MATERIALS & UV MAPPING
-     ========================================================================= */
   public getSelectedMaterial(): Material | null {
-    if (!this.selectedMesh) return null;
-    if (this.selectedSubMeshId !== null && this.selectedMesh.subMeshes) {
-      const sm = this.selectedMesh.subMeshes[this.selectedSubMeshId];
-      if (sm) {
-        const mat = sm.getMaterial();
-        if (mat) return mat;
-      }
-    }
-    return this.selectedMesh.material;
+    return this.materialService.getSelectedMaterial();
   }
 
   public getTargetMeshesForMaterial(): Mesh[] {
-    const meshes: Mesh[] = [];
-    const seen = new Set<AbstractMesh>();
-    const addMesh = (m: AbstractMesh | null | undefined) => {
-      if (!m || m.isDisposed?.() || this.isEditorHelper(m)) return;
-      if (m instanceof Mesh && !seen.has(m)) {
-        seen.add(m);
-        meshes.push(m);
-      }
-    };
-
-    if (this.selectedMesh) {
-      addMesh(this.selectedMesh);
-    }
-    if (Array.isArray(this.selectedNodes)) {
-      for (const node of this.selectedNodes) {
-        if (!node || node.isDisposed?.()) continue;
-        if (node instanceof Mesh) {
-          addMesh(node);
-        } else if (typeof (node as any).getChildMeshes === 'function') {
-          for (const child of (node as any).getChildMeshes(false)) {
-            addMesh(child);
-          }
-        }
-      }
-    }
-    return meshes;
+    return this.materialService.getTargetMeshesForMaterial();
   }
 
   public isEditorHelperMaterial(mat: Material | null | undefined): boolean {
-    if (!mat) return true;
-    if (
-      mat === this.gridMaterial ||
-      mat === this.viewportSolidMaterial ||
-      mat === this.viewportWireframeOverlayMaterial
-    ) {
-      return true;
-    }
-    if (mat instanceof GridMaterial) return true;
-    if ((mat as any).metadata?.isEditorHelper) return true;
-
-    const name = mat.name || '';
-    const lower = name.toLowerCase();
-    if (
-      name === 'gridMat' ||
-      name === 'default material' ||
-      name === 'minicad_face_highlight_mat' ||
-      name === 'colorShader' ||
-      name.startsWith('editor_') ||
-      name.startsWith('__') ||
-      lower.includes('gizmo') ||
-      lower.includes('highlight_mat') ||
-      lower.includes('skybox') ||
-      lower.includes('backgroundmaterial')
-    ) {
-      return true;
-    }
-
-    // If bound exclusively to internal editor helper meshes, treat as helper material.
-    let helperUses = 0;
-    let userUses = 0;
-    for (const mesh of this.scene.meshes) {
-      if (!mesh || mesh.isDisposed?.()) continue;
-      let usesMat = mesh.material === mat;
-      if (!usesMat && mesh.material instanceof MultiMaterial) {
-        usesMat = mesh.material.subMaterials.includes(mat);
-      }
-      if (!usesMat) continue;
-      if (this.isEditorHelper(mesh)) helperUses++;
-      else userUses++;
-    }
-    if (helperUses > 0 && userUses === 0) return true;
-
-    return false;
+    return this.materialService.isEditorHelperMaterial(mat);
   }
 
   public getSceneMaterials(): Material[] {
-    const result: Material[] = [];
-    const seen = new Set<Material>();
-    for (const mat of this.scene.materials) {
-      if (!mat || seen.has(mat)) continue;
-      if (this.isEditorHelperMaterial(mat)) continue;
-      seen.add(mat);
-      result.push(mat);
-    }
-    return result;
+    return this.materialService.getSceneMaterials();
   }
 
   public getMaterialByUniqueId(uniqueId: number): Material | null {
-    return this.getSceneMaterials().find((m) => m.uniqueId === uniqueId) || null;
+    return this.materialService.getMaterialByUniqueId(uniqueId);
   }
 
   public getMaterialUsageMeshes(mat: Material): AbstractMesh[] {
-    const users: AbstractMesh[] = [];
-    for (const mesh of this.scene.meshes) {
-      if (!mesh || mesh.isDisposed?.() || this.isEditorHelper(mesh)) continue;
-      if (mesh.material === mat) {
-        users.push(mesh);
-      } else if (mesh.material instanceof MultiMaterial && mesh.material.subMaterials.includes(mat)) {
-        users.push(mesh);
-      }
-    }
-    return users;
+    return this.materialService.getMaterialUsageMeshes(mat);
   }
 
   public getSceneMaterialsInfo(): SceneMaterialInfo[] {
-    const selectedMat = this.getSelectedMaterial();
-    const materials = this.getSceneMaterials();
-
-    return materials.map((mat) => {
-      const users = this.getMaterialUsageMeshes(mat);
-      let type: SceneMaterialInfo['type'] = 'Other';
-      let colorHex = '#8b949e';
-      let thumbnailUrl = '';
-      let roughness: number | null = null;
-      let metallic: number | null = null;
-
-      if (mat instanceof PBRMaterial) {
-        type = 'PBR';
-        if (mat.albedoColor) colorHex = mat.albedoColor.toHexString();
-        roughness = mat.roughness !== undefined ? mat.roughness : 0.5;
-        metallic = mat.metallic !== undefined ? mat.metallic : 0.0;
-        if (mat.albedoTexture instanceof Texture) {
-          thumbnailUrl = this.resolveTextureImageUrl(mat.albedoTexture) || mat.albedoTexture.url || '';
-        }
-      } else if (mat instanceof StandardMaterial) {
-        type = 'Standard';
-        if (mat.diffuseColor) colorHex = mat.diffuseColor.toHexString();
-        if (mat.diffuseTexture instanceof Texture) {
-          thumbnailUrl = this.resolveTextureImageUrl(mat.diffuseTexture) || mat.diffuseTexture.url || '';
-        }
-      } else if (mat instanceof MultiMaterial) {
-        type = 'Multi';
-        const firstSub = mat.subMaterials.find((s) => !!s);
-        if (firstSub instanceof PBRMaterial && firstSub.albedoColor) {
-          colorHex = firstSub.albedoColor.toHexString();
-        } else if (firstSub instanceof StandardMaterial && firstSub.diffuseColor) {
-          colorHex = firstSub.diffuseColor.toHexString();
-        }
-      } else if (mat instanceof TerrainMaterial) {
-        type = 'Terrain';
-        colorHex = '#4e7c44';
-        if (mat.diffuseTexture1 instanceof Texture) {
-          thumbnailUrl = this.resolveTextureImageUrl(mat.diffuseTexture1) || mat.diffuseTexture1.url || '';
-        }
-      } else if (mat.getClassName?.() === 'ShaderMaterial') {
-        type = 'Shader';
-        colorHex = '#7c3aed';
-      }
-
-      const isProceduralAI = Boolean(
-        mat instanceof PBRMaterial && (mat.metadata?.aiMaterialSpec?.proceduralTexture || mat.metadata?.aiProceduralRecipe)
-      );
-
-      return {
-        uniqueId: mat.uniqueId,
-        name: mat.name || `Material_${mat.uniqueId}`,
-        type,
-        colorHex,
-        thumbnailUrl,
-        roughness,
-        metallic,
-        meshCount: users.length,
-        meshNames: users.map((u) => u.name || 'Mesh'),
-        isActive: selectedMat === mat,
-        isProceduralAI,
-      };
-    });
+    return this.materialService.getSceneMaterialsInfo();
   }
 
   public generateUniqueMaterialName(baseName: string): string {
-    const cleanBase = (baseName || 'Material').trim() || 'Material';
-    const existing = new Set(this.scene.materials.map((m) => m.name));
-    if (!existing.has(cleanBase)) return cleanBase;
-    let idx = 2;
-    while (existing.has(`${cleanBase}_${idx}`)) {
-      idx++;
-    }
-    return `${cleanBase}_${idx}`;
+    return this.materialService.generateUniqueMaterialName(baseName);
   }
 
   public createLibraryPbrMaterial(name?: string, assignToSelected = false): PBRMaterial {
-    const targetMeshes = assignToSelected ? this.getTargetMeshesForMaterial() : [];
-    const baseName =
-      name ||
-      (targetMeshes.length === 1
-        ? `Mat_${targetMeshes[0].name}`
-        : `Material_${this.getSceneMaterials().length + 1}`);
-    const matName = this.generateUniqueMaterialName(baseName);
-    const mat = new PBRMaterial(matName, this.scene);
-    mat.albedoColor = new Color3(0.9, 0.9, 0.9);
-    mat.roughness = 0.5;
-    mat.metallic = 0.0;
-    mat.backFaceCulling = false;
-    mat.twoSidedLighting = true;
-
-    this.aiAgent?.materialRegistry?.set(mat.name, mat);
-
-    if (assignToSelected && targetMeshes.length > 0) {
-      const assignment = this.buildMaterialAssignmentOps(targetMeshes, mat);
-      assignment.apply(mat);
-      this.recordAction({
-        name: `Create Material "${matName}"`,
-        undo: () => {
-          assignment.restorePrevious();
-          this.scene.removeMaterial(mat);
-          this.aiAgent?.materialRegistry?.delete(mat.name);
-          this.events.onTexturesChanged?.();
-          this.events.onSceneModified?.();
-        },
-        redo: () => {
-          if (!this.scene.materials.includes(mat)) this.scene.addMaterial(mat);
-          this.aiAgent?.materialRegistry?.set(mat.name, mat);
-          assignment.apply(mat);
-          this.events.onTexturesChanged?.();
-          this.events.onSceneModified?.();
-        },
-      });
-      this.events.onToast?.(`Created & assigned material "${matName}".`, 'success');
-    } else {
-      this.recordAction({
-        name: `Create Library Material "${matName}"`,
-        undo: () => {
-          this.scene.removeMaterial(mat);
-          this.aiAgent?.materialRegistry?.delete(mat.name);
-          this.events.onTexturesChanged?.();
-          this.events.onSceneModified?.();
-        },
-        redo: () => {
-          if (!this.scene.materials.includes(mat)) this.scene.addMaterial(mat);
-          this.aiAgent?.materialRegistry?.set(mat.name, mat);
-          this.events.onTexturesChanged?.();
-          this.events.onSceneModified?.();
-        },
-      });
-      this.events.onToast?.(`Created material "${matName}" in Library.`, 'success');
-    }
-
-    this.events.onTexturesChanged?.();
-    this.events.onSceneModified?.();
-    return mat;
-  }
-
-  private buildMaterialAssignmentOps(
-    targetMeshes: Mesh[],
-    newMat: Material
-  ): {
-    apply: (m: Material | null) => void;
-    restorePrevious: () => void;
-  } {
-    const primaryMesh = targetMeshes[0];
-    const subMeshId: number | null =
-      targetMeshes.length === 1 && this.selectedMesh === primaryMesh
-        ? (this.selectedSubMeshId ?? null)
-        : null;
-
-    if (
-      subMeshId !== null &&
-      primaryMesh?.subMeshes?.[subMeshId] &&
-      primaryMesh.material instanceof MultiMaterial
-    ) {
-      const multi = primaryMesh.material;
-      const matIdx = primaryMesh.subMeshes[subMeshId].materialIndex;
-      const prevSubMat = multi.subMaterials[matIdx] || null;
-      const apply = (m: Material | null) => {
-        if (primaryMesh.isDisposed()) return;
-        multi.subMaterials[matIdx] = m;
-      };
-      return {
-        apply,
-        restorePrevious: () => apply(prevSubMat),
-      };
-    }
-
-    const prevMaterials = targetMeshes.map((m) => ({ mesh: m, mat: m.material || null }));
-    const apply = (m: Material | null) => {
-      for (const entry of prevMaterials) {
-        if (!entry.mesh.isDisposed()) {
-          entry.mesh.material = m;
-        }
-      }
-    };
-    const restorePrevious = () => {
-      for (const entry of prevMaterials) {
-        if (!entry.mesh.isDisposed()) {
-          entry.mesh.material = entry.mat;
-        }
-      }
-    };
-    return { apply, restorePrevious };
+    return this.materialService.createLibraryPbrMaterial(name, assignToSelected);
   }
 
   public assignMaterialToSelected(mat: Material): boolean {
-    const targetMeshes = this.getTargetMeshesForMaterial();
-    if (targetMeshes.length === 0) {
-      this.events.onToast?.('Please select a mesh first.', 'warning');
-      return false;
-    }
-
-    const ops = this.buildMaterialAssignmentOps(targetMeshes, mat);
-    ops.apply(mat);
-
-    this.recordAction({
-      name: `Assign Material "${mat.name}"`,
-      undo: () => {
-        ops.restorePrevious();
-        this.events.onTexturesChanged?.();
-        this.events.onSceneModified?.();
-      },
-      redo: () => {
-        ops.apply(mat);
-        this.events.onTexturesChanged?.();
-        this.events.onSceneModified?.();
-      },
-    });
-
-    this.events.onTexturesChanged?.();
-    this.events.onSceneModified?.();
-    this.events.onToast?.(
-      targetMeshes.length > 1
-        ? `Assigned "${mat.name}" to ${targetMeshes.length} meshes.`
-        : `Assigned "${mat.name}" to "${targetMeshes[0].name}".`,
-      'success'
-    );
-    return true;
+    return this.materialService.assignMaterialToSelected(mat);
   }
 
-  private ensureIndependentTextureClones(sourceMat: Material, clonedMat: Material): void {
-    const textureKeys = [
-      'albedoTexture',
-      'diffuseTexture',
-      'bumpTexture',
-      'metallicTexture',
-      'ambientTexture',
-      'opacityTexture',
-      'emissiveTexture',
-      'specularTexture',
-      'microSurfaceTexture',
-      'reflectivityTexture',
-    ];
-    for (const key of textureKeys) {
-      const srcTex = (sourceMat as any)[key];
-      const dstTex = (clonedMat as any)[key];
-      if (srcTex instanceof Texture && (!dstTex || dstTex === srcTex)) {
-        const texClone = srcTex.clone();
-        if (texClone) {
-          texClone.uOffset = srcTex.uOffset;
-          texClone.vOffset = srcTex.vOffset;
-          texClone.uScale = srcTex.uScale;
-          texClone.vScale = srcTex.vScale;
-          texClone.wAng = srcTex.wAng;
-          texClone.wrapU = srcTex.wrapU;
-          texClone.wrapV = srcTex.wrapV;
-          (clonedMat as any)[key] = texClone;
-        }
-      }
-    }
-
-    if (sourceMat instanceof PBRMaterial && clonedMat instanceof PBRMaterial) {
-      const subBlocks: Array<[any, any, string[]]> = [
-        [sourceMat.clearCoat, clonedMat.clearCoat, ['texture', 'bumpTexture']],
-        [sourceMat.sheen, clonedMat.sheen, ['texture']],
-        [sourceMat.anisotropy, clonedMat.anisotropy, ['texture']],
-        [sourceMat.subSurface, clonedMat.subSurface, ['thicknessTexture']],
-      ];
-      for (const [srcBlock, dstBlock, keys] of subBlocks) {
-        if (!srcBlock || !dstBlock) continue;
-        for (const k of keys) {
-          const srcTex = srcBlock[k];
-          const dstTex = dstBlock[k];
-          if (srcTex instanceof Texture && (!dstTex || dstTex === srcTex)) {
-            const texClone = srcTex.clone();
-            if (texClone) {
-              texClone.uOffset = srcTex.uOffset;
-              texClone.vOffset = srcTex.vOffset;
-              texClone.uScale = srcTex.uScale;
-              texClone.vScale = srcTex.vScale;
-              texClone.wAng = srcTex.wAng;
-              texClone.wrapU = srcTex.wrapU;
-              texClone.wrapV = srcTex.wrapV;
-              dstBlock[k] = texClone;
-            }
-          }
-        }
-      }
-    }
-  }
-
-  public cloneMaterial(
-    sourceMat: Material,
-    options?: { name?: string; assignToSelected?: boolean }
-  ): Material | null {
-    if (!sourceMat) return null;
-    const baseName = options?.name || `${sourceMat.name || 'Material'}_Copy`;
-    const uniqueName = this.generateUniqueMaterialName(baseName);
-    const cloned = sourceMat.clone(uniqueName);
-    if (!cloned) {
-      this.events.onToast?.(`Failed to clone material "${sourceMat.name}".`, 'error');
-      return null;
-    }
-
-    this.ensureIndependentTextureClones(sourceMat, cloned);
-
-    if ((sourceMat as any).metadata) {
-      try {
-        (cloned as any).metadata = JSON.parse(JSON.stringify((sourceMat as any).metadata));
-      } catch {
-        (cloned as any).metadata = { ...(sourceMat as any).metadata };
-      }
-    }
-
-    if (cloned instanceof PBRMaterial) {
-      this.aiAgent?.materialRegistry?.set(cloned.name, cloned);
-    }
-
-    const assignToSelected = Boolean(options?.assignToSelected);
-    const targetMeshes = assignToSelected ? this.getTargetMeshesForMaterial() : [];
-
-    if (assignToSelected && targetMeshes.length > 0) {
-      const ops = this.buildMaterialAssignmentOps(targetMeshes, cloned);
-      ops.apply(cloned);
-      this.recordAction({
-        name: `Clone & Assign Material "${cloned.name}"`,
-        undo: () => {
-          ops.restorePrevious();
-          this.scene.removeMaterial(cloned);
-          if (cloned instanceof PBRMaterial) {
-            this.aiAgent?.materialRegistry?.delete(cloned.name);
-          }
-          this.events.onTexturesChanged?.();
-          this.events.onSceneModified?.();
-        },
-        redo: () => {
-          if (!this.scene.materials.includes(cloned)) this.scene.addMaterial(cloned);
-          if (cloned instanceof PBRMaterial) {
-            this.aiAgent?.materialRegistry?.set(cloned.name, cloned);
-          }
-          ops.apply(cloned);
-          this.events.onTexturesChanged?.();
-          this.events.onSceneModified?.();
-        },
-      });
-      this.events.onToast?.(`Cloned "${sourceMat.name}" as "${cloned.name}" with independent UVs.`, 'success');
-    } else {
-      this.recordAction({
-        name: `Clone Material "${cloned.name}"`,
-        undo: () => {
-          this.scene.removeMaterial(cloned);
-          if (cloned instanceof PBRMaterial) {
-            this.aiAgent?.materialRegistry?.delete(cloned.name);
-          }
-          this.events.onTexturesChanged?.();
-          this.events.onSceneModified?.();
-        },
-        redo: () => {
-          if (!this.scene.materials.includes(cloned)) this.scene.addMaterial(cloned);
-          if (cloned instanceof PBRMaterial) {
-            this.aiAgent?.materialRegistry?.set(cloned.name, cloned);
-          }
-          this.events.onTexturesChanged?.();
-          this.events.onSceneModified?.();
-        },
-      });
-      this.events.onToast?.(`Cloned material "${sourceMat.name}" → "${cloned.name}".`, 'success');
-    }
-
-    this.events.onTexturesChanged?.();
-    this.events.onSceneModified?.();
-    return cloned;
+  public cloneMaterial(sourceMat: Material, options?: { name?: string; assignToSelected?: boolean }): Material | null {
+    return this.materialService.cloneMaterial(sourceMat, options);
   }
 
   public deleteSceneMaterial(mat: Material): boolean {
-    if (!mat || this.isEditorHelperMaterial(mat)) return false;
-
-    const directUsers: AbstractMesh[] = [];
-    const multiUsers: Array<{ multi: MultiMaterial; index: number }> = [];
-
-    for (const mesh of this.scene.meshes) {
-      if (!mesh || mesh.isDisposed?.() || this.isEditorHelper(mesh)) continue;
-      if (mesh.material === mat) {
-        directUsers.push(mesh);
-      } else if (mesh.material instanceof MultiMaterial) {
-        mesh.material.subMaterials.forEach((sub, idx) => {
-          if (sub === mat) {
-            multiUsers.push({ multi: mesh.material as MultiMaterial, index: idx });
-          }
-        });
-      }
-    }
-
-    const doDelete = () => {
-      for (const m of directUsers) {
-        if (!m.isDisposed?.()) m.material = null;
-      }
-      for (const entry of multiUsers) {
-        entry.multi.subMaterials[entry.index] = null;
-      }
-      this.scene.removeMaterial(mat);
-      if (mat instanceof PBRMaterial) {
-        this.aiAgent?.materialRegistry?.delete(mat.name);
-      }
-      this.events.onTexturesChanged?.();
-      this.events.onSceneModified?.();
-    };
-
-    const doRestore = () => {
-      if (!this.scene.materials.includes(mat)) {
-        this.scene.addMaterial(mat);
-      }
-      if (mat instanceof PBRMaterial) {
-        this.aiAgent?.materialRegistry?.set(mat.name, mat);
-      }
-      for (const m of directUsers) {
-        if (!m.isDisposed?.()) m.material = mat;
-      }
-      for (const entry of multiUsers) {
-        entry.multi.subMaterials[entry.index] = mat;
-      }
-      this.events.onTexturesChanged?.();
-      this.events.onSceneModified?.();
-    };
-
-    doDelete();
-
-    this.recordAction({
-      name: `Delete Material "${mat.name}"`,
-      undo: doRestore,
-      redo: doDelete,
-    });
-
-    this.events.onToast?.(`Deleted material "${mat.name}".`, 'info');
-    return true;
+    return this.materialService.deleteSceneMaterial(mat);
   }
 
   public createNewMaterialForSelected(name?: string): Material | null {
-    if (!this.selectedMesh) {
-      this.events.onToast?.('Please select a mesh first.', 'warning');
-      return null;
-    }
-    return this.createLibraryPbrMaterial(name, true);
+    return this.materialService.createNewMaterialForSelected(name);
   }
 
   public getActiveMaterialTexture(): Texture | null {
-    const mat = this.getSelectedMaterial();
-    if (!mat) return null;
-    if (mat instanceof PBRMaterial) {
-      return (mat.albedoTexture as Texture) || null;
-    } else if (mat instanceof StandardMaterial) {
-      return (mat.diffuseTexture as Texture) || null;
-    }
-    return null;
+    return this.materialService.getActiveMaterialTexture();
   }
 
-  private buildActiveTextureSlot(
-    tex: unknown,
-    slot: ActiveTextureSlotInfo['slot'],
-    label: string
-  ): ActiveTextureSlotInfo | null {
-    if (!(tex instanceof Texture)) return null;
-    const size = tex.getSize();
-    return {
-      slot,
-      label,
-      name: tex.name || 'embedded_texture',
-      url: this.resolveTextureImageUrl(tex) || tex.url || '',
-      width: size.width || 0,
-      height: size.height || 0,
-    };
-  }
-
-  /**
-   * Returns structured metadata about all textures currently assigned to the selected material.
-   */
   public getActiveMaterialTexturesInfo(): ActiveMaterialTexturesInfo {
-    const mat = this.getSelectedMaterial();
-    if (!mat) {
-      return {
-        hasMaterial: false,
-        materialName: 'No material',
-        materialType: 'None',
-        albedo: null,
-        bump: null,
-        emissive: null,
-        metallic: null,
-        extra: [],
-      };
-    }
-
-    if (mat instanceof PBRMaterial) {
-      return {
-        hasMaterial: true,
-        materialName: mat.name || 'Material',
-        materialType: 'PBR',
-        albedo: this.buildActiveTextureSlot(mat.albedoTexture, 'albedo', 'Albedo'),
-        bump: this.buildActiveTextureSlot(mat.bumpTexture, 'normal', 'Normal / Bump'),
-        emissive: this.buildActiveTextureSlot(mat.emissiveTexture, 'emissive', 'Emissive'),
-        metallic: this.buildActiveTextureSlot(mat.metallicTexture, 'metallic', 'Metallic / Roughness'),
-        extra: [],
-      };
-    }
-
-    if (mat instanceof StandardMaterial) {
-      return {
-        hasMaterial: true,
-        materialName: mat.name || 'Standard Material',
-        materialType: 'Standard',
-        albedo: this.buildActiveTextureSlot(mat.diffuseTexture, 'diffuse', 'Diffuse'),
-        bump: this.buildActiveTextureSlot(mat.bumpTexture, 'normal', 'Normal / Bump'),
-        emissive: this.buildActiveTextureSlot(mat.emissiveTexture, 'emissive', 'Emissive'),
-        metallic: null,
-        extra: [],
-      };
-    }
-
-    if (mat instanceof TerrainMaterial) {
-      const extra: ActiveTextureSlotInfo[] = [];
-      const t1 = this.buildActiveTextureSlot(mat.diffuseTexture1, 'terrain1', 'Layer 1 (High)');
-      const t2 = this.buildActiveTextureSlot(mat.diffuseTexture2, 'terrain2', 'Layer 2 (Mid)');
-      const t3 = this.buildActiveTextureSlot(mat.diffuseTexture3, 'terrain3', 'Layer 3 (Low)');
-      if (t1) extra.push(t1);
-      if (t2) extra.push(t2);
-      if (t3) extra.push(t3);
-      return {
-        hasMaterial: true,
-        materialName: mat.name || 'Terrain Material',
-        materialType: 'Terrain',
-        albedo: null,
-        bump: null,
-        emissive: null,
-        metallic: null,
-        extra,
-      };
-    }
-
-    if (mat instanceof MultiMaterial) {
-      const extra: ActiveTextureSlotInfo[] = [];
-      for (const sub of mat.subMaterials || []) {
-        if (!sub) continue;
-        if (sub instanceof PBRMaterial && sub.albedoTexture) {
-          const slot = this.buildActiveTextureSlot(sub.albedoTexture, 'albedo', sub.name || 'Sub-material');
-          if (slot) extra.push(slot);
-        } else if (sub instanceof StandardMaterial && sub.diffuseTexture) {
-          const slot = this.buildActiveTextureSlot(sub.diffuseTexture, 'diffuse', sub.name || 'Sub-material');
-          if (slot) extra.push(slot);
-        }
-      }
-      return {
-        hasMaterial: true,
-        materialName: mat.name || 'MultiMaterial',
-        materialType: 'MultiMaterial',
-        albedo: null,
-        bump: null,
-        emissive: null,
-        metallic: null,
-        extra,
-      };
-    }
-
-    return {
-      hasMaterial: true,
-      materialName: mat.name || 'Material',
-      materialType: mat.getClassName?.() || 'Material',
-      albedo: null,
-      bump: null,
-      emissive: null,
-      metallic: null,
-      extra: [],
-    };
+    return this.materialService.getActiveMaterialTexturesInfo();
   }
 
-  /**
-   * Checks whether an embedded texture entry is currently assigned to the given material.
-   */
-  public isTextureAssignedToMaterial(
-    mat: Material | null,
-    texInfo: Pick<EmbeddedTextureInfo, 'id' | 'name' | 'url' | 'width' | 'height' | 'isAtlas' | 'atlasId'>
-  ): { isAlbedo: boolean; isBump: boolean; isOther: boolean } {
-    if (!mat) return { isAlbedo: false, isBump: false, isOther: false };
-
-    const atlasTex =
-      texInfo.isAtlas && texInfo.atlasId ? this.textureAtlasManager.getAtlas(texInfo.atlasId)?.texture : undefined;
-
-    const matches = (matTex: unknown): boolean => {
-      if (!(matTex instanceof Texture)) return false;
-      if (texInfo.isAtlas && texInfo.atlasId) {
-        if (mat.metadata?.atlasId === texInfo.atlasId || atlasTex === matTex) {
-          return true;
-        }
-      }
-      if (texInfo.id && matTex.uniqueId && String(matTex.uniqueId) === texInfo.id) {
-        return true;
-      }
-      if (texInfo.url && matTex.url === texInfo.url) {
-        return true;
-      }
-      if (texInfo.url && this.resolveTextureImageUrl(matTex) === texInfo.url) {
-        return true;
-      }
-      if (
-        texInfo.name &&
-        matTex.name === texInfo.name &&
-        texInfo.name !== 'embedded_texture' &&
-        !texInfo.name.startsWith('data:')
-      ) {
-        const size = matTex.getSize();
-        if (texInfo.width > 0 && size.width > 0) {
-          return size.width === texInfo.width && size.height === texInfo.height;
-        }
-        return true;
-      }
-      return false;
-    };
-
-    if (mat instanceof PBRMaterial) {
-      return {
-        isAlbedo: matches(mat.albedoTexture),
-        isBump: matches(mat.bumpTexture),
-        isOther: matches(mat.emissiveTexture) || matches(mat.metallicTexture) || matches(mat.opacityTexture),
-      };
-    }
-
-    if (mat instanceof StandardMaterial) {
-      return {
-        isAlbedo: matches(mat.diffuseTexture),
-        isBump: matches(mat.bumpTexture),
-        isOther: matches(mat.emissiveTexture) || matches(mat.specularTexture) || matches(mat.opacityTexture),
-      };
-    }
-
-    if (mat instanceof TerrainMaterial) {
-      return {
-        isAlbedo: matches(mat.diffuseTexture1) || matches(mat.diffuseTexture2) || matches(mat.diffuseTexture3),
-        isBump: false,
-        isOther: matches(mat.mixTexture),
-      };
-    }
-
-    return { isAlbedo: false, isBump: false, isOther: false };
+  public isTextureAssignedToMaterial(mat: Material | null, texInfo: Pick<EmbeddedTextureInfo, 'id' | 'name' | 'url' | 'width' | 'height' | 'isAtlas' | 'atlasId'>): { isAlbedo: boolean; isBump: boolean; isOther: boolean } {
+    return this.materialService.isTextureAssignedToMaterial(mat, texInfo);
   }
 
   public applyTextureToSelectedMaterial(url: string, name?: string): boolean {
-    const mesh = this.selectedMesh;
-    const prevMeshMat = mesh ? mesh.material : null;
-    let selMat = this.getSelectedMaterial();
-    let createdNewMat = false;
-    if (!selMat && mesh) {
-      selMat = this.runWithoutRecording(() => this.createNewMaterialForSelected());
-      createdNewMat = !!selMat;
-    }
-    if (!selMat) {
-      this.events.onToast?.('Please select a mesh first', 'warning');
-      return false;
-    }
-
-    // Capture previous texture state
-    const targetMat = selMat;
-    const prevAlbedo =
-      targetMat instanceof PBRMaterial
-        ? targetMat.albedoTexture
-        : targetMat instanceof StandardMaterial
-        ? targetMat.diffuseTexture
-        : null;
-    const prevUseAlpha =
-      targetMat instanceof PBRMaterial
-        ? targetMat.useAlphaFromAlbedoTexture
-        : targetMat instanceof StandardMaterial
-        ? targetMat.useAlphaFromDiffuseTexture
-        : false;
-    const prevTransMode =
-      targetMat instanceof PBRMaterial ? targetMat.transparencyMode : null;
-
-    // Reuse existing Texture instance in the scene with the same URL if available
-    let tex = this.scene.textures.find(
-      (t): t is Texture =>
-        t instanceof Texture && !(t as any).isRenderTarget && (t.url === url || this.resolveTextureImageUrl(t) === url)
-    );
-    if (!tex) {
-      tex = new Texture(url, this.scene, false, false, Texture.NEAREST_SAMPLINGMODE);
-      if (name) tex.name = name;
-    } else if (name) {
-      tex.name = name;
-    }
-
-    // Default texture alpha to false - the user decides whether to enable alpha and transparency
-    const prevTexHasAlpha = tex.hasAlpha;
-    tex.hasAlpha = false;
-
-    if (targetMat instanceof PBRMaterial) {
-      targetMat.albedoTexture = tex;
-      targetMat.useAlphaFromAlbedoTexture = false;
-      targetMat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-    } else if (targetMat instanceof StandardMaterial) {
-      targetMat.diffuseTexture = tex;
-      targetMat.useAlphaFromDiffuseTexture = false;
-    }
-
-    const appliedTex = tex;
-    this.recordAction({
-      name: `Apply Texture "${appliedTex.name || 'texture'}"`,
-      undo: () => {
-        if (createdNewMat && mesh && !mesh.isDisposed()) {
-          mesh.material = prevMeshMat;
-        } else if (targetMat instanceof PBRMaterial) {
-          targetMat.albedoTexture = prevAlbedo;
-          targetMat.useAlphaFromAlbedoTexture = prevUseAlpha;
-          targetMat.transparencyMode = prevTransMode;
-        } else if (targetMat instanceof StandardMaterial) {
-          targetMat.diffuseTexture = prevAlbedo;
-          targetMat.useAlphaFromDiffuseTexture = prevUseAlpha;
-        }
-        appliedTex.hasAlpha = prevTexHasAlpha;
-        this.events.onTexturesChanged?.();
-      },
-      redo: () => {
-        if (createdNewMat && mesh && !mesh.isDisposed()) {
-          mesh.material = targetMat;
-        }
-        appliedTex.hasAlpha = false;
-        if (targetMat instanceof PBRMaterial) {
-          targetMat.albedoTexture = appliedTex;
-          targetMat.useAlphaFromAlbedoTexture = false;
-          targetMat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-        } else if (targetMat instanceof StandardMaterial) {
-          targetMat.diffuseTexture = appliedTex;
-          targetMat.useAlphaFromDiffuseTexture = false;
-        }
-        this.events.onTexturesChanged?.();
-      },
-    });
-
-    this.events.onTexturesChanged?.();
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Applied texture to material "${selMat.name}"`, 'success');
-    return true;
+    return this.materialService.applyTextureToSelectedMaterial(url, name);
   }
 
-  /**
-   * Removes the active diffuse/albedo texture from the selected material without deleting the embedded texture.
-   */
   public removeTextureFromSelectedMaterial(): boolean {
-    const selMat = this.getSelectedMaterial();
-    if (!selMat) return false;
-    if (selMat instanceof PBRMaterial) {
-      if (!selMat.albedoTexture) return false;
-      const prevTex = selMat.albedoTexture;
-      const prevUseAlpha = selMat.useAlphaFromAlbedoTexture;
-      const prevTransMode = selMat.transparencyMode;
-      selMat.albedoTexture = null;
-      selMat.useAlphaFromAlbedoTexture = false;
-      selMat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-      this.recordAction({
-        name: `Remove Texture from "${selMat.name}"`,
-        undo: () => {
-          selMat.albedoTexture = prevTex;
-          selMat.useAlphaFromAlbedoTexture = prevUseAlpha;
-          selMat.transparencyMode = prevTransMode;
-          this.events.onTexturesChanged?.();
-        },
-        redo: () => {
-          selMat.albedoTexture = null;
-          selMat.useAlphaFromAlbedoTexture = false;
-          selMat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-          this.events.onTexturesChanged?.();
-        },
-      });
-      this.events.onTexturesChanged?.();
-      this.events.onSceneModified?.();
-      this.events.onToast?.(`Removed texture from material "${selMat.name}"`, 'info');
-      return true;
-    }
-    if (selMat instanceof StandardMaterial) {
-      if (!selMat.diffuseTexture) return false;
-      const prevTex = selMat.diffuseTexture;
-      const prevUseAlpha = selMat.useAlphaFromDiffuseTexture;
-      selMat.diffuseTexture = null;
-      selMat.useAlphaFromDiffuseTexture = false;
-      this.recordAction({
-        name: `Remove Texture from "${selMat.name}"`,
-        undo: () => {
-          selMat.diffuseTexture = prevTex;
-          selMat.useAlphaFromDiffuseTexture = prevUseAlpha;
-          this.events.onTexturesChanged?.();
-        },
-        redo: () => {
-          selMat.diffuseTexture = null;
-          selMat.useAlphaFromDiffuseTexture = false;
-          this.events.onTexturesChanged?.();
-        },
-      });
-      this.events.onTexturesChanged?.();
-      this.events.onSceneModified?.();
-      this.events.onToast?.(`Removed texture from material "${selMat.name}"`, 'info');
-      return true;
-    }
-    return false;
+    return this.materialService.removeTextureFromSelectedMaterial();
   }
 
   public applyBumpTextureToSelectedMaterial(fileOrUrl: File | string, name?: string): boolean {
-    const mesh = this.selectedMesh;
-    const prevMeshMat = mesh ? mesh.material : null;
-    let selMat = this.getSelectedMaterial();
-    let createdNewMat = false;
-    if (!selMat && mesh) {
-      selMat = this.runWithoutRecording(() => this.createNewMaterialForSelected());
-      createdNewMat = !!selMat;
-    }
-    if (!selMat) {
-      this.events.onToast?.('Please select a mesh first', 'warning');
-      return false;
-    }
-
-    const targetMat = selMat;
-    const prevBump =
-      targetMat instanceof PBRMaterial || targetMat instanceof StandardMaterial ? targetMat.bumpTexture : null;
-    const prevBumpLevel = prevBump ? prevBump.level : 1.0;
-
-    let url: string;
-    let texName = name;
-    if (fileOrUrl instanceof File) {
-      url = URL.createObjectURL(fileOrUrl);
-      this.objectUrls.add(url);
-      if (!texName) texName = fileOrUrl.name;
-      this.registerDroppedFiles([fileOrUrl]);
-    } else {
-      url = fileOrUrl;
-    }
-
-    // Reuse existing Texture instance in the scene with the same URL if available
-    let tex = this.scene.textures.find(
-      (t): t is Texture =>
-        t instanceof Texture && !(t as any).isRenderTarget && (t.url === url || this.resolveTextureImageUrl(t) === url)
-    );
-    if (!tex) {
-      tex = new Texture(url, this.scene, false, false, Texture.NEAREST_SAMPLINGMODE);
-      if (texName) tex.name = texName;
-    } else if (texName) {
-      tex.name = texName;
-    }
-    tex.hasAlpha = false;
-
-    const baseTex = this.getActiveMaterialTexture();
-    if (baseTex) {
-      tex.uOffset = baseTex.uOffset;
-      tex.vOffset = baseTex.vOffset;
-      tex.uScale = baseTex.uScale;
-      tex.vScale = baseTex.vScale;
-      tex.wAng = baseTex.wAng;
-      tex.wrapU = baseTex.wrapU;
-      tex.wrapV = baseTex.wrapV;
-    }
-
-    if (targetMat instanceof PBRMaterial || targetMat instanceof StandardMaterial) {
-      targetMat.bumpTexture = tex;
-      tex.level = 1.0;
-    }
-
-    const appliedTex = tex;
-    this.recordAction({
-      name: `Apply Bump/Normal Map "${appliedTex.name || 'normal'}"`,
-      undo: () => {
-        if (createdNewMat && mesh && !mesh.isDisposed()) {
-          mesh.material = prevMeshMat;
-        } else if (targetMat instanceof PBRMaterial || targetMat instanceof StandardMaterial) {
-          targetMat.bumpTexture = prevBump;
-          if (prevBump) prevBump.level = prevBumpLevel;
-        }
-        this.events.onTexturesChanged?.();
-      },
-      redo: () => {
-        if (createdNewMat && mesh && !mesh.isDisposed()) {
-          mesh.material = targetMat;
-        }
-        if (targetMat instanceof PBRMaterial || targetMat instanceof StandardMaterial) {
-          targetMat.bumpTexture = appliedTex;
-          appliedTex.level = 1.0;
-        }
-        this.events.onTexturesChanged?.();
-      },
-    });
-
-    this.events.onTexturesChanged?.();
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Applied bump/normal map to material "${selMat.name}"`, 'success');
-    return true;
+    return this.materialService.applyBumpTextureToSelectedMaterial(fileOrUrl, name);
   }
 
   public applyNormalMapToSelectedMaterial(fileOrUrl: File | string, name?: string): boolean {
-    const res = this.applyBumpTextureToSelectedMaterial(fileOrUrl, name);
-    if (res) {
-      const selMat = this.getSelectedMaterial();
-      this.events.onToast?.(`Applied normal map to material "${selMat?.name || 'selected'}"`, 'success');
-    }
-    return res;
+    return this.materialService.applyNormalMapToSelectedMaterial(fileOrUrl, name);
   }
 
   public removeBumpTextureFromSelectedMaterial(): boolean {
-    const selMat = this.getSelectedMaterial();
-    if (!selMat) return false;
-    if (selMat instanceof PBRMaterial || selMat instanceof StandardMaterial) {
-      if (!selMat.bumpTexture) return false;
-      const prevBump = selMat.bumpTexture;
-      selMat.bumpTexture = null;
-      this.recordAction({
-        name: `Remove Bump Map from "${selMat.name}"`,
-        undo: () => {
-          selMat.bumpTexture = prevBump;
-          this.events.onTexturesChanged?.();
-        },
-        redo: () => {
-          selMat.bumpTexture = null;
-          this.events.onTexturesChanged?.();
-        },
-      });
-      this.events.onTexturesChanged?.();
-      this.events.onSceneModified?.();
-      this.events.onToast?.(`Removed normal / bump map from material "${selMat.name}"`, 'info');
-      return true;
-    }
-    return false;
+    return this.materialService.removeBumpTextureFromSelectedMaterial();
   }
 
   public setBumpLevel(level: number): void {
-    const selMat = this.getSelectedMaterial();
-    if (!selMat) return;
-    if ((selMat instanceof PBRMaterial || selMat instanceof StandardMaterial) && selMat.bumpTexture) {
-      selMat.bumpTexture.level = level;
-      this.events.onSceneModified?.();
-    }
+    this.materialService.setBumpLevel(level);
   }
 
   public setInvertNormalMapX(invert: boolean): void {
-    const selMat = this.getSelectedMaterial();
-    if (!selMat) return;
-    if (selMat instanceof PBRMaterial || selMat instanceof StandardMaterial) {
-      const prev = !!selMat.invertNormalMapX;
-      if (prev === invert) return;
-      selMat.invertNormalMapX = invert;
-      this.recordAction({
-        name: `Invert Normal Map X (${invert ? 'On' : 'Off'})`,
-        undo: () => {
-          selMat.invertNormalMapX = prev;
-        },
-        redo: () => {
-          selMat.invertNormalMapX = invert;
-        },
-      });
-      this.events.onSceneModified?.();
-    }
+    this.materialService.setInvertNormalMapX(invert);
   }
 
   public setInvertNormalMapY(invert: boolean): void {
-    const selMat = this.getSelectedMaterial();
-    if (!selMat) return;
-    if (selMat instanceof PBRMaterial || selMat instanceof StandardMaterial) {
-      const prev = !!selMat.invertNormalMapY;
-      if (prev === invert) return;
-      selMat.invertNormalMapY = invert;
-      this.recordAction({
-        name: `Invert Normal Map Y (${invert ? 'On' : 'Off'})`,
-        undo: () => {
-          selMat.invertNormalMapY = prev;
-        },
-        redo: () => {
-          selMat.invertNormalMapY = invert;
-        },
-      });
-      this.events.onSceneModified?.();
-    }
+    this.materialService.setInvertNormalMapY(invert);
   }
 
   public setUseParallax(enabled: boolean): void {
-    const selMat = this.getSelectedMaterial();
-    if (!selMat) return;
-    if (selMat instanceof PBRMaterial || selMat instanceof StandardMaterial) {
-      const prev = !!selMat.useParallax;
-      if (prev === enabled) return;
-      selMat.useParallax = enabled;
-      this.recordAction({
-        name: `Parallax Mapping (${enabled ? 'On' : 'Off'})`,
-        undo: () => {
-          selMat.useParallax = prev;
-        },
-        redo: () => {
-          selMat.useParallax = enabled;
-        },
-      });
-      this.events.onSceneModified?.();
-    }
+    this.materialService.setUseParallax(enabled);
   }
 
   public setUseParallaxOcclusion(enabled: boolean): void {
-    const selMat = this.getSelectedMaterial();
-    if (!selMat) return;
-    if (selMat instanceof PBRMaterial || selMat instanceof StandardMaterial) {
-      const prevOcclusion = !!selMat.useParallaxOcclusion;
-      const prevParallax = !!selMat.useParallax;
-      if (prevOcclusion === enabled && (!enabled || prevParallax)) return;
-      selMat.useParallaxOcclusion = enabled;
-      if (enabled) {
-        selMat.useParallax = true;
-      }
-      const nextParallax = !!selMat.useParallax;
-      this.recordAction({
-        name: `Parallax Occlusion (${enabled ? 'On' : 'Off'})`,
-        undo: () => {
-          selMat.useParallaxOcclusion = prevOcclusion;
-          selMat.useParallax = prevParallax;
-        },
-        redo: () => {
-          selMat.useParallaxOcclusion = enabled;
-          selMat.useParallax = nextParallax;
-        },
-      });
-      this.events.onSceneModified?.();
-    }
+    this.materialService.setUseParallaxOcclusion(enabled);
   }
 
   public setParallaxScaleBias(scale: number): void {
-    const selMat = this.getSelectedMaterial();
-    if (!selMat) return;
-    if (selMat instanceof PBRMaterial || selMat instanceof StandardMaterial) {
-      selMat.parallaxScaleBias = scale;
-      this.events.onSceneModified?.();
-    }
+    this.materialService.setParallaxScaleBias(scale);
   }
 
   public generateNormalMapFromActiveTexture(strength: number = 2.0): boolean {
-    const selMat = this.getSelectedMaterial();
-    if (!selMat || !(selMat instanceof PBRMaterial || selMat instanceof StandardMaterial)) {
-      this.events.onToast?.('Please select a mesh with a material first', 'warning');
-      return false;
-    }
-    const baseTex = this.getActiveMaterialTexture();
-    if (!baseTex || !baseTex.url) {
-      this.events.onToast?.('No active diffuse/albedo texture found to generate normal map from', 'warning');
-      return false;
-    }
-
-    if (typeof document === 'undefined') return false;
-
-    try {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = img.naturalWidth || 256;
-          canvas.height = img.naturalHeight || 256;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) return;
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const normalUrl = generateNormalMapFromCanvas(canvas, strength, !!selMat.invertNormalMapY);
-          const normName = `${(baseTex.name || 'texture').replace(/\.[^/.]+$/, '')}_normal.png`;
-          this.applyBumpTextureToSelectedMaterial(normalUrl, normName);
-          this.events.onToast?.(`Generated and applied normal map from "${baseTex.name || 'texture'}"`, 'success');
-        } catch (e: any) {
-          this.events.onToast?.(`Failed to generate normal map: ${e.message}`, 'error');
-        }
-      };
-      img.onerror = () => {
-        this.events.onToast?.('Failed to load active texture image for normal map generation', 'error');
-      };
-      img.src = baseTex.url;
-      return true;
-    } catch {
-      return false;
-    }
+    return this.materialService.generateNormalMapFromActiveTexture(strength);
   }
 
   public getMaterialBumpInfo(): {
@@ -9259,183 +3516,23 @@ export class MeshEditorService {
     useParallaxOcclusion: boolean;
     parallaxScaleBias: number;
   } {
-    const selMat = this.getSelectedMaterial();
-    if (!selMat || !(selMat instanceof PBRMaterial || selMat instanceof StandardMaterial)) {
-      return {
-        hasBump: false,
-        name: 'None',
-        level: 1.0,
-        invertX: false,
-        invertY: false,
-        useParallax: false,
-        useParallaxOcclusion: false,
-        parallaxScaleBias: 0.05,
-      };
-    }
-    const hasBump = !!selMat.bumpTexture;
-    const name = selMat.bumpTexture?.name || 'None';
-    const level = selMat.bumpTexture?.level ?? 1.0;
-    const invertX = !!selMat.invertNormalMapX;
-    const invertY = !!selMat.invertNormalMapY;
-    const useParallax = !!selMat.useParallax;
-    const useParallaxOcclusion = !!selMat.useParallaxOcclusion;
-    const parallaxScaleBias = typeof selMat.parallaxScaleBias === 'number' ? selMat.parallaxScaleBias : 0.05;
-    return { hasBump, name, level, invertX, invertY, useParallax, useParallaxOcclusion, parallaxScaleBias };
+    return this.materialService.getMaterialBumpInfo();
   }
 
   public setTextureAlpha(enabled: boolean): void {
-    const mat = this.getSelectedMaterial();
-    if (!mat) return;
-    const tex = this.getActiveMaterialTexture();
-    const prevTexAlpha = tex ? !!tex.hasAlpha : false;
-    const prevBackFace = mat.backFaceCulling;
-    const prevUseAlpha =
-      mat instanceof PBRMaterial
-        ? mat.useAlphaFromAlbedoTexture
-        : mat instanceof StandardMaterial
-        ? mat.useAlphaFromDiffuseTexture
-        : false;
-    const prevTransMode = mat instanceof PBRMaterial ? mat.transparencyMode : null;
-
-    if (tex) {
-      tex.hasAlpha = enabled;
-    }
-    if (mat instanceof PBRMaterial) {
-      mat.useAlphaFromAlbedoTexture = enabled;
-      if (
-        enabled &&
-        (mat.transparencyMode === PBRMaterial.PBRMATERIAL_OPAQUE ||
-          mat.transparencyMode === undefined ||
-          mat.transparencyMode === null)
-      ) {
-        mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATESTANDBLEND;
-      } else if (!enabled) {
-        mat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-      }
-      mat.backFaceCulling = !enabled;
-    } else if (mat instanceof StandardMaterial) {
-      mat.useAlphaFromDiffuseTexture = enabled;
-      mat.backFaceCulling = !enabled;
-    }
-
-    const nextBackFace = mat.backFaceCulling;
-    const nextTransMode = mat instanceof PBRMaterial ? mat.transparencyMode : null;
-    this.recordAction({
-      name: `Texture Alpha (${enabled ? 'On' : 'Off'})`,
-      undo: () => {
-        if (tex) tex.hasAlpha = prevTexAlpha;
-        mat.backFaceCulling = prevBackFace;
-        if (mat instanceof PBRMaterial) {
-          mat.useAlphaFromAlbedoTexture = prevUseAlpha;
-          mat.transparencyMode = prevTransMode;
-        } else if (mat instanceof StandardMaterial) {
-          mat.useAlphaFromDiffuseTexture = prevUseAlpha;
-        }
-      },
-      redo: () => {
-        if (tex) tex.hasAlpha = enabled;
-        mat.backFaceCulling = nextBackFace;
-        if (mat instanceof PBRMaterial) {
-          mat.useAlphaFromAlbedoTexture = enabled;
-          mat.transparencyMode = nextTransMode;
-        } else if (mat instanceof StandardMaterial) {
-          mat.useAlphaFromDiffuseTexture = enabled;
-        }
-      },
-    });
-
-    this.events.onSceneModified?.();
+    this.materialService.setTextureAlpha(enabled);
   }
 
   public setMaterialTransparencyMode(mode: number): void {
-    const mat = this.getSelectedMaterial();
-    if (!mat) return;
-    const tex = this.getActiveMaterialTexture();
-    const prevTexAlpha = tex ? !!tex.hasAlpha : false;
-    const prevBackFace = mat.backFaceCulling;
-    const prevMode = (mat as any).transparencyMode;
-    const prevUseAlpha =
-      mat instanceof PBRMaterial
-        ? mat.useAlphaFromAlbedoTexture
-        : mat instanceof StandardMaterial
-        ? mat.useAlphaFromDiffuseTexture
-        : false;
-
-    if (mat instanceof PBRMaterial) {
-      mat.transparencyMode = mode;
-      mat.useAlphaFromAlbedoTexture = mode !== PBRMaterial.PBRMATERIAL_OPAQUE;
-      if (mode !== PBRMaterial.PBRMATERIAL_OPAQUE) mat.backFaceCulling = false;
-    } else if (mat instanceof StandardMaterial) {
-      mat.transparencyMode = mode;
-      mat.useAlphaFromDiffuseTexture = mode !== 0;
-      if (mode !== 0) mat.backFaceCulling = false;
-    }
-    if (tex) {
-      tex.hasAlpha = mode !== 0;
-    }
-
-    const nextBackFace = mat.backFaceCulling;
-    const nextUseAlpha =
-      mat instanceof PBRMaterial
-        ? mat.useAlphaFromAlbedoTexture
-        : mat instanceof StandardMaterial
-        ? mat.useAlphaFromDiffuseTexture
-        : false;
-    this.recordAction({
-      name: `Change Transparency Mode`,
-      undo: () => {
-        if (tex) tex.hasAlpha = prevTexAlpha;
-        mat.backFaceCulling = prevBackFace;
-        if (mat instanceof PBRMaterial) {
-          mat.transparencyMode = prevMode;
-          mat.useAlphaFromAlbedoTexture = prevUseAlpha;
-        } else if (mat instanceof StandardMaterial) {
-          mat.transparencyMode = prevMode;
-          mat.useAlphaFromDiffuseTexture = prevUseAlpha;
-        }
-      },
-      redo: () => {
-        if (tex) tex.hasAlpha = mode !== 0;
-        mat.backFaceCulling = nextBackFace;
-        if (mat instanceof PBRMaterial) {
-          mat.transparencyMode = mode;
-          mat.useAlphaFromAlbedoTexture = nextUseAlpha;
-        } else if (mat instanceof StandardMaterial) {
-          mat.transparencyMode = mode;
-          mat.useAlphaFromDiffuseTexture = nextUseAlpha;
-        }
-      },
-    });
-
-    this.events.onSceneModified?.();
+    this.materialService.setMaterialTransparencyMode(mode);
   }
 
   public setMaterialTwoSided(twoSided: boolean): void {
-    const mat = this.getSelectedMaterial();
-    if (!mat) return;
-    const prevBackFace = mat.backFaceCulling;
-    const nextBackFace = !twoSided;
-    if (prevBackFace === nextBackFace) return;
-    mat.backFaceCulling = nextBackFace;
-    this.recordAction({
-      name: `Two-Sided Material (${twoSided ? 'On' : 'Off'})`,
-      undo: () => {
-        mat.backFaceCulling = prevBackFace;
-      },
-      redo: () => {
-        mat.backFaceCulling = nextBackFace;
-      },
-    });
-    this.events.onSceneModified?.();
+    this.materialService.setMaterialTwoSided(twoSided);
   }
 
   public setMaterialAlphaCutOff(cutoff: number): void {
-    const mat = this.getSelectedMaterial();
-    if (!mat) return;
-    if (mat instanceof PBRMaterial) {
-      mat.alphaCutOff = cutoff;
-    }
-    this.events.onSceneModified?.();
+    this.materialService.setMaterialAlphaCutOff(cutoff);
   }
 
   public getMaterialTransparencyInfo(): {
@@ -9444,4289 +3541,214 @@ export class MeshEditorService {
     twoSided: boolean;
     alphaCutOff: number;
   } {
-    const mat = this.getSelectedMaterial();
-    if (!mat) return { hasAlpha: false, mode: 0, twoSided: true, alphaCutOff: 0.5 };
-    const tex = this.getActiveMaterialTexture();
-    const hasAlpha = tex ? !!tex.hasAlpha : false;
-    let mode = 0;
-    let alphaCutOff = 0.5;
-    if (mat instanceof PBRMaterial) {
-      mode = mat.transparencyMode ?? (hasAlpha ? PBRMaterial.PBRMATERIAL_ALPHATESTANDBLEND : 0);
-      alphaCutOff = mat.alphaCutOff ?? 0.5;
-    } else if (mat instanceof StandardMaterial) {
-      mode = (mat as any).transparencyMode ?? (hasAlpha ? 2 : 0);
-    }
-    const twoSided = mat.backFaceCulling === false;
-    return { hasAlpha, mode, twoSided, alphaCutOff };
-  }
-
-  private recordMeshUVEdit(
-    mesh: Mesh,
-    actionName: string,
-    beforeUVs: number[] | null,
-    afterUVs: number[]
-  ): void {
-    const afterCopy = [...afterUVs];
-    const beforeCopy = beforeUVs ? [...beforeUVs] : null;
-    this.recordAction({
-      name: actionName,
-      undo: () => {
-        if (mesh.isDisposed()) return;
-        if (beforeCopy) {
-          mesh.setVerticesData(VertexBuffer.UVKind, [...beforeCopy], true);
-        } else {
-          mesh.removeVerticesData(VertexBuffer.UVKind);
-        }
-      },
-      redo: () => {
-        if (mesh.isDisposed()) return;
-        mesh.setVerticesData(VertexBuffer.UVKind, [...afterCopy], true);
-      },
-    });
+    return this.materialService.getMaterialTransparencyInfo();
   }
 
   public applyTriplanarUVs(scaleOrUScale: number = 1.0, vScaleParam?: number): void {
-    if (!this.selectedMesh) {
-      this.events.onToast?.('Please select a mesh first.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    const normals = mesh.getVerticesData(VertexBuffer.NormalKind);
-    if (!positions || !normals) return;
-
-    const prevUVRaw = mesh.getVerticesData(VertexBuffer.UVKind);
-    const beforeUVs = prevUVRaw ? Array.from(prevUVRaw) : null;
-
-    const uScale = typeof scaleOrUScale === 'number' && !isNaN(scaleOrUScale) ? scaleOrUScale : 1.0;
-    const vScale = typeof vScaleParam === 'number' && !isNaN(vScaleParam) ? vScaleParam : uScale;
-
-    const uvs: number[] = [];
-    const count = positions.length / 3;
-
-    for (let i = 0; i < count; i++) {
-      const x = positions[i * 3];
-      const y = positions[i * 3 + 1];
-      const z = positions[i * 3 + 2];
-
-      const nx = Math.abs(normals[i * 3]);
-      const ny = Math.abs(normals[i * 3 + 1]);
-      const nz = Math.abs(normals[i * 3 + 2]);
-
-      let u = 0;
-      let v = 0;
-
-      if (ny >= nx && ny >= nz) {
-        // Top projection (XZ)
-        u = x * uScale;
-        v = z * vScale;
-      } else if (nx >= ny && nx >= nz) {
-        // Side projection (ZY)
-        u = z * uScale;
-        v = y * vScale;
-      } else {
-        // Front projection (XY)
-        u = x * uScale;
-        v = y * vScale;
-      }
-
-      uvs.push(u, v);
-    }
-
-    mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-    this.recordMeshUVEdit(mesh, `Triplanar UVs "${mesh.name}"`, beforeUVs, uvs);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Applied Triplanar UV mapping to mesh (uScale: ${uScale}, vScale: ${vScale})!`, 'success');
+    this.materialService.applyTriplanarUVs(scaleOrUScale, vScaleParam);
   }
 
-  public applyPlanarUVs(
-    direction: 'top' | 'front' | 'side' = 'top',
-    scaleOrUScale: number = 1.0,
-    vScaleParam?: number
-  ): void {
-    if (!this.selectedMesh) {
-      this.events.onToast?.('Please select a mesh first.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    if (!positions) return;
-
-    const prevUVRaw = mesh.getVerticesData(VertexBuffer.UVKind);
-    const beforeUVs = prevUVRaw ? Array.from(prevUVRaw) : null;
-
-    const uScale = typeof scaleOrUScale === 'number' && !isNaN(scaleOrUScale) ? scaleOrUScale : 1.0;
-    const vScale = typeof vScaleParam === 'number' && !isNaN(vScaleParam) ? vScaleParam : uScale;
-
-    const uvs: number[] = [];
-    const count = positions.length / 3;
-
-    for (let i = 0; i < count; i++) {
-      const x = positions[i * 3];
-      const y = positions[i * 3 + 1];
-      const z = positions[i * 3 + 2];
-
-      let u = 0;
-      let v = 0;
-
-      if (direction === 'top') {
-        u = x * uScale;
-        v = z * vScale;
-      } else if (direction === 'side') {
-        u = z * uScale;
-        v = y * vScale;
-      } else {
-        u = x * uScale;
-        v = y * vScale;
-      }
-      uvs.push(u, v);
-    }
-
-    mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-    this.recordMeshUVEdit(mesh, `Planar (${direction}) UVs "${mesh.name}"`, beforeUVs, uvs);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Applied Planar (${direction}) UVs (uScale: ${uScale}, vScale: ${vScale})!`, 'success');
+  public applyPlanarUVs(direction: 'top' | 'front' | 'side' = 'top', scaleOrUScale: number = 1.0, vScaleParam?: number): void {
+    this.materialService.applyPlanarUVs(direction, scaleOrUScale, vScaleParam);
   }
 
   public applyCylindricalUVs(scaleOrUScale: number = 1.0, vScaleParam?: number): void {
-    if (!this.selectedMesh) {
-      this.events.onToast?.('Please select a mesh first.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
-    if (!positions) return;
-
-    const prevUVRaw = mesh.getVerticesData(VertexBuffer.UVKind);
-    const beforeUVs = prevUVRaw ? Array.from(prevUVRaw) : null;
-
-    const uScale = typeof scaleOrUScale === 'number' && !isNaN(scaleOrUScale) ? scaleOrUScale : 1.0;
-    const vScale = typeof vScaleParam === 'number' && !isNaN(vScaleParam) ? vScaleParam : uScale;
-
-    const uvs: number[] = [];
-    const count = positions.length / 3;
-
-    for (let i = 0; i < count; i++) {
-      const x = positions[i * 3];
-      const y = positions[i * 3 + 1];
-      const z = positions[i * 3 + 2];
-
-      const theta = Math.atan2(z, x); // [-PI, PI]
-      const u = ((theta + Math.PI) / (2 * Math.PI)) * uScale;
-      const v = y * vScale;
-      uvs.push(u, v);
-    }
-
-    mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-    this.recordMeshUVEdit(mesh, `Cylindrical UVs "${mesh.name}"`, beforeUVs, uvs);
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Applied Cylindrical UVs to mesh (uScale: ${uScale}, vScale: ${vScale})!`, 'success');
+    this.materialService.applyCylindricalUVs(scaleOrUScale, vScaleParam);
   }
 
-  public scaleMeshUVs(
-    scaleOrUScale: number = 1.0,
-    vScaleParam?: number,
-    uOffset: number = 0,
-    vOffset: number = 0
-  ): void {
-    if (!this.selectedMesh) {
-      this.events.onToast?.('Please select a mesh first.', 'warning');
-      return;
-    }
-    const mesh = this.selectedMesh;
-    const uvs = mesh.getVerticesData(VertexBuffer.UVKind);
-    if (!uvs || uvs.length === 0) {
-      this.events.onToast?.('Selected mesh has no UV coordinates to transform.', 'warning');
-      return;
-    }
-
-    const beforeUVs = Array.from(uvs);
-
-    const uScale = typeof scaleOrUScale === 'number' && !isNaN(scaleOrUScale) ? scaleOrUScale : 1.0;
-    const vScale = typeof vScaleParam === 'number' && !isNaN(vScaleParam) ? vScaleParam : uScale;
-    const safeUOffset = typeof uOffset === 'number' && !isNaN(uOffset) ? uOffset : 0;
-    const safeVOffset = typeof vOffset === 'number' && !isNaN(vOffset) ? vOffset : 0;
-
-    const newUVs = new Float32Array(uvs.length);
-    for (let i = 0; i < uvs.length; i += 2) {
-      newUVs[i] = uvs[i] * uScale + safeUOffset;
-      newUVs[i + 1] = uvs[i + 1] * vScale + safeVOffset;
-    }
-
-    mesh.setVerticesData(VertexBuffer.UVKind, newUVs);
-    this.recordMeshUVEdit(mesh, `Scale UVs "${mesh.name}"`, beforeUVs, Array.from(newUVs));
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Baked UV transform to mesh (uScale: ${uScale}, vScale: ${vScale})!`, 'success');
+  public scaleMeshUVs(scaleOrUScale: number = 1.0, vScaleParam?: number, uOffset: number = 0, vOffset: number = 0): void {
+    this.materialService.scaleMeshUVs(scaleOrUScale, vScaleParam, uOffset, vOffset);
   }
 
   public async replaceSelectedTexture(file: File): Promise<void> {
-    await this.applyDroppedTextures([file]);
+    return this.materialService.replaceSelectedTexture(file);
   }
 
   public async applyDroppedTextures(files: File[]): Promise<void> {
-    const imageExtensions = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.dds', '.ktx2'];
-    const imageFiles = files.filter((f) => {
-      const ext = '.' + (f.name.split('.').pop() || '').toLowerCase();
-      return imageExtensions.includes(ext);
-    });
-
-    if (imageFiles.length === 0) return;
-
-    this.registerDroppedFiles(imageFiles);
-
-    // Snapshot existing material texture assignments for Undo/Redo
-    type MatSlotSnap = {
-      mat: PBRMaterial | StandardMaterial;
-      albedoOrDiffuse: any;
-      bump: any;
-      useAlpha: boolean;
-      transparencyMode: any;
-    };
-    const captureMatSlots = (): Map<PBRMaterial | StandardMaterial, MatSlotSnap> => {
-      const map = new Map<PBRMaterial | StandardMaterial, MatSlotSnap>();
-      for (const m of this.scene.materials) {
-        if (m instanceof PBRMaterial) {
-          map.set(m, {
-            mat: m,
-            albedoOrDiffuse: m.albedoTexture,
-            bump: m.bumpTexture,
-            useAlpha: m.useAlphaFromAlbedoTexture,
-            transparencyMode: m.transparencyMode,
-          });
-        } else if (m instanceof StandardMaterial) {
-          map.set(m, {
-            mat: m,
-            albedoOrDiffuse: m.diffuseTexture,
-            bump: m.bumpTexture,
-            useAlpha: m.useAlphaFromDiffuseTexture,
-            transparencyMode: (m as any).transparencyMode,
-          });
-        }
-      }
-      return map;
-    };
-    const beforeMatSlots = captureMatSlots();
-
-    let totalApplied = 0;
-
-    for (const file of imageFiles) {
-      const blobUrl = URL.createObjectURL(file);
-      this.objectUrls.add(blobUrl);
-
-      // invertY = false is critical for glTF; NEAREST preserves crisp color-palette swatches
-      const tex = new Texture(blobUrl, this.scene, false, false, Texture.NEAREST_SAMPLINGMODE);
-      tex.name = file.name;
-
-      const lowerFileName = file.name.toLowerCase();
-      const baseNameWithoutExt = lowerFileName.substring(0, lowerFileName.lastIndexOf('.')) || lowerFileName;
-
-      const isBumpMap =
-        lowerFileName.includes('normal') ||
-        lowerFileName.includes('bump') ||
-        lowerFileName.includes('_norm') ||
-        lowerFileName.includes('_nrm') ||
-        baseNameWithoutExt.endsWith('_n') ||
-        baseNameWithoutExt.endsWith('-n');
-
-      const cleanBumpBase = isBumpMap
-        ? baseNameWithoutExt
-            .replace(/[_\-.](normal|bump|norm|nrm|n)$/i, '')
-            .replace(/^(normal|bump)[_\-.]/i, '')
-        : baseNameWithoutExt;
-
-      // Default texture alpha to false - the user decides whether to enable transparency
-      tex.hasAlpha = false;
-
-      let fileAppliedCount = 0;
-
-      // 1. Match scene materials by material name or current texture name
-      for (const mesh of this.importedMeshes) {
-        const mat = mesh.material;
-        if (!mat || mat.name === 'gridMat' || mat.name.startsWith('editor_')) continue;
-
-        const matNameLower = mat.name.toLowerCase();
-        let matches = false;
-
-        if (
-          matNameLower === baseNameWithoutExt ||
-          matNameLower === lowerFileName ||
-          (isBumpMap && cleanBumpBase && matNameLower === cleanBumpBase)
-        ) {
-          matches = true;
-        }
-
-        if (!matches) {
-          if (mat instanceof PBRMaterial && mat.albedoTexture) {
-            const curTexName = (mat.albedoTexture.name || '').toLowerCase();
-            if (
-              curTexName.includes(lowerFileName) ||
-              curTexName.includes(baseNameWithoutExt) ||
-              (isBumpMap && cleanBumpBase && curTexName.includes(cleanBumpBase))
-            ) {
-              matches = true;
-            }
-          } else if (mat instanceof StandardMaterial && mat.diffuseTexture) {
-            const curTexName = (mat.diffuseTexture.name || '').toLowerCase();
-            if (
-              curTexName.includes(lowerFileName) ||
-              curTexName.includes(baseNameWithoutExt) ||
-              (isBumpMap && cleanBumpBase && curTexName.includes(cleanBumpBase))
-            ) {
-              matches = true;
-            }
-          }
-        }
-
-        if (matches) {
-          if (isBumpMap) {
-            if (mat instanceof PBRMaterial || mat instanceof StandardMaterial) {
-              mat.bumpTexture = tex;
-              tex.level = 1.0;
-              const baseTex = mat instanceof PBRMaterial ? mat.albedoTexture : mat.diffuseTexture;
-              if (baseTex instanceof Texture) {
-                tex.uOffset = baseTex.uOffset;
-                tex.vOffset = baseTex.vOffset;
-                tex.uScale = baseTex.uScale;
-                tex.vScale = baseTex.vScale;
-                tex.wAng = baseTex.wAng;
-                tex.wrapU = baseTex.wrapU;
-                tex.wrapV = baseTex.wrapV;
-              }
-              fileAppliedCount++;
-            }
-          } else if (mat instanceof PBRMaterial) {
-            mat.albedoTexture = tex;
-            mat.useAlphaFromAlbedoTexture = false;
-            mat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-            if (mat.bumpTexture instanceof Texture) {
-              mat.bumpTexture.uOffset = tex.uOffset;
-              mat.bumpTexture.vOffset = tex.vOffset;
-              mat.bumpTexture.uScale = tex.uScale;
-              mat.bumpTexture.vScale = tex.vScale;
-              mat.bumpTexture.wAng = tex.wAng;
-              mat.bumpTexture.wrapU = tex.wrapU;
-              mat.bumpTexture.wrapV = tex.wrapV;
-            }
-            fileAppliedCount++;
-          } else if (mat instanceof StandardMaterial) {
-            mat.diffuseTexture = tex;
-            mat.useAlphaFromDiffuseTexture = false;
-            if (mat.bumpTexture instanceof Texture) {
-              mat.bumpTexture.uOffset = tex.uOffset;
-              mat.bumpTexture.vOffset = tex.vOffset;
-              mat.bumpTexture.uScale = tex.uScale;
-              mat.bumpTexture.vScale = tex.vScale;
-              mat.bumpTexture.wAng = tex.wAng;
-              mat.bumpTexture.wrapU = tex.wrapU;
-              mat.bumpTexture.wrapV = tex.wrapV;
-            }
-            fileAppliedCount++;
-          }
-        }
-      }
-
-      // 2. If no name match was found and a mesh is selected, apply to selected mesh
-      if (fileAppliedCount === 0 && this.getSelectedMaterial()) {
-        const selMat = this.getSelectedMaterial();
-        if (isBumpMap) {
-          if (selMat instanceof PBRMaterial || selMat instanceof StandardMaterial) {
-            selMat.bumpTexture = tex;
-            tex.level = 1.0;
-            const baseTex = selMat instanceof PBRMaterial ? selMat.albedoTexture : selMat.diffuseTexture;
-            if (baseTex instanceof Texture) {
-              tex.uOffset = baseTex.uOffset;
-              tex.vOffset = baseTex.vOffset;
-              tex.uScale = baseTex.uScale;
-              tex.vScale = baseTex.vScale;
-              tex.wAng = baseTex.wAng;
-              tex.wrapU = baseTex.wrapU;
-              tex.wrapV = baseTex.wrapV;
-            }
-            fileAppliedCount++;
-          }
-        } else if (selMat instanceof PBRMaterial) {
-          selMat.albedoTexture = tex;
-          selMat.useAlphaFromAlbedoTexture = false;
-          selMat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-          if (selMat.bumpTexture instanceof Texture) {
-            selMat.bumpTexture.uOffset = tex.uOffset;
-            selMat.bumpTexture.vOffset = tex.vOffset;
-            selMat.bumpTexture.uScale = tex.uScale;
-            selMat.bumpTexture.vScale = tex.vScale;
-            selMat.bumpTexture.wAng = tex.wAng;
-            selMat.bumpTexture.wrapU = tex.wrapU;
-            selMat.bumpTexture.wrapV = tex.wrapV;
-          }
-          fileAppliedCount++;
-        } else if (selMat instanceof StandardMaterial) {
-          selMat.diffuseTexture = tex;
-          selMat.useAlphaFromDiffuseTexture = false;
-          if (selMat.bumpTexture instanceof Texture) {
-            selMat.bumpTexture.uOffset = tex.uOffset;
-            selMat.bumpTexture.vOffset = tex.vOffset;
-            selMat.bumpTexture.uScale = tex.uScale;
-            selMat.bumpTexture.vScale = tex.vScale;
-            selMat.bumpTexture.wAng = tex.wAng;
-            selMat.bumpTexture.wrapU = tex.wrapU;
-            selMat.bumpTexture.wrapV = tex.wrapV;
-          }
-          fileAppliedCount++;
-        }
-      }
-
-      // 3. If still not applied and only 1 image was dropped, apply to all imported meshes
-      if (fileAppliedCount === 0 && imageFiles.length === 1) {
-        for (const mesh of this.importedMeshes) {
-          const mat = mesh.material;
-          if (!mat || mat.name === 'gridMat' || mat.name.startsWith('editor_')) continue;
-          if (isBumpMap) {
-            if (mat instanceof PBRMaterial || mat instanceof StandardMaterial) {
-              mat.bumpTexture = tex;
-              tex.level = 1.0;
-              fileAppliedCount++;
-            }
-          } else if (mat instanceof PBRMaterial) {
-            mat.albedoTexture = tex;
-            mat.useAlphaFromAlbedoTexture = false;
-            mat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-            fileAppliedCount++;
-          } else if (mat instanceof StandardMaterial) {
-            mat.diffuseTexture = tex;
-            mat.useAlphaFromDiffuseTexture = false;
-            fileAppliedCount++;
-          }
-        }
-      }
-
-      totalApplied += fileAppliedCount;
-    }
-
-    if (totalApplied > 0) {
-      const afterMatSlots = captureMatSlots();
-      const changed: Array<{ before: MatSlotSnap; after: MatSlotSnap }> = [];
-      for (const [mat, after] of afterMatSlots.entries()) {
-        const before = beforeMatSlots.get(mat);
-        if (
-          before &&
-          (before.albedoOrDiffuse !== after.albedoOrDiffuse ||
-            before.bump !== after.bump ||
-            before.useAlpha !== after.useAlpha ||
-            before.transparencyMode !== after.transparencyMode)
-        ) {
-          changed.push({ before, after });
-        }
-      }
-      if (changed.length > 0) {
-        const applySlotSnap = (snap: MatSlotSnap) => {
-          if (snap.mat instanceof PBRMaterial) {
-            snap.mat.albedoTexture = snap.albedoOrDiffuse;
-            snap.mat.bumpTexture = snap.bump;
-            snap.mat.useAlphaFromAlbedoTexture = snap.useAlpha;
-            snap.mat.transparencyMode = snap.transparencyMode;
-          } else {
-            snap.mat.diffuseTexture = snap.albedoOrDiffuse;
-            snap.mat.bumpTexture = snap.bump;
-            snap.mat.useAlphaFromDiffuseTexture = snap.useAlpha;
-            (snap.mat as any).transparencyMode = snap.transparencyMode;
-          }
-        };
-        this.recordAction({
-          name: `Apply Dropped Texture (${imageFiles.length} file${imageFiles.length === 1 ? '' : 's'})`,
-          undo: () => {
-            for (const c of changed) applySlotSnap(c.before);
-            this.events.onTexturesChanged?.();
-          },
-          redo: () => {
-            for (const c of changed) applySlotSnap(c.after);
-            this.events.onTexturesChanged?.();
-          },
-        });
-      }
-    }
-
-    this.events.onTexturesChanged?.();
-
-    if (totalApplied > 0) {
-      this.events.onSceneModified?.();
-      this.events.onToast?.(`Texture applied to ${totalApplied} material(s)!`, 'success');
-    } else {
-      this.events.onToast?.(`Texture cached in memory (${imageFiles.length} file(s)).`, 'info');
-    }
+    return this.materialService.applyDroppedTextures(files);
   }
 
-  /* =========================================================================
-     12. TEXTURE OPTIMIZATION (WEBP)
-     ========================================================================= */
-  private isSupportedImageUrl(url: string): boolean {
-    const lowerUrl = url.toLowerCase();
-    return (
-      lowerUrl.startsWith('data:image/') ||
-      lowerUrl.startsWith('blob:') ||
-      lowerUrl.startsWith('http://') ||
-      lowerUrl.startsWith('https://') ||
-      lowerUrl.startsWith('./') ||
-      lowerUrl.startsWith('/')
-    );
-  }
-
-  /**
-   * Resolves any scene Texture (including GLB/glTF binary buffer textures whose URL is "data:file:...#imageN",
-   * RawTexture/DynamicTexture canvases, or standard image URLs) into a directly displayable image URL.
-   */
   public resolveTextureImageUrl(tex: Texture): string {
-    const rawUrl = tex.url || '';
-    if (rawUrl && this.isSupportedImageUrl(rawUrl)) {
-      return rawUrl;
-    }
-
-    const cached = (tex as any).__resolvedDataUrl;
-    if (typeof cached === 'string' && this.isSupportedImageUrl(cached)) {
-      return cached;
-    }
-
-    const internal = tex.getInternalTexture?.();
-    const candidateBuffer = (tex as any)._buffer ?? (internal as any)?._buffer;
-
-    if (typeof candidateBuffer === 'string' && this.isSupportedImageUrl(candidateBuffer)) {
-      (tex as any).__resolvedDataUrl = candidateBuffer;
-      return candidateBuffer;
-    }
-
-    if (candidateBuffer && (candidateBuffer instanceof ArrayBuffer || ArrayBuffer.isView(candidateBuffer))) {
-      try {
-        const bytes =
-          candidateBuffer instanceof ArrayBuffer
-            ? new Uint8Array(candidateBuffer)
-            : new Uint8Array(candidateBuffer.buffer, candidateBuffer.byteOffset, candidateBuffer.byteLength);
-        if (bytes.length > 0) {
-          let mimeType = (tex as any).mimeType || '';
-          if (!mimeType || !mimeType.startsWith('image/')) {
-            if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
-              mimeType = 'image/png';
-            } else if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-              mimeType = 'image/jpeg';
-            } else if (bytes.length >= 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) {
-              mimeType = 'image/webp';
-            } else {
-              mimeType = 'image/png';
-            }
-          }
-
-          let binary = '';
-          const chunkSize = 0x8000;
-          for (let i = 0; i < bytes.length; i += chunkSize) {
-            const sub = bytes.subarray(i, Math.min(bytes.length, i + chunkSize));
-            binary += String.fromCharCode.apply(null, Array.from(sub));
-          }
-          const nodeBuffer = (
-            globalThis as unknown as { Buffer?: { from(data: Uint8Array): { toString(enc: string): string } } }
-          ).Buffer;
-          const b64 =
-            typeof btoa === 'function'
-              ? btoa(binary)
-              : nodeBuffer
-                ? nodeBuffer.from(bytes).toString('base64')
-                : '';
-          if (b64) {
-            const dataUrl = `data:${mimeType};base64,${b64}`;
-            (tex as any).__resolvedDataUrl = dataUrl;
-            return dataUrl;
-          }
-        }
-      } catch {
-        // Ignore binary encoding failures and fall through
-      }
-    }
-
-    if (
-      typeof HTMLImageElement !== 'undefined' &&
-      candidateBuffer instanceof HTMLImageElement &&
-      candidateBuffer.src &&
-      this.isSupportedImageUrl(candidateBuffer.src)
-    ) {
-      (tex as any).__resolvedDataUrl = candidateBuffer.src;
-      return candidateBuffer.src;
-    }
-
-    if (typeof (tex as any).getContext === 'function') {
-      try {
-        const ctx = (tex as any).getContext();
-        const canvas = ctx?.canvas as HTMLCanvasElement | undefined;
-        if (canvas && typeof canvas.toDataURL === 'function') {
-          const dataUrl = canvas.toDataURL('image/png');
-          if (this.isSupportedImageUrl(dataUrl)) {
-            (tex as any).__resolvedDataUrl = dataUrl;
-            return dataUrl;
-          }
-        }
-      } catch {
-        // Ignore
-      }
-    }
-
-    return '';
+    return this.materialService.resolveTextureImageUrl(tex);
   }
 
   public scanSceneTextures(): Texture[] {
-    const texList: Texture[] = [];
-    const internalKeywords = [
-      'rtt',
-      'effectlayer',
-      'highlightlayer',
-      'postprocess',
-      'environment',
-      'mirror',
-      'shadowmap',
-      'probe',
-      'reflection',
-      'pass',
-      'depth',
-      'normal',
-      'editor_',
-      'gridmat',
-      'envbrdf',
-    ];
-
-    const surfaceAssignedTextures = new Set<Texture>();
-    for (const mat of this.scene.materials) {
-      const matName = (mat?.name || '').toLowerCase();
-      if (!mat || matName === 'gridmat' || matName.startsWith('editor_')) continue;
-      if (mat instanceof PBRMaterial) {
-        if (mat.albedoTexture instanceof Texture) surfaceAssignedTextures.add(mat.albedoTexture);
-        if (mat.emissiveTexture instanceof Texture) surfaceAssignedTextures.add(mat.emissiveTexture);
-      } else if (mat instanceof StandardMaterial) {
-        if (mat.diffuseTexture instanceof Texture) surfaceAssignedTextures.add(mat.diffuseTexture);
-        if (mat.emissiveTexture instanceof Texture) surfaceAssignedTextures.add(mat.emissiveTexture);
-      } else if (mat instanceof TerrainMaterial) {
-        if (mat.diffuseTexture1 instanceof Texture) surfaceAssignedTextures.add(mat.diffuseTexture1);
-        if (mat.diffuseTexture2 instanceof Texture) surfaceAssignedTextures.add(mat.diffuseTexture2);
-        if (mat.diffuseTexture3 instanceof Texture) surfaceAssignedTextures.add(mat.diffuseTexture3);
-      }
-    }
-
-    for (const t of this.scene.textures) {
-      if (!(t instanceof Texture)) continue;
-
-      const lowerName = (t.name || '').toLowerCase();
-      const isSurfaceMaterialTex = surfaceAssignedTextures.has(t);
-
-      // Filter out internal RenderTargetTextures, cubes, post-processes and Babylon system layers
-      if ((t as any).isRenderTarget || (t as any)._isRenderTarget || (t as any).isCube) continue;
-      if (lowerName === 'gridmat' || lowerName.startsWith('editor_')) continue;
-      if (!isSurfaceMaterialTex && internalKeywords.some((kw) => lowerName.includes(kw))) continue;
-
-      // Real user / material textures must have a valid URL, buffer, or internal GPU buffer
-      const hasBuffer = Boolean((t as any)._buffer || t.getInternalTexture?.()?._buffer);
-      if (!t.url && !hasBuffer) continue;
-
-      // Filter out non-image data URLs like data:application/ or data:Environment or raw .env/.dds
-      if (t.url) {
-        const lowerUrl = t.url.toLowerCase();
-        if (
-          lowerUrl.startsWith('data:application/') ||
-          lowerUrl.startsWith('data:text/') ||
-          lowerUrl.startsWith('data:environment') ||
-          lowerUrl.includes('environment') ||
-          lowerUrl.endsWith('.env') ||
-          lowerUrl.endsWith('.dds')
-        ) {
-          continue;
-        }
-      }
-
-      // Filter out 1x1 dummy colormaps without materials
-      const size = t.getSize();
-      if (!isSurfaceMaterialTex && size.width <= 1 && size.height <= 1 && lowerName.includes('color')) {
-        continue;
-      }
-
-      texList.push(t);
-    }
-    return texList;
+    return this.materialService.scanSceneTextures();
   }
 
-  /**
-   * Scans and returns detailed metadata for all distinct textures currently embedded in the scene/materials.
-   * Duplicate texture instances with identical URLs or matching names/dimensions are automatically consolidated.
-   */
   public getEmbeddedTexturesInfo(): EmbeddedTextureInfo[] {
-    const textures = this.scanSceneTextures();
-    const atlases = this.textureAtlasManager.getAtlases();
-    const result: EmbeddedTextureInfo[] = [];
-
-    // Always include registered atlases
-    for (const atlas of atlases) {
-      if (!atlas.dataUrl) continue;
-      result.push({
-        id: atlas.id,
-        name: atlas.name,
-        width: atlas.width,
-        height: atlas.height,
-        url: atlas.dataUrl,
-        isAtlas: true,
-        atlasId: atlas.id,
-        columns: atlas.columns,
-        rows: atlas.rows,
-        framesCount: atlas.frames.length,
-        materialsCount: 0,
-        materialNames: [],
-      });
-    }
-
-    for (const tex of textures) {
-      // Don't re-add atlas textures already in result
-      if (atlases.some((a) => a.texture === tex || a.id === tex.name || (a.dataUrl && a.dataUrl === tex.url))) {
-        continue;
-      }
-
-      const size = tex.getSize();
-      const url = this.resolveTextureImageUrl(tex);
-      if (!url) continue;
-
-      const matNames: string[] = [];
-      for (const m of this.scene.materials) {
-        if (m instanceof PBRMaterial) {
-          if (
-            m.albedoTexture === tex ||
-            m.bumpTexture === tex ||
-            m.metallicTexture === tex ||
-            m.emissiveTexture === tex
-          ) {
-            matNames.push(m.name);
-          }
-        } else if (m instanceof StandardMaterial) {
-          if (
-            m.diffuseTexture === tex ||
-            m.bumpTexture === tex ||
-            m.specularTexture === tex ||
-            m.emissiveTexture === tex
-          ) {
-            matNames.push(m.name);
-          }
-        } else if (m instanceof TerrainMaterial) {
-          if (
-            m.diffuseTexture1 === tex ||
-            m.diffuseTexture2 === tex ||
-            m.diffuseTexture3 === tex ||
-            m.mixTexture === tex
-          ) {
-            matNames.push(m.name);
-          }
-        }
-      }
-
-      // Check if this texture is already represented in result (deduplicate distinct textures)
-      const existing = result.find((item) => {
-        // Direct match on URL / image source (data URL, blob, path)
-        if (item.url && item.url === url) {
-          return true;
-        }
-        // Match on identical non-generic name with identical dimensions
-        if (
-          item.name &&
-          tex.name &&
-          item.name === tex.name &&
-          item.name !== 'embedded_texture' &&
-          !item.name.startsWith('data:') &&
-          size.width > 0 &&
-          item.width === size.width &&
-          item.height === size.height
-        ) {
-          return true;
-        }
-        return false;
-      });
-
-      if (existing) {
-        // Merge material associations without duplicates
-        for (const mName of matNames) {
-          if (!existing.materialNames.includes(mName)) {
-            existing.materialNames.push(mName);
-          }
-        }
-        existing.materialsCount = existing.materialNames.length;
-
-        // Upgrade name if current is generic and this instance has a descriptive name
-        if (
-          (!existing.name || existing.name === 'embedded_texture' || existing.name.startsWith('data:')) &&
-          tex.name &&
-          tex.name !== 'embedded_texture' &&
-          !tex.name.startsWith('data:')
-        ) {
-          existing.name = tex.name;
-        }
-
-        // Update dimensions if previously not loaded
-        if ((!existing.width || existing.width <= 0) && size.width > 0) {
-          existing.width = size.width;
-          existing.height = size.height;
-        }
-        continue;
-      }
-
-      result.push({
-        id: tex.uniqueId ? String(tex.uniqueId) : tex.name,
-        name: tex.name || 'embedded_texture',
-        width: size.width || 0,
-        height: size.height || 0,
-        url,
-        isAtlas: false,
-        materialsCount: matNames.length,
-        materialNames: matNames,
-      });
-    }
-
-    return result;
+    return this.materialService.getEmbeddedTexturesInfo();
   }
 
-  private detachTextureFromSceneMaterials(tex: Texture, atlasId?: string): number {
-    let detachedCount = 0;
-    const clearSlots = (mat: Material | null | undefined) => {
-      if (!mat) return;
-      if (mat instanceof PBRMaterial) {
-        if (mat.albedoTexture === tex) {
-          mat.albedoTexture = null;
-          mat.useAlphaFromAlbedoTexture = false;
-          mat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-          detachedCount++;
-        }
-        if (mat.bumpTexture === tex) {
-          mat.bumpTexture = null;
-          detachedCount++;
-        }
-        if (mat.metallicTexture === tex) {
-          mat.metallicTexture = null;
-          detachedCount++;
-        }
-        if (mat.emissiveTexture === tex) {
-          mat.emissiveTexture = null;
-          detachedCount++;
-        }
-        if (mat.ambientTexture === tex) {
-          mat.ambientTexture = null;
-          detachedCount++;
-        }
-        if (mat.opacityTexture === tex) {
-          mat.opacityTexture = null;
-          detachedCount++;
-        }
-        if (mat.reflectionTexture === tex) {
-          mat.reflectionTexture = null;
-          detachedCount++;
-        }
-      } else if (mat instanceof StandardMaterial) {
-        if (mat.diffuseTexture === tex) {
-          mat.diffuseTexture = null;
-          mat.useAlphaFromDiffuseTexture = false;
-          detachedCount++;
-        }
-        if (mat.bumpTexture === tex) {
-          mat.bumpTexture = null;
-          detachedCount++;
-        }
-        if (mat.specularTexture === tex) {
-          mat.specularTexture = null;
-          detachedCount++;
-        }
-        if (mat.emissiveTexture === tex) {
-          mat.emissiveTexture = null;
-          detachedCount++;
-        }
-        if (mat.ambientTexture === tex) {
-          mat.ambientTexture = null;
-          detachedCount++;
-        }
-        if (mat.opacityTexture === tex) {
-          mat.opacityTexture = null;
-          detachedCount++;
-        }
-        if (mat.reflectionTexture === tex) {
-          mat.reflectionTexture = null;
-          detachedCount++;
-        }
-      } else if (mat instanceof TerrainMaterial) {
-        if (mat.diffuseTexture1 === tex) {
-          mat.diffuseTexture1 = null;
-          detachedCount++;
-        }
-        if (mat.diffuseTexture2 === tex) {
-          mat.diffuseTexture2 = null;
-          detachedCount++;
-        }
-        if (mat.diffuseTexture3 === tex) {
-          mat.diffuseTexture3 = null;
-          detachedCount++;
-        }
-        if (mat.mixTexture === tex) {
-          mat.mixTexture = null;
-          detachedCount++;
-        }
-      }
-      if (atlasId && mat.metadata?.atlasId === atlasId) {
-        delete mat.metadata.atlasId;
-      }
-    };
-
-    for (const mat of this.scene.materials) {
-      if (mat instanceof MultiMaterial) {
-        for (const sub of mat.subMaterials || []) {
-          clearSlots(sub);
-        }
-      } else {
-        clearSlots(mat);
-      }
-    }
-    return detachedCount;
+  public async downloadEmbeddedTexture(texOrIdentifier: Pick<EmbeddedTextureInfo, 'name' | 'url' | 'isAtlas' | 'atlasId'> | string): Promise<boolean> {
+    return this.materialService.downloadEmbeddedTexture(texOrIdentifier);
   }
 
-  private buildTextureDownloadFilename(rawName: string, url: string): string {
-    const cleanBase = (rawName || 'texture').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'texture';
-    let mimeExt = '';
-    const mimeMatch = url.match(/^data:image\/([a-zA-Z0-9+.-]+);/i);
-    if (mimeMatch) {
-      const subtype = mimeMatch[1].toLowerCase();
-      if (subtype === 'jpeg') mimeExt = 'jpg';
-      else if (subtype === 'svg+xml') mimeExt = 'svg';
-      else mimeExt = subtype;
-    }
-
-    const extMatch = cleanBase.match(/\.([a-zA-Z0-9]+)$/);
-    if (extMatch) {
-      const existingExt = extMatch[1].toLowerCase();
-      if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg'].includes(existingExt)) {
-        if (mimeExt && mimeExt !== existingExt && !(mimeExt === 'jpg' && existingExt === 'jpeg')) {
-          return cleanBase.replace(/\.[^.]+$/, `.${mimeExt}`);
-        }
-        return cleanBase;
-      }
-    }
-    return `${cleanBase}.${mimeExt || 'png'}`;
-  }
-
-  /**
-   * Triggers a browser download of an embedded texture or texture atlas image.
-   */
-  public async downloadEmbeddedTexture(
-    texOrIdentifier: Pick<EmbeddedTextureInfo, 'name' | 'url' | 'isAtlas' | 'atlasId'> | string
-  ): Promise<boolean> {
-    if (typeof document === 'undefined') return false;
-
-    let name = 'texture';
-    let url = '';
-
-    if (typeof texOrIdentifier === 'string') {
-      const match = this.getEmbeddedTexturesInfo().find(
-        (t) => t.id === texOrIdentifier || t.url === texOrIdentifier || t.name === texOrIdentifier
-      );
-      if (match) {
-        name = match.name;
-        url = match.url;
-      } else {
-        url = texOrIdentifier;
-      }
-    } else {
-      name = texOrIdentifier.name || 'texture';
-      url = texOrIdentifier.url || '';
-      if (!url && texOrIdentifier.isAtlas && texOrIdentifier.atlasId) {
-        const atlas = this.textureAtlasManager.getAtlas(texOrIdentifier.atlasId);
-        if (atlas) {
-          url = atlas.dataUrl || this.resolveTextureImageUrl(atlas.texture);
-          name = atlas.name || name;
-        }
-      }
-    }
-
-    if (!url) {
-      this.events.onToast?.('Texture image data is unavailable for download.', 'warning');
-      return false;
-    }
-
-    const filename = this.buildTextureDownloadFilename(name, url);
-    let downloadHref = url;
-    let tempObjectUrl: string | null = null;
-
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      try {
-        const resp = await fetch(url);
-        if (resp.ok) {
-          const blob = await resp.blob();
-          tempObjectUrl = URL.createObjectURL(blob);
-          downloadHref = tempObjectUrl;
-        }
-      } catch {
-        // Fall back to direct URL download if fetch is blocked by CORS
-      }
-    }
-
-    const a = document.createElement('a');
-    a.href = downloadHref;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-
-    if (tempObjectUrl) {
-      setTimeout(() => URL.revokeObjectURL(tempObjectUrl!), 1000);
-    }
-
-    this.events.onToast?.(`Downloaded texture "${filename}".`, 'success');
-    return true;
-  }
-
-  /**
-   * Deletes an embedded texture or texture atlas from the scene, detaching it from any materials that reference it.
-   */
-  public deleteEmbeddedTexture(
-    identifier:
+  public deleteEmbeddedTexture(identifier:
       | Pick<EmbeddedTextureInfo, 'id' | 'name' | 'url' | 'width' | 'height' | 'isAtlas' | 'atlasId'>
-      | string
-  ): boolean {
-    const info =
-      typeof identifier === 'string'
-        ? this.getEmbeddedTexturesInfo().find(
-            (t) => t.id === identifier || t.url === identifier || t.name === identifier || t.atlasId === identifier
-          ) || { id: identifier, url: identifier, name: identifier, width: 0, height: 0, isAtlas: false }
-        : identifier;
-
-    // 1. Handle Texture Atlas deletion
-    const atlasId = info.atlasId || (info.isAtlas ? info.id : undefined);
-    if (atlasId) {
-      const atlas = this.textureAtlasManager.getAtlas(atlasId);
-      if (atlas) {
-        this.detachTextureFromSceneMaterials(atlas.texture, atlas.id);
-        this.textureAtlasManager.removeAtlas(atlas.id);
-
-        if (this.voxelPainter.currentAtlasId === atlas.id) {
-          const remaining = this.textureAtlasManager.getAtlases()[0];
-          this.voxelPainter.useTextureAtlas(remaining ? remaining.id : null);
-        }
-
-        if (atlas.dataUrl && this.objectUrls.has(atlas.dataUrl)) {
-          URL.revokeObjectURL(atlas.dataUrl);
-          this.objectUrls.delete(atlas.dataUrl);
-        }
-
-        this.events.onTexturesChanged?.();
-        this.events.onSceneModified?.();
-        this.events.onToast?.(`Deleted texture atlas "${atlas.name}".`, 'info');
-        return true;
-      }
-    }
-
-    // 2. Handle standalone / material scene Texture deletion
-    const matchedTextures = this.scanSceneTextures().filter((t) => {
-      if (info.id && t.uniqueId && String(t.uniqueId) === info.id) return true;
-      const resolvedUrl = this.resolveTextureImageUrl(t);
-      if (info.url && (t.url === info.url || resolvedUrl === info.url)) return true;
-      if (
-        info.name &&
-        t.name === info.name &&
-        info.name !== 'embedded_texture' &&
-        !info.name.startsWith('data:')
-      ) {
-        if (typeof info.width === 'number' && info.width > 0 && typeof info.height === 'number' && info.height > 0) {
-          const s = t.getSize();
-          return s.width === info.width && s.height === info.height;
-        }
-        return !info.id && !info.url;
-      }
-      return false;
-    });
-
-    if (matchedTextures.length === 0) {
-      return false;
-    }
-
-    const displayName = info.name || matchedTextures[0].name || 'embedded_texture';
-
-    for (const tex of matchedTextures) {
-      this.detachTextureFromSceneMaterials(tex);
-      tex.dispose();
-    }
-
-    // Clean up matching custom palette items in Voxel Painter
-    const matchedSet = new Set<Texture>(matchedTextures);
-    for (const [key, item] of Array.from(this.voxelPainter.palette.entries())) {
-      if ((info.url && item.textureUrl === info.url) || (item.texture && matchedSet.has(item.texture))) {
-        this.voxelPainter.palette.delete(key);
-        if (this.voxelPainter.currentPaletteId === key) {
-          const firstKey = this.voxelPainter.palette.keys().next().value;
-          if (firstKey) this.voxelPainter.currentPaletteId = firstKey;
-        }
-      }
-    }
-
-    if (info.url && this.objectUrls.has(info.url)) {
-      URL.revokeObjectURL(info.url);
-      this.objectUrls.delete(info.url);
-    }
-
-    this.events.onTexturesChanged?.();
-    this.events.onSceneModified?.();
-    this.events.onToast?.(`Deleted embedded texture "${displayName}".`, 'info');
-    return true;
+      | string): boolean {
+    return this.materialService.deleteEmbeddedTexture(identifier);
   }
 
-  /**
-   * Adds an embedded texture to the scene from a data URL string.
-   */
   public addTextureFromDataUrl(name: string, dataUrl: string): Texture {
-    let existing = this.scene.textures.find(
-      (t): t is Texture => t instanceof Texture && !(t as any).isRenderTarget && t.url === dataUrl
-    );
-    if (existing) {
-      if (name && (!existing.name || existing.name === 'embedded_texture')) {
-        existing.name = name;
-      }
-      this.events.onTexturesChanged?.();
-      return existing;
-    }
-    const tex = new Texture(dataUrl, this.scene, false, false);
-    tex.name = name;
-    tex.hasAlpha = false;
-    this.events.onTexturesChanged?.();
-    this.events.onToast?.(`Embedded texture "${name}" added to scene.`, 'success');
-    return tex;
+    return this.materialService.addTextureFromDataUrl(name, dataUrl);
   }
 
-  /**
-   * Uploads an image file and embeds it into the active scene as a Texture.
-   */
   public async addTextureFromFile(file: File): Promise<Texture> {
-    if (/\.(json|tps|xml)$/i.test(file.name)) {
-      throw new Error(`"${file.name}" is an atlas descriptor file. Please load it via the Atlas import button.`);
-    }
-
-    return new Promise<Texture>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          const tex = this.addTextureFromDataUrl(file.name, reader.result);
-          resolve(tex);
-        } else {
-          reject(new Error('Failed to read texture file.'));
-        }
-      };
-      reader.onerror = (e) => reject(e);
-      reader.readAsDataURL(file);
-    });
+    return this.materialService.addTextureFromFile(file);
   }
 
-  /**
-   * Loads a TextureAtlas from an image file (and optional JSON descriptor) into the scene.
-   */
-  public async loadTextureAtlasFromFile(
-    imageFile: File,
-    columns: number = 4,
-    rows: number = 4,
-    jsonFile?: File
-  ): Promise<TextureAtlasDefinition> {
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = reject;
-      reader.readAsDataURL(imageFile);
-    });
-
-    let atlas: TextureAtlasDefinition;
-    if (jsonFile) {
-      const jsonText = await jsonFile.text();
-      atlas = await this.textureAtlasManager.createAtlasFromJson(imageFile.name, dataUrl, jsonText);
-    } else {
-      atlas = await this.textureAtlasManager.createGridAtlasFromImage(
-        imageFile.name,
-        dataUrl,
-        columns,
-        rows
-      );
-    }
-
-    // Automatically connect with Voxel Painter
-    this.voxelPainter.useTextureAtlas(atlas.id);
-    this.events.onToast?.(`Texture Atlas "${atlas.name}" (${atlas.frames.length} tiles) loaded into scene.`, 'success');
-    return atlas;
+  public async loadTextureAtlasFromFile(imageFile: File, columns: number = 4, rows: number = 4, jsonFile?: File): Promise<TextureAtlasDefinition> {
+    return this.materialService.loadTextureAtlasFromFile(imageFile, columns, rows, jsonFile);
   }
 
-  /**
-   * Smart unified loader for Texture Atlases from multi-file selection (image + JSON/TPS/XML).
-   */
   public async importAtlasFiles(files: FileList | File[]): Promise<TextureAtlasDefinition> {
-    const fileList = Array.from(files);
-    if (fileList.length === 0) {
-      throw new Error('No files provided');
-    }
-
-    const imageFile = fileList.find((f) => /\.(png|jpe?g|webp|bmp|gif)$/i.test(f.name));
-    const descFile = fileList.find((f) => /\.(json|tps|xml)$/i.test(f.name));
-
-    if (imageFile && descFile) {
-      return this.loadTextureAtlasFromFile(imageFile, 4, 4, descFile);
-    } else if (imageFile) {
-      return this.loadTextureAtlasFromFile(imageFile, 4, 4);
-    } else if (descFile) {
-      const descText = await descFile.text();
-      const parsed = this.textureAtlasManager.parseAtlasDescriptor(descText);
-      const expectedImgName = parsed.imagePath?.replace(/^.*[\\/]/, '');
-
-      // Check if image is already in scene
-      const existingTextures = this.scanSceneTextures();
-      const matchedTex = existingTextures.find((t) => {
-        const lower = (t.name || '').toLowerCase();
-        return expectedImgName && lower.includes(expectedImgName.toLowerCase());
-      });
-
-      if (matchedTex && matchedTex.url) {
-        const atlas = await this.textureAtlasManager.createAtlasFromJson(
-          descFile.name.replace(/\.[^/.]+$/, ''),
-          matchedTex.url,
-          descText
-        );
-        this.voxelPainter.useTextureAtlas(atlas.id);
-        this.events.onToast?.(
-          `Texture Atlas "${atlas.name}" (${atlas.frames.length} tiles) paired with scene texture!`,
-          'success'
-        );
-        return atlas;
-      }
-
-      throw new Error(
-        `Descriptor "${descFile.name}" requires an atlas image file${expectedImgName ? ` ("${expectedImgName}")` : ''}. Please select both the image and descriptor files together.`
-      );
-    }
-
-    throw new Error('No supported image or atlas descriptor file found.');
+    return this.materialService.importAtlasFiles(files);
   }
 
-  /**
-   * Applies an individual frame/tile from a texture atlas to the selected mesh material.
-   * Extracts the tile at native pixel resolution as a crisp standalone texture.
-   */
   public applyAtlasFrameToSelectedMaterial(atlasId: string, frameId: string): boolean {
-    const atlas = this.textureAtlasManager.getAtlas(atlasId);
-    if (!atlas) {
-      this.events.onToast?.('Atlas not found', 'error');
-      return false;
-    }
-    const frame = atlas.frames.find((f) => f.id === frameId || f.name === frameId);
-    if (!frame) {
-      this.events.onToast?.('Tile not found in atlas', 'error');
-      return false;
-    }
-
-    const tileDataUrl = this.textureAtlasManager.extractFrameDataUrl(atlasId, frame.id);
-    if (!tileDataUrl) {
-      this.events.onToast?.('Failed to extract tile image', 'error');
-      return false;
-    }
-
-    const tileName = `${atlas.name}_${frame.name}`;
-    const success = this.applyTextureToSelectedMaterial(tileDataUrl, tileName);
-    if (success) {
-      this.events.onToast?.(`Applied tile "${frame.name}" from atlas "${atlas.name}" to material!`, 'success');
-    }
-    return success;
+    return this.materialService.applyAtlasFrameToSelectedMaterial(atlasId, frameId);
   }
 
-  /**
-   * Sets an atlas frame as the active paint tile in Voxel Painter.
-   */
   public useAtlasFrameInVoxelPainter(atlasId: string, frameId: string): void {
-    this.voxelPainter.useTextureAtlas(atlasId);
-    const palId = `atlas_${atlasId}_${frameId}`;
-    if (this.voxelPainter.palette.has(palId)) {
-      this.voxelPainter.currentPaletteId = palId;
-    }
-    this.events.onToast?.(`Selected tile for Voxel Painter`, 'info');
+    this.materialService.useAtlasFrameInVoxelPainter(atlasId, frameId);
   }
 
-  /**
-   * Returns true if the texture is bound to a non-color PBR/material data slot
-   * (normal/bump, metallic/roughness/ORM, AO, specular, clearcoat, anisotropy, etc.)
-   * where lossy YUV 4:2:0 WebP compression would distort gloss, roughness, or normals.
-   */
   public isPBRDataTexture(texture: Texture): boolean {
-    for (const mat of this.scene.materials) {
-      if (mat instanceof PBRMaterial) {
-        if (
-          mat.bumpTexture === texture ||
-          mat.metallicTexture === texture ||
-          mat.microSurfaceTexture === texture ||
-          mat.reflectivityTexture === texture ||
-          mat.ambientTexture === texture ||
-          mat.metallicReflectanceTexture === texture ||
-          mat.reflectanceTexture === texture ||
-          mat.clearCoat?.bumpTexture === texture ||
-          mat.clearCoat?.texture === texture ||
-          mat.clearCoat?.textureRoughness === texture ||
-          mat.sheen?.textureRoughness === texture ||
-          mat.subSurface?.thicknessTexture === texture ||
-          mat.anisotropy?.texture === texture ||
-          mat.iridescence?.thicknessTexture === texture
-        ) {
-          return true;
-        }
-      } else if (mat instanceof StandardMaterial) {
-        if (
-          mat.bumpTexture === texture ||
-          mat.specularTexture === texture ||
-          mat.ambientTexture === texture
-        ) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Copies sampler, UV transform, color-space, and metadata properties from one Texture to another.
-   */
-  private copyTextureProperties(source: Texture, target: Texture): void {
-    target.name = source.name;
-    target.hasAlpha = !!source.hasAlpha;
-    target.getAlphaFromRGB = !!source.getAlphaFromRGB;
-    target.gammaSpace = Boolean(source.gammaSpace);
-    target.level = source.level;
-    target.uScale = source.uScale;
-    target.vScale = source.vScale;
-    target.uOffset = source.uOffset;
-    target.vOffset = source.vOffset;
-    target.uAng = source.uAng;
-    target.vAng = source.vAng;
-    target.wAng = source.wAng;
-    target.uRotationCenter = source.uRotationCenter;
-    target.vRotationCenter = source.vRotationCenter;
-    target.wRotationCenter = source.wRotationCenter;
-    target.wrapU = source.wrapU;
-    target.wrapV = source.wrapV;
-    target.wrapR = source.wrapR;
-    target.coordinatesIndex = source.coordinatesIndex;
-    target.coordinatesMode = source.coordinatesMode;
-    target.anisotropicFilteringLevel = source.anisotropicFilteringLevel;
+    return this.materialService.isPBRDataTexture(texture);
   }
 
   public async optimizeAllTexturesToWebP(quality: number = 0.85, maxResolution: number = 1024): Promise<number> {
-    const textures = this.scanSceneTextures();
-    if (textures.length === 0) {
-      this.events.onToast?.('No textures to optimize in model.', 'info');
-      return 0;
-    }
-
-    this.events.onStatusChanged?.('Optimizing textures to WebP...', true);
-    let optimizedCount = 0;
-    const replacements: Array<{ oldTex: Texture; newTex: Texture }> = [];
-
-    for (const tex of textures) {
-      try {
-        const optimizedTexture = await this.convertTextureToWebP(tex, quality, maxResolution, {
-          preserveDataPrecision: true,
-        });
-        if (optimizedTexture) {
-          this.replaceTextureInAllMaterials(tex, optimizedTexture);
-          replacements.push({ oldTex: tex, newTex: optimizedTexture });
-          optimizedCount++;
-        }
-      } catch (e) {
-        console.warn('Failed to optimize texture:', tex.name, e);
-      }
-    }
-
-    if (optimizedCount > 0) {
-      this.recordAction({
-        name: `Optimize ${optimizedCount} Texture(s) to WebP`,
-        undo: () => {
-          for (let i = replacements.length - 1; i >= 0; i--) {
-            this.replaceTextureInAllMaterials(replacements[i].newTex, replacements[i].oldTex);
-          }
-          this.events.onTexturesChanged?.();
-        },
-        redo: () => {
-          for (const r of replacements) {
-            this.replaceTextureInAllMaterials(r.oldTex, r.newTex);
-          }
-          this.events.onTexturesChanged?.();
-        },
-      });
-      this.events.onTexturesChanged?.();
-      this.events.onStatusChanged?.('Ready');
-      this.events.onToast?.(`${optimizedCount} textures successfully optimized to WebP!`, 'success');
-    } else {
-      this.events.onStatusChanged?.('Ready');
-      this.events.onToast?.('Textures are already optimal (PBR data maps preserved losslessly).', 'info');
-    }
-    return optimizedCount;
+    return this.materialService.optimizeAllTexturesToWebP(quality, maxResolution);
   }
 
-  public async convertTextureToWebP(
-    texture: Texture,
-    quality: number,
-    maxResolution: number,
-    options?: { preserveDataPrecision?: boolean }
-  ): Promise<Texture | null> {
-    const size = texture.getSize();
-    let width = size.width;
-    let height = size.height;
-    if (width === 0 || height === 0) return null;
-
-    const needsResize = maxResolution > 0 && (width > maxResolution || height > maxResolution);
-    const isDataMap = !!options?.preserveDataPrecision && this.isPBRDataTexture(texture);
-
-    // Avoid lossy YUV WebP re-encoding on linear PBR data maps (roughness/metallic/normal)
-    // unless downscaling is needed, in which case re-encode losslessly as PNG.
-    if (isDataMap && !needsResize) {
-      return null;
-    }
-
-    if (needsResize) {
-      const ratio = Math.min(maxResolution / width, maxResolution / height);
-      width = Math.max(1, Math.round(width * ratio));
-      height = Math.max(1, Math.round(height * ratio));
-    }
-
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-
-    const invertY = !!texture.invertY;
-    const noMipmap = texture.getInternalTexture()?.generateMipMaps === false;
-
-    const source = (texture as any)._texture?._source;
-    const isDrawableSource =
-      source &&
-      ((typeof HTMLImageElement !== 'undefined' && source instanceof HTMLImageElement) ||
-        (typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap) ||
-        (typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement));
-    if (isDrawableSource) {
-      ctx.drawImage(source, 0, 0, width, height);
-    } else {
-      const pixels = await texture.readPixels();
-      if (!pixels) return null;
-      const imgData = ctx.createImageData(size.width, size.height);
-      imgData.data.set(pixels as any);
-
-      const tempCanvas = document.createElement('canvas');
-      tempCanvas.width = size.width;
-      tempCanvas.height = size.height;
-      tempCanvas.getContext('2d')!.putImageData(imgData, 0, 0);
-
-      // readPixels() yields WebGL GPU rows bottom-to-top (row 0 = v=0).
-      // When invertY is true, flip vertically so WebGL upload with UNPACK_FLIP_Y restores exact orientation.
-      if (invertY) {
-        ctx.save();
-        ctx.translate(0, height);
-        ctx.scale(1, -1);
-        ctx.drawImage(tempCanvas, 0, 0, width, height);
-        ctx.restore();
-      } else {
-        ctx.drawImage(tempCanvas, 0, 0, width, height);
-      }
-    }
-
-    const mimeType = isDataMap ? 'image/png' : 'image/webp';
-    const dataUrl = isDataMap ? canvas.toDataURL(mimeType) : canvas.toDataURL(mimeType, quality);
-    const newTex = new Texture(dataUrl, this.scene, noMipmap, invertY, texture.samplingMode);
-    this.copyTextureProperties(texture, newTex);
-    return newTex;
+  public async convertTextureToWebP(texture: Texture, quality: number, maxResolution: number, options?: { preserveDataPrecision?: boolean }): Promise<Texture | null> {
+    return this.materialService.convertTextureToWebP(texture, quality, maxResolution, options);
   }
 
   public replaceTextureInAllMaterials(oldTex: Texture, newTex: Texture): void {
-    for (const mat of this.scene.materials) {
-      if (mat instanceof PBRMaterial) {
-        if (mat.albedoTexture === oldTex) mat.albedoTexture = newTex;
-        if (mat.bumpTexture === oldTex) mat.bumpTexture = newTex;
-        if (mat.metallicTexture === oldTex) mat.metallicTexture = newTex;
-        if (mat.microSurfaceTexture === oldTex) mat.microSurfaceTexture = newTex;
-        if (mat.reflectivityTexture === oldTex) mat.reflectivityTexture = newTex;
-        if (mat.ambientTexture === oldTex) mat.ambientTexture = newTex;
-        if (mat.opacityTexture === oldTex) mat.opacityTexture = newTex;
-        if (mat.emissiveTexture === oldTex) mat.emissiveTexture = newTex;
-        if (mat.lightmapTexture === oldTex) mat.lightmapTexture = newTex;
-        if (mat.metallicReflectanceTexture === oldTex) mat.metallicReflectanceTexture = newTex;
-        if (mat.reflectanceTexture === oldTex) mat.reflectanceTexture = newTex;
-        if (mat.clearCoat?.texture === oldTex) mat.clearCoat.texture = newTex;
-        if (mat.clearCoat?.bumpTexture === oldTex) mat.clearCoat.bumpTexture = newTex;
-        if (mat.clearCoat?.textureRoughness === oldTex) mat.clearCoat.textureRoughness = newTex;
-        if (mat.sheen?.texture === oldTex) mat.sheen.texture = newTex;
-        if (mat.sheen?.textureRoughness === oldTex) mat.sheen.textureRoughness = newTex;
-        if (mat.subSurface?.thicknessTexture === oldTex) mat.subSurface.thicknessTexture = newTex;
-        if (mat.anisotropy?.texture === oldTex) mat.anisotropy.texture = newTex;
-        if (mat.iridescence?.texture === oldTex) mat.iridescence.texture = newTex;
-        if (mat.iridescence?.thicknessTexture === oldTex) mat.iridescence.thicknessTexture = newTex;
-      } else if (mat instanceof StandardMaterial) {
-        if (mat.diffuseTexture === oldTex) mat.diffuseTexture = newTex;
-        if (mat.bumpTexture === oldTex) mat.bumpTexture = newTex;
-        if (mat.specularTexture === oldTex) mat.specularTexture = newTex;
-        if (mat.ambientTexture === oldTex) mat.ambientTexture = newTex;
-        if (mat.opacityTexture === oldTex) mat.opacityTexture = newTex;
-        if (mat.emissiveTexture === oldTex) mat.emissiveTexture = newTex;
-        if (mat.lightmapTexture === oldTex) mat.lightmapTexture = newTex;
-      } else if (mat instanceof TerrainMaterial) {
-        if (mat.diffuseTexture1 === oldTex) mat.diffuseTexture1 = newTex;
-        if (mat.diffuseTexture2 === oldTex) mat.diffuseTexture2 = newTex;
-        if (mat.diffuseTexture3 === oldTex) mat.diffuseTexture3 = newTex;
-        if (mat.bumpTexture1 === oldTex) mat.bumpTexture1 = newTex;
-        if (mat.bumpTexture2 === oldTex) mat.bumpTexture2 = newTex;
-        if (mat.bumpTexture3 === oldTex) mat.bumpTexture3 = newTex;
-      }
-    }
+    this.materialService.replaceTextureInAllMaterials(oldTex, newTex);
   }
 
-  /* =========================================================================
-     13. ANIMATIONS
-     ========================================================================= */
+  // --- Delegated to SceneIOService ---
   public loadAnimationsFromScene(): void {
-    this.animationGroups = this.scene.animationGroups.slice();
-    if (this.animationGroups.length > 0) {
-      this.activeAnimationGroup = this.animationGroups[0];
-      const names = this.animationGroups.map((ag) => ag.name || 'Animation');
-      this.events.onAnimationsLoaded?.(names, this.activeAnimationGroup);
-    } else {
-      this.activeAnimationGroup = null;
-      this.events.onAnimationsLoaded?.([], null);
-    }
+    this.sceneIOService.loadAnimationsFromScene();
   }
 
   public selectAnimationGroup(nameOrIndex: string | number): AnimationGroup | null {
-    for (const ag of this.animationGroups) {
-      ag.stop();
-    }
-    let found: AnimationGroup | undefined;
-    if (typeof nameOrIndex === 'number') {
-      found = this.animationGroups[nameOrIndex];
-    } else {
-      found = this.animationGroups.find((ag) => ag.name === nameOrIndex);
-    }
-    if (found) {
-      this.activeAnimationGroup = found;
-      this.animFrameCurrent = Math.floor(found.from || 0);
-      return found;
-    }
-    return null;
+    return this.sceneIOService.selectAnimationGroup(nameOrIndex);
   }
 
   public playAnimation(loop?: boolean, speed?: number): void {
-    if (!this.activeAnimationGroup) return;
-    // Ensure no other AnimationGroup is running concurrently and fighting the same skeleton
-    for (const ag of this.scene.animationGroups) {
-      if (ag !== this.activeAnimationGroup && ag.isPlaying) {
-        ag.stop();
-      }
-    }
-    if (speed !== undefined) {
-      this.activeAnimationGroup.speedRatio = speed;
-    }
-    const shouldLoop = loop !== undefined ? loop : (this.activeAnimationGroup.loopAnimation ?? true);
-    if (!this.activeAnimationGroup.isPlaying || this.activeAnimationGroup.loopAnimation !== shouldLoop) {
-      this.activeAnimationGroup.play(shouldLoop);
-    }
-    this.isAnimPlaying = true;
-    this.events.onToast?.(`Animation "${this.activeAnimationGroup.name}" playing`, 'info');
+    this.sceneIOService.playAnimation(loop, speed);
   }
 
   public pauseAnimation(): void {
-    if (this.activeAnimationGroup) {
-      this.activeAnimationGroup.pause();
-      this.isAnimPlaying = false;
-    }
+    this.sceneIOService.pauseAnimation();
   }
 
   public stopAnimation(): void {
-    if (this.activeAnimationGroup) {
-      this.activeAnimationGroup.reset();
-      this.activeAnimationGroup.stop();
-      this.isAnimPlaying = false;
-      this.animFrameCurrent = Math.floor(this.activeAnimationGroup.from || 0);
-      this.events.onAnimProgress?.(this.animFrameCurrent);
-    }
+    this.sceneIOService.stopAnimation();
   }
 
   public setAnimationLoop(loop: boolean): void {
-    if (this.activeAnimationGroup) {
-      this.activeAnimationGroup.loopAnimation = loop;
-    }
+    this.sceneIOService.setAnimationLoop(loop);
   }
 
   public setAnimationSpeed(speed: number): void {
-    if (this.activeAnimationGroup) {
-      this.activeAnimationGroup.speedRatio = speed;
-    }
+    this.sceneIOService.setAnimationSpeed(speed);
   }
 
   public setAnimFrame(frame: number): void {
-    if (this.activeAnimationGroup) {
-      this.activeAnimationGroup.goToFrame(frame);
-      this.animFrameCurrent = frame;
-    }
+    this.sceneIOService.setAnimFrame(frame);
   }
 
   public getCurrentAnimFrame(): number {
-    if (!this.activeAnimationGroup) return 0;
-    const animatables = (this.activeAnimationGroup as any)._animatables || (this.activeAnimationGroup as any).animatables;
-    if (animatables && animatables.length > 0 && animatables[0].masterFrame !== undefined) {
-      return Math.floor(animatables[0].masterFrame);
-    }
-    const animators = this.activeAnimationGroup.targetedAnimations;
-    if (animators && animators.length > 0) {
-      const runtime = animators[0].animation.runtimeAnimations;
-      if (runtime && runtime.length > 0 && runtime[0].currentFrame !== undefined) {
-        return Math.floor(runtime[0].currentFrame);
-      }
-    }
-    return this.animFrameCurrent;
+    return this.sceneIOService.getCurrentAnimFrame();
   }
 
   private updateLiveAnimationProgress(): void {
-    if (this.isAnimPlaying && this.activeAnimationGroup && this.activeAnimationGroup.isPlaying) {
-      const frame = this.getCurrentAnimFrame();
-      if (frame !== this.animFrameCurrent) {
-        this.animFrameCurrent = frame;
-        this.events.onAnimProgress?.(frame);
-      }
-    }
+    this.sceneIOService.updateLiveAnimationProgress();
   }
 
-  /* =========================================================================
-     14. EXPORTING
-     ========================================================================= */
   public isNodeSelectedForExport(node: any, selectedNodes: any[]): boolean {
-    if (!node) return false;
-    const selectedSet = new Set(selectedNodes);
-    if (selectedSet.has(node)) return true;
-
-    const selectedSkeletons = new Set<Skeleton>();
-    const selectedSkeletonIds = new Set<string>();
-
-    for (const sel of selectedNodes) {
-      if (sel instanceof AbstractMesh && (sel as Mesh).skeleton) {
-        selectedSkeletons.add((sel as Mesh).skeleton!);
-        if ((sel as Mesh).skeleton!.id) {
-          selectedSkeletonIds.add((sel as Mesh).skeleton!.id);
-        }
-      } else if (sel?.metadata?.isBoneNode && sel.metadata?.skeletonId) {
-        selectedSkeletonIds.add(sel.metadata.skeletonId);
-      }
-    }
-
-    for (const skel of this.scene.skeletons) {
-      if (selectedSkeletons.has(skel) || selectedSkeletonIds.has(skel.id)) {
-        selectedSkeletons.add(skel);
-        if (skel.id) selectedSkeletonIds.add(skel.id);
-        continue;
-      }
-      for (const bone of skel.bones) {
-        const linked = bone.getTransformNode();
-        if (linked && selectedSet.has(linked)) {
-          selectedSkeletons.add(skel);
-          if (skel.id) selectedSkeletonIds.add(skel.id);
-          break;
-        }
-      }
-    }
-
-    // Include skinned meshes whose skeleton has a selected bone transform node
-    if (
-      node instanceof AbstractMesh &&
-      (node as Mesh).skeleton &&
-      (selectedSkeletons.has((node as Mesh).skeleton!) ||
-        selectedSkeletonIds.has((node as Mesh).skeleton!.id))
-    ) {
-      return true;
-    }
-
-    // Include linked bone transform nodes of any selected skinned mesh or selected bone
-    for (const skel of selectedSkeletons) {
-      for (const bone of skel.bones) {
-        if (bone.getTransformNode() === node) {
-          return true;
-        }
-      }
-    }
-    if (
-      node?.metadata?.isBoneNode &&
-      node.metadata?.skeletonId &&
-      selectedSkeletonIds.has(node.metadata.skeletonId)
-    ) {
-      return true;
-    }
-
-    // Check if any ancestor is in selectedSet (child of selected parent/group)
-    let parent = node.parent;
-    while (parent) {
-      if (selectedSet.has(parent)) return true;
-      parent = parent.parent;
-    }
-
-    // Check if any descendant is in selectedSet (parent/group of selected child)
-    const hasSelectedDescendant = (n: any): boolean => {
-      if (!n || !n.getChildren) return false;
-      for (const child of n.getChildren()) {
-        if (selectedSet.has(child) || hasSelectedDescendant(child)) return true;
-      }
-      return false;
-    };
-
-    return hasSelectedDescendant(node);
+    return this.sceneIOService.isNodeSelectedForExport(node, selectedNodes);
   }
 
   public shouldExportNode(node: any, selectedOnly: boolean = false): boolean {
-    if (!node) return false;
-    if (node.isDisposed && node.isDisposed()) return false;
-    if (this.isEditorHelper(node)) return false;
-    // Exclude editor camera/lights and any unnamed utility cameras/lights from model exports
-    if (node === this.camera || node === this.ambientLight || node === this.sunLight) return false;
-    if (node.isEnabled && !node.isEnabled(true)) return false;
-    if (node instanceof AbstractMesh && !this.importedMeshes.includes(node as Mesh)) return false;
-    if (selectedOnly && !this.isNodeSelectedForExport(node, this.selectedNodes)) return false;
-    return true;
-  }
-
-  /**
-   * Collects all referenced Texture instances from a set of materials (covering active
-   * and nested PBR/Standard/Terrain texture slots) and ensures every texture serializes
-   * with a clean non-data name and an embedded `data:image/...;base64,...` buffer so
-   * saved `.babylon` files are 100% self-contained and reload with all textures intact.
-   * Returns a restore callback that reverts all temporary property changes after export.
-   */
-  private async prepareTexturesForBabylonSerialization(materials: Iterable<Material>): Promise<() => void> {
-    const textures = new Set<Texture>();
-
-    const collectTex = (candidate: any) => {
-      if (!candidate || candidate.isCube || candidate.isRenderTarget || candidate.isVideo) return;
-      if (candidate instanceof Texture) {
-        textures.add(candidate);
-      }
-    };
-
-    for (const mat of materials) {
-      if (!mat) continue;
-      if (typeof mat.getActiveTextures === 'function') {
-        for (const t of mat.getActiveTextures()) {
-          collectTex(t);
-        }
-      }
-      if (mat instanceof PBRMaterial) {
-        collectTex(mat.albedoTexture);
-        collectTex(mat.bumpTexture);
-        collectTex(mat.metallicTexture);
-        collectTex(mat.microSurfaceTexture);
-        collectTex(mat.reflectivityTexture);
-        collectTex(mat.ambientTexture);
-        collectTex(mat.opacityTexture);
-        collectTex(mat.emissiveTexture);
-        collectTex(mat.lightmapTexture);
-        collectTex(mat.metallicReflectanceTexture);
-        collectTex(mat.reflectanceTexture);
-        collectTex(mat.clearCoat?.texture);
-        collectTex(mat.clearCoat?.bumpTexture);
-        collectTex(mat.clearCoat?.textureRoughness);
-        collectTex(mat.sheen?.texture);
-        collectTex(mat.sheen?.textureRoughness);
-        collectTex(mat.subSurface?.thicknessTexture);
-        collectTex(mat.anisotropy?.texture);
-        collectTex(mat.iridescence?.texture);
-        collectTex(mat.iridescence?.thicknessTexture);
-      } else if (mat instanceof StandardMaterial) {
-        collectTex(mat.diffuseTexture);
-        collectTex(mat.bumpTexture);
-        collectTex(mat.specularTexture);
-        collectTex(mat.ambientTexture);
-        collectTex(mat.opacityTexture);
-        collectTex(mat.emissiveTexture);
-        collectTex(mat.lightmapTexture);
-      } else if (mat instanceof TerrainMaterial) {
-        collectTex(mat.mixTexture);
-        collectTex(mat.diffuseTexture1);
-        collectTex(mat.diffuseTexture2);
-        collectTex(mat.diffuseTexture3);
-        collectTex(mat.bumpTexture1);
-        collectTex(mat.bumpTexture2);
-        collectTex(mat.bumpTexture3);
-      }
-    }
-
-    const bytesToBase64 = (bytes: Uint8Array): string => {
-      const nodeBuffer = (
-        globalThis as unknown as { Buffer?: { from(data: Uint8Array): { toString(enc: string): string } } }
-      ).Buffer;
-      if (nodeBuffer) {
-        return nodeBuffer.from(bytes).toString('base64');
-      }
-      let binary = '';
-      const chunkSize = 0x8000;
-      for (let i = 0; i < bytes.length; i += chunkSize) {
-        const sub = bytes.subarray(i, Math.min(bytes.length, i + chunkSize));
-        binary += String.fromCharCode.apply(null, Array.from(sub));
-      }
-      return typeof btoa === 'function' ? btoa(binary) : '';
-    };
-
-    const detectImageMime = (bytes: Uint8Array, fallback = 'image/png'): string => {
-      if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
-        return 'image/png';
-      }
-      if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-        return 'image/jpeg';
-      }
-      if (bytes.length >= 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) {
-        return 'image/webp';
-      }
-      return fallback;
-    };
-
-    const resolveDataUrl = async (tex: Texture): Promise<string> => {
-      const isBase64ImageDataUrl = (u: string): boolean =>
-        /^data:image\/[a-zA-Z0-9+.-]+;base64,/i.test(u);
-
-      if (typeof tex.url === 'string' && isBase64ImageDataUrl(tex.url)) {
-        return tex.url;
-      }
-
-      const resolved = this.resolveTextureImageUrl(tex);
-      if (resolved && isBase64ImageDataUrl(resolved)) {
-        return resolved;
-      }
-
-      const blobCandidate =
-        (typeof tex.url === 'string' && tex.url.startsWith('blob:') ? tex.url : '') ||
-        (resolved && resolved.startsWith('blob:') ? resolved : '');
-      if (blobCandidate && typeof fetch === 'function') {
-        try {
-          const resp = await fetch(blobCandidate);
-          if (resp.ok) {
-            const buf = await resp.arrayBuffer();
-            const bytes = new Uint8Array(buf);
-            if (bytes.length > 0) {
-              const headerMime = (resp.headers.get('content-type') || '').split(';')[0].trim();
-              const mimeType = headerMime.startsWith('image/') ? headerMime : detectImageMime(bytes);
-              const b64 = bytesToBase64(bytes);
-              if (b64) return `data:${mimeType};base64,${b64}`;
-            }
-          }
-        } catch {
-          // Fall through to canvas / pixel readback
-        }
-      }
-
-      if (typeof document !== 'undefined') {
-        const source = (tex as any)._texture?._source;
-        const isDrawableSource =
-          source &&
-          ((typeof HTMLImageElement !== 'undefined' && source instanceof HTMLImageElement && source.naturalWidth > 0) ||
-            (typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap && source.width > 0) ||
-            (typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement && source.width > 0));
-        if (isDrawableSource) {
-          try {
-            const w = (source as any).naturalWidth || (source as any).width;
-            const h = (source as any).naturalHeight || (source as any).height;
-            if (w > 0 && h > 0) {
-              const canvas = document.createElement('canvas');
-              canvas.width = w;
-              canvas.height = h;
-              const ctx = canvas.getContext('2d');
-              if (ctx) {
-                ctx.drawImage(source, 0, 0, w, h);
-                const dataUrl = canvas.toDataURL('image/png');
-                if (isBase64ImageDataUrl(dataUrl)) return dataUrl;
-              }
-            }
-          } catch {
-            // Fall through to GPU pixel readback
-          }
-        }
-
-        // GPU readback fallback (e.g. RawTexture or GLB textures whose CPU buffer was cleared)
-        try {
-          const size = tex.getSize();
-          if (size && size.width > 0 && size.height > 0 && typeof tex.readPixels === 'function') {
-            const pixels = await tex.readPixels();
-            const pixelCount = size.width * size.height * 4;
-            if (pixels && (pixels instanceof Float32Array ? pixels.length >= pixelCount : pixels.byteLength >= pixelCount)) {
-              let rgba: Uint8ClampedArray;
-              if (pixels instanceof Float32Array) {
-                rgba = new Uint8ClampedArray(pixelCount);
-                for (let i = 0; i < pixelCount; i++) {
-                  rgba[i] = Math.max(0, Math.min(255, Math.round(pixels[i] * 255)));
-                }
-              } else {
-                rgba = new Uint8ClampedArray(
-                  pixels.buffer,
-                  pixels.byteOffset,
-                  pixelCount
-                );
-              }
-              const srcCanvas = document.createElement('canvas');
-              srcCanvas.width = size.width;
-              srcCanvas.height = size.height;
-              const srcCtx = srcCanvas.getContext('2d');
-              if (srcCtx) {
-                srcCtx.putImageData(new ImageData(new Uint8ClampedArray(rgba), size.width, size.height), 0, 0);
-                if (tex.invertY) {
-                  const flipped = document.createElement('canvas');
-                  flipped.width = size.width;
-                  flipped.height = size.height;
-                  const fCtx = flipped.getContext('2d');
-                  if (fCtx) {
-                    fCtx.translate(0, size.height);
-                    fCtx.scale(1, -1);
-                    fCtx.drawImage(srcCanvas, 0, 0);
-                    const dataUrl = flipped.toDataURL('image/png');
-                    if (isBase64ImageDataUrl(dataUrl)) return dataUrl;
-                  }
-                }
-                const dataUrl = srcCanvas.toDataURL('image/png');
-                if (isBase64ImageDataUrl(dataUrl)) return dataUrl;
-              }
-            }
-          }
-        } catch {
-          // Ignore readback errors in headless/NullEngine environments
-        }
-      }
-
-      return '';
-    };
-
-    const restorations: Array<{ tex: Texture; name: string; url: Nullable<string>; buffer: any }> = [];
-    let texIdx = 0;
-
-    for (const tex of textures) {
-      texIdx++;
-      const origName = tex.name;
-      const origUrl = tex.url;
-      const origBuffer = (tex as any)._buffer;
-
-      const dataUrl = await resolveDataUrl(tex);
-      const mimeExtMatch = dataUrl.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,/i);
-      const ext = mimeExtMatch ? (mimeExtMatch[1].toLowerCase() === 'jpeg' ? 'jpg' : mimeExtMatch[1].toLowerCase()) : 'png';
-      const needsCleanName =
-        !origName ||
-        origName.startsWith('data:') ||
-        origName.startsWith('blob:');
-      const cleanName = needsCleanName ? `texture_${texIdx}.${ext}` : origName;
-
-      if (dataUrl) {
-        restorations.push({ tex, name: origName, url: origUrl, buffer: origBuffer });
-        tex.name = cleanName;
-        (tex as any)._buffer = dataUrl;
-        // Keep url clean (non-data, non-blob) so SceneSerializer embeds the payload once in `base64String`
-        // without duplicating megabytes or leaking unresolvable glTF `data:<uuid>#imageN` URLs.
-        tex.url = cleanName;
-      } else if (needsCleanName) {
-        restorations.push({ tex, name: origName, url: origUrl, buffer: origBuffer });
-        tex.name = cleanName;
-      }
-    }
-
-    return () => {
-      for (let i = restorations.length - 1; i >= 0; i--) {
-        const { tex, name, url, buffer } = restorations[i];
-        if (!tex) continue;
-        tex.name = name;
-        tex.url = url;
-        (tex as any)._buffer = buffer;
-      }
-    };
+    return this.sceneIOService.shouldExportNode(node, selectedOnly);
   }
 
   public async exportCurrentModel(options?: Partial<ExportOptions>): Promise<void> {
-    const selectedOnly = options?.selectedOnly ?? this.exportParams.selectedOnly ?? false;
-    const saveIntent = options?.saveIntent ?? 'export';
-    const defaultFilename = selectedOnly
-      ? this.getSuggestedExportFilename(true)
-      : this.exportParams.filename || this.sceneName;
-    const opts: ExportOptions = {
-      format: (options?.format || this.exportParams.format || 'glb') as ExportOptions['format'],
-      filename: this.sanitizeSceneName(options?.filename || defaultFilename),
-      selectedOnly,
-      saveIntent,
-      compression: options?.compression ?? this.exportParams.compression,
-      textureOptimization: options?.textureOptimization ?? this.exportParams.textureOptimization,
-    };
-
-    const format = opts.format.toLowerCase() as ExportOptions['format'];
-    const isSceneSave = saveIntent === 'save' || saveIntent === 'save-as';
-    this.events.onStatusChanged?.(
-      isSceneSave ? 'Saving scene...' : `Exporting as ${format.toUpperCase()}...`,
-      true
-    );
-
-    // Temporarily suspend the multi-selection proxy node so selected meshes are restored
-    // to their real parents & world transforms (prevents Babylon's inherited `doNotSerialize`
-    // from dropping every selected mesh and prevents proxy-offset transforms in exports).
-    const hadSelectionProxy = this.selectionProxyActive;
-    if (hadSelectionProxy) {
-      this.clearSelectionProxy();
-    }
-
-    // Fuse any unmerged decals into their target meshes prior to export
-    if (this.decalController && this.decalController.getUnmergedDecals().length > 0) {
-      this.decalController.mergeAllDecalsIntoMeshes();
-    }
-
-    // Restore materials & clean up temporary weight heatmap vertex colors and ensure bone nodes before export
-    this.weightPaintController?.prepareMeshesForExport();
-    await this.texturePaintController?.prepareMeshesForExport();
-    if (format === 'glb' || format === 'gltf') {
-      await this.heightmapController?.prepareMeshesForExport();
-    } else if (format === 'babylon') {
-      await this.heightmapController?.prepareTexturesForBabylonSerialization();
-    }
-
-    const shouldExport = (node: any) =>
-      this.shouldExportNode(node, opts.selectedOnly) &&
-      (format === 'babylon' || (!isGaussianSplatMesh(node) && !isGaussianSplatProxyMesh(node)));
-    const restoreWireframeFillModes =
-      format === 'glb' || format === 'gltf' ? normalizeWireframeFillModesForGltfExport(this.scene) : null;
-    const restoreViewportShading = this.suspendViewportShadingForExport();
-
-    // Non-destructive export-time geometry & texture optimization snapshots
-    const preExportSurfaceSnapshots: Array<{ mesh: Mesh; snapshot: MeshSurfaceSnapshot }> = [];
-    const preExportTextureReplacements: Array<{ oldTex: Texture; newTex: Texture }> = [];
-    let useDracoCompression = false;
-
-    const isMeshFormat = format === 'glb' || format === 'gltf' || format === 'obj' || format === 'stl';
-    const isGltfFormat = format === 'glb' || format === 'gltf';
-
-    try {
-      if (isMeshFormat && opts.compression && opts.compression.preset !== 'none') {
-        const targetMeshes = this.importedMeshes.filter((m) => !m.isDisposed() && shouldExport(m));
-        const comp = opts.compression;
-        const preset = opts.compression.preset;
-        const decimatePercent = Math.max(0, Math.min(80, comp.decimatePercent ?? (preset === 'decimate_50' ? 50 : 0)));
-        const simplifyRatio = (100 - decimatePercent) / 100;
-        const resolved = ModelCompressor.resolveOptions({
-          preset,
-          weldVertices: comp.weldVertices,
-          removeDegenerateFaces: comp.removeDegenerateFaces,
-          removeUnusedVertices: comp.removeUnusedVertices,
-          dracoCompression: comp.dracoCompression,
-          simplifyMesh: simplifyRatio < 1.0,
-          simplifyRatio,
-          exportFormat: format,
-        });
-
-        useDracoCompression = isGltfFormat && !!resolved.dracoCompression;
-
-        const needsGeometryPass =
-          targetMeshes.length > 0 &&
-          (resolved.weldVertices || resolved.removeDegenerateFaces || resolved.removeUnusedVertices || resolved.simplifyMesh);
-
-        if (needsGeometryPass) {
-          this.events.onStatusChanged?.('Optimizing geometry for export...', true);
-          for (const m of targetMeshes) {
-            preExportSurfaceSnapshots.push({
-              mesh: m,
-              snapshot: captureMeshSurfaceSnapshot(m),
-            });
-          }
-          await ModelCompressor.optimizeMeshes(targetMeshes, resolved);
-        }
-      }
-
-      if (isGltfFormat && opts.textureOptimization?.enabled) {
-        const textures = this.scanSceneTextures();
-        if (textures.length > 0) {
-          this.events.onStatusChanged?.('Optimizing textures to WebP for export...', true);
-          const quality = Math.max(0.1, Math.min(1, (opts.textureOptimization.quality ?? 80) / 100));
-          const maxResolution = opts.textureOptimization.maxResolution ?? 1024;
-          for (const tex of textures) {
-            try {
-              const optimizedTexture = await this.convertTextureToWebP(tex, quality, maxResolution, {
-                preserveDataPrecision: true,
-              });
-              if (optimizedTexture) {
-                this.replaceTextureInAllMaterials(tex, optimizedTexture);
-                preExportTextureReplacements.push({ oldTex: tex, newTex: optimizedTexture });
-              }
-            } catch (e) {
-              console.warn('Failed to optimize texture for export:', tex.name, e);
-            }
-          }
-        }
-      }
-
-      let exportedBlob: Blob | null = null;
-      let downloadFallback: (() => void) | null = null;
-
-      if (format === 'splat' || format === 'ply') {
-        const targetSplat = this.gaussianSplatController.getActiveSplatMesh();
-        if (!targetSplat) {
-          throw new Error('No Gaussian Splat mesh is active in the scene to export.');
-        }
-        exportedBlob = this.gaussianSplatController.exportSplatBlob(targetSplat, format, true);
-        downloadFallback = () => {
-          const url = URL.createObjectURL(exportedBlob!);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `${opts.filename}.${format}`;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 5000);
-        };
-      } else if (format === 'glb') {
-        const glb = await GLTF2Export.GLBAsync(this.scene, opts.filename, {
-          shouldExportNode: shouldExport,
-          ...(useDracoCompression ? { meshCompressionMethod: 'Draco' as const } : {}),
-        });
-        const fileMap = (glb as any)._glTFData?.files || (glb as any).files;
-        if (fileMap) {
-          for (const k in fileMap) {
-            if (k.endsWith('.glb')) {
-              exportedBlob = fileMap[k] as Blob;
-              break;
-            }
-          }
-        }
-        downloadFallback = () => glb.downloadFiles();
-      } else if (format === 'gltf') {
-        const gltf = await GLTF2Export.GLTFAsync(this.scene, opts.filename, {
-          shouldExportNode: shouldExport,
-          ...(useDracoCompression ? { meshCompressionMethod: 'Draco' as const } : {}),
-        });
-        const fileMap = (gltf as any)._glTFData?.files || (gltf as any).files;
-        if (fileMap) {
-          for (const k in fileMap) {
-            if (k.endsWith('.gltf')) {
-              const val = fileMap[k];
-              exportedBlob = val instanceof Blob ? val : new Blob([val], { type: 'model/gltf+json' });
-              break;
-            }
-          }
-        }
-        downloadFallback = () => gltf.downloadFiles();
-      } else if (format === 'obj') {
-        const meshes = this.importedMeshes.filter((m) => shouldExport(m));
-        const objText = OBJExport.OBJ(meshes as any, false, '', true);
-        exportedBlob = new Blob([objText], { type: 'text/plain' });
-        downloadFallback = () => {
-          const url = URL.createObjectURL(exportedBlob!);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `${opts.filename}.obj`;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 5000);
-        };
-      } else if (format === 'stl') {
-        const meshes = this.importedMeshes.filter((m) => shouldExport(m));
-        const stlData = STLExport.CreateSTL(meshes, false, opts.filename, true, true);
-        exportedBlob = new Blob([stlData as any], { type: 'application/sla' });
-        downloadFallback = () => {
-          STLExport.CreateSTL(meshes, true, opts.filename, true, true);
-        };
-      } else if (format === 'babylon') {
-        const projectData: MeshEditorProjectData = {
-          version: 1,
-          generator: 'MeshEditor',
-          timestamp: Date.now(),
-          tools: {
-            voxelPainter:
-              this.voxelPainter.blocks.size > 0
-                ? {
-                    voxelSize: this.voxelPainter.voxelSize,
-                    paletteId: this.voxelPainter.currentPaletteId,
-                    atlasId: this.voxelPainter.currentAtlasId,
-                    voxelData: this.voxelPainter.exportVoxelData(),
-                  }
-                : undefined,
-            pathExtrusion:
-              this.pathExtrusion && this.pathExtrusion.paths.length > 0
-                ? this.pathExtrusion.exportState()
-                : undefined,
-            pathWays:
-              this.pathExtrusion && this.pathExtrusion.paths.length > 0
-                ? this.pathExtrusion.exportState()
-                : undefined,
-            heightmap: this.heightmapController?.exportState(),
-            shaderStudio: this.shaderStudioStateProvider?.exportState(),
-            parametricGenerator: this.parametricGeneratorStateProvider?.exportState(),
-          },
-        };
-
-        this.scene.metadata = { ...(this.scene.metadata || {}), meshEditor: projectData };
-
-        const originalDoNotSerialize = new Map<any, boolean>();
-        const markDoNotSerialize = (target: any, value: boolean): void => {
-          if (!target) return;
-          if (!originalDoNotSerialize.has(target)) {
-            const ownFlag = Object.prototype.hasOwnProperty.call(target, '_doNotSerialize')
-              ? !!target._doNotSerialize
-              : !!target.doNotSerialize;
-            originalDoNotSerialize.set(target, ownFlag);
-          }
-          target.doNotSerialize = value;
-        };
-
-        // Determine exported meshes and collect only the materials, multiMaterials,
-        // skeletons, bone nodes, and ancestor containers actively referenced by them.
-        const exportedMeshes = new Set<AbstractMesh>();
-        const usedMaterials = new Set<Material>();
-        const usedMultiMaterials = new Set<MultiMaterial>();
-        const usedSkeletons = new Set<Skeleton>();
-        const usedSkeletonIds = new Set<string>();
-        const usedBoneTransformNodes = new Set<any>();
-
-        for (const mesh of this.scene.meshes) {
-          if (!mesh) continue;
-          const includeMesh = this.shouldExportNode(mesh, opts.selectedOnly) && mesh !== this.gridMesh;
-          if (includeMesh) {
-            exportedMeshes.add(mesh);
-            if (mesh.material instanceof MultiMaterial) {
-              usedMultiMaterials.add(mesh.material);
-              for (const subMat of mesh.material.subMaterials) {
-                if (subMat) usedMaterials.add(subMat);
-              }
-            } else if (mesh.material) {
-              usedMaterials.add(mesh.material);
-            }
-            if (mesh.skeleton) {
-              usedSkeletons.add(mesh.skeleton);
-              if (mesh.skeleton.id) usedSkeletonIds.add(mesh.skeleton.id);
-              for (const bone of mesh.skeleton.bones) {
-                const linked = bone.getTransformNode();
-                if (linked) usedBoneTransformNodes.add(linked);
-              }
-            }
-          }
-        }
-
-        // Preserve every non-helper ancestor of exported meshes (e.g. 0-vertex root Meshes
-        // or TransformNode groups). Babylon inherits `doNotSerialize` from parent nodes,
-        // so marking any ancestor `doNotSerialize = true` would drop all its child meshes.
-        const requiredAncestors = new Set<any>();
-        for (const mesh of exportedMeshes) {
-          let parent: any = mesh.parent;
-          while (parent) {
-            if (parent.isDisposed?.() || this.isEditorHelper(parent)) break;
-            requiredAncestors.add(parent);
-            parent = parent.parent;
-          }
-        }
-
-        const excludedEditorNodes: any[] = [
-          this.camera,
-          this.ambientLight,
-          this.sunLight,
-          this.gridMesh,
-          this.facetHighlightMesh,
-          this.selectionProxyNode,
-        ];
-        for (const node of excludedEditorNodes) {
-          markDoNotSerialize(node, true);
-        }
-
-        for (const mesh of this.scene.meshes) {
-          markDoNotSerialize(mesh, !exportedMeshes.has(mesh) && !requiredAncestors.has(mesh));
-        }
-
-        for (const tNode of this.scene.transformNodes) {
-          if (!tNode) continue;
-          let excludeNode = !requiredAncestors.has(tNode) && !this.shouldExportNode(tNode, opts.selectedOnly);
-          if (!excludeNode && !requiredAncestors.has(tNode) && tNode.metadata?.isBoneNode) {
-            const belongsToExportedRig =
-              usedBoneTransformNodes.has(tNode) ||
-              (typeof tNode.metadata?.skeletonId === 'string' &&
-                usedSkeletonIds.has(tNode.metadata.skeletonId));
-            if (!belongsToExportedRig) {
-              excludeNode = true;
-            }
-          }
-          markDoNotSerialize(tNode, excludeNode);
-        }
-
-        // Exclude editor helper materials (especially GridMaterial, which breaks standard
-        // Babylon loaders when @babylonjs/materials is not registered) and unused/orphaned materials.
-        for (const mat of this.scene.materials) {
-          if (!mat) continue;
-          const excludeMat = mat instanceof GridMaterial || !usedMaterials.has(mat);
-          markDoNotSerialize(mat, excludeMat);
-        }
-
-        // Exclude orphaned skeletons not referenced by any exported mesh.
-        for (const skel of this.scene.skeletons) {
-          if (!skel) continue;
-          markDoNotSerialize(skel, !usedSkeletons.has(skel));
-        }
-
-        const restoreBabylonTextures = await this.prepareTexturesForBabylonSerialization(usedMaterials);
-
-        try {
-          const serialized = await SceneSerializer.SerializeAsync(this.scene);
-
-          // SceneSerializer does not check doNotSerialize on multiMaterials, so filter out orphaned entries.
-          if (Array.isArray(serialized.multiMaterials)) {
-            const usedMultiMatUniqueIds = new Set<number>();
-            const usedMultiMatIds = new Set<string>();
-            for (const mm of usedMultiMaterials) {
-              if (typeof mm.uniqueId === 'number') usedMultiMatUniqueIds.add(mm.uniqueId);
-              if (typeof mm.id === 'string') usedMultiMatIds.add(mm.id);
-            }
-            serialized.multiMaterials = serialized.multiMaterials.filter((mm: any) => {
-              if (typeof mm?.uniqueId === 'number') {
-                return usedMultiMatUniqueIds.has(mm.uniqueId);
-              }
-              return typeof mm?.id === 'string' && usedMultiMatIds.has(mm.id);
-            });
-          }
-
-          // Strip internal editor effect layers (e.g. editor_highlight).
-          if (Array.isArray(serialized.effectLayers)) {
-            serialized.effectLayers = serialized.effectLayers.filter(
-              (layer: any) =>
-                layer &&
-                layer.name !== 'editor_highlight' &&
-                !String(layer.name || '').startsWith('editor_')
-            );
-          }
-
-          // Strip the editor's built-in procedural daylight cubemap (recreated on startup;
-          // serializing it bloats the file with 6 BMP data URLs concatenated into url).
-          if (
-            serialized.environmentTexture &&
-            (serialized.environmentTexture === 'procedural_daylight_env' ||
-              serialized.environmentTexture?.name === 'procedural_daylight_env')
-          ) {
-            delete serialized.environmentTexture;
-          }
-
-          // Remove activeCameraID if it points to a camera that was not serialized (e.g. editorCamera).
-          if (serialized.activeCameraID !== undefined) {
-            const exportedCameraIds = new Set(
-              Array.isArray(serialized.cameras) ? serialized.cameras.map((c: any) => c?.id) : []
-            );
-            if (!exportedCameraIds.has(serialized.activeCameraID)) {
-              delete serialized.activeCameraID;
-            }
-          }
-
-          // Guard against silently saving an empty .babylon file with 0 meshes.
-          const serializedMeshCount = Array.isArray(serialized.meshes) ? serialized.meshes.length : 0;
-          const hasEmbeddedToolState = !!(
-            projectData.tools.voxelPainter ||
-            projectData.tools.pathExtrusion ||
-            projectData.tools.heightmap ||
-            projectData.tools.shaderStudio
-          );
-          if (serializedMeshCount === 0) {
-            if (opts.selectedOnly) {
-              throw new Error(
-                'No exportable meshes found in the current selection. Select one or more meshes or disable "Export selected objects only".'
-              );
-            }
-            const hasUserMeshes = this.importedMeshes.some((m) => !m.isDisposed());
-            if (hasUserMeshes) {
-              throw new Error(
-                'No exportable meshes were serialized. Ensure your meshes and their parent groups are enabled.'
-              );
-            }
-            if (!hasEmbeddedToolState) {
-              throw new Error('No meshes or project data available to export.');
-            }
-          }
-
-          exportedBlob = serializeJsonToBlob(serialized, 'application/json');
-          downloadFallback = () => {
-            const url = URL.createObjectURL(exportedBlob!);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `${opts.filename}.babylon`;
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(url), 5000);
-          };
-        } finally {
-          restoreBabylonTextures();
-          for (const [target, original] of originalDoNotSerialize.entries()) {
-            target.doNotSerialize = original;
-          }
-        }
-      }
-
-      let handledByAdapter = false;
-      if (exportedBlob && this.events.onExportModel) {
-        handledByAdapter = !!(await this.events.onExportModel(exportedBlob, opts.filename, format, saveIntent));
-      }
-
-      if (!handledByAdapter && downloadFallback) {
-        downloadFallback();
-        if (isSceneSave && !opts.selectedOnly) {
-          this.markDocumentClean();
-        }
-        const sizeNote =
-          exportedBlob && (preExportSurfaceSnapshots.length > 0 || preExportTextureReplacements.length > 0 || useDracoCompression)
-            ? ` (${exportedBlob.size < 1024 * 1024 ? `${(exportedBlob.size / 1024).toFixed(1)} KB` : `${(exportedBlob.size / (1024 * 1024)).toFixed(2)} MB`})`
-            : '';
-        if (isSceneSave) {
-          this.events.onToast?.(`Scene saved as "${opts.filename}.${format}"!`, 'success');
-          this.events.onStatusChanged?.('Scene saved');
-        } else {
-          this.events.onToast?.(`Model successfully exported as ${format.toUpperCase()}${sizeNote}!`, 'success');
-          this.events.onStatusChanged?.('Export complete');
-        }
-      } else if (handledByAdapter) {
-        this.events.onStatusChanged?.('Ready');
-      }
-    } catch (err: any) {
-      console.error('Export error:', err);
-      this.events.onToast?.(`Export failed: ${err.message || err}`, 'error');
-      this.events.onStatusChanged?.('Export error');
-    } finally {
-      restoreViewportShading();
-      restoreWireframeFillModes?.();
-      // Restore non-destructive export-time texture replacements
-      for (let i = preExportTextureReplacements.length - 1; i >= 0; i--) {
-        const { oldTex, newTex } = preExportTextureReplacements[i];
-        try {
-          this.replaceTextureInAllMaterials(newTex, oldTex);
-          newTex.dispose();
-        } catch {
-          // Ignore disposal errors
-        }
-      }
-      // Restore non-destructive export-time geometry snapshots (including subMeshes & tangents)
-      for (const entry of preExportSurfaceSnapshots) {
-        if (!entry.mesh.isDisposed()) {
-          restoreMeshSurfaceSnapshot(entry.mesh, entry.snapshot);
-        }
-      }
-      this.heightmapController?.restoreMeshesAfterExport();
-      this.texturePaintController?.restoreAfterExport();
-      this.weightPaintController?.restoreMeshesAfterExport();
-      if (hadSelectionProxy && this.selectedNodes.filter((n) => !n.isDisposed()).length > 1) {
-        this.setupSelectionProxy();
-      }
-    }
+    return this.sceneIOService.exportCurrentModel(options);
   }
 
   public async exportToGLBBlob(filename: string = 'model'): Promise<Blob> {
-    const hadSelectionProxy = this.selectionProxyActive;
-    if (hadSelectionProxy) {
-      this.clearSelectionProxy();
-    }
-    if (this.decalController && this.decalController.getUnmergedDecals().length > 0) {
-      this.decalController.mergeAllDecalsIntoMeshes();
-    }
-    this.weightPaintController?.prepareMeshesForExport();
-    await this.texturePaintController?.prepareMeshesForExport();
-    await this.heightmapController?.prepareMeshesForExport();
-    const restoreWireframeFillModes = normalizeWireframeFillModesForGltfExport(this.scene);
-    const restoreViewportShading = this.suspendViewportShadingForExport();
-    try {
-      const shouldExport = (node: any) => this.shouldExportNode(node, false);
-      const glb = await GLTF2Export.GLBAsync(this.scene, filename, {
-        shouldExportNode: shouldExport,
-      });
-
-      const fileMap = (glb as any)._glTFData?.files || (glb as any).files;
-      if (fileMap) {
-        for (const k in fileMap) {
-          if (k.endsWith('.glb')) {
-            return fileMap[k] as Blob;
-          }
-        }
-      }
-
-      // Fallback: intercept download
-      return new Promise<Blob>((resolve, reject) => {
-        const originalCreateObjectURL = URL.createObjectURL;
-        URL.createObjectURL = (blob: any) => {
-          URL.createObjectURL = originalCreateObjectURL;
-          resolve(blob);
-          return originalCreateObjectURL(blob);
-        };
-        try {
-          glb.downloadFiles();
-        } catch (err) {
-          URL.createObjectURL = originalCreateObjectURL;
-          reject(err);
-        }
-      });
-    } finally {
-      restoreViewportShading();
-      restoreWireframeFillModes();
-      this.heightmapController?.restoreMeshesAfterExport();
-      this.texturePaintController?.restoreAfterExport();
-      this.weightPaintController?.restoreMeshesAfterExport();
-      if (hadSelectionProxy && this.selectedNodes.filter((n) => !n.isDisposed()).length > 1) {
-        this.setupSelectionProxy();
-      }
-    }
+    return this.sceneIOService.exportToGLBBlob(filename);
   }
 
-  /**
-   * Compresses the currently selected mesh or all visible scene meshes.
-   * Performs lossless vertex deduplication, degenerate facet culling, and unused buffer cleanup.
-   * Full Undo / Redo history is recorded.
-   */
-  public async compressActiveModel(
-    options?: Partial<ModelCompressorOptions>
-  ): Promise<ModelCompressorStats> {
-    const targetMeshes = this.selectedMesh
-      ? [this.selectedMesh]
-      : this.importedMeshes.filter((m) => !m.isDisposed() && m.isEnabled());
-
-    if (targetMeshes.length === 0) {
-      throw new Error('No 3D meshes available in scene to compress.');
-    }
-
-    // Capture full pre-compression surface snapshots (including subMeshes, tangents, materials) for undo
-    const preSnapshots = targetMeshes.map((m) => ({
-      mesh: m,
-      snapshot: captureMeshSurfaceSnapshot(m),
-    }));
-
-    const stats = await ModelCompressor.optimizeMeshes(targetMeshes, options);
-
-    // Capture full post-compression surface snapshots for redo
-    const postSnapshots = targetMeshes.map((m) => ({
-      mesh: m,
-      snapshot: captureMeshSurfaceSnapshot(m),
-    }));
-
-    this.recordAction({
-      name: `Compress Model (${stats.duplicateVerticesRemoved} duplicate verts welded, ${stats.degenerateFacesRemoved} faces cleaned)`,
-      undo: () => {
-        for (const entry of preSnapshots) {
-          if (!entry.mesh.isDisposed()) {
-            restoreMeshSurfaceSnapshot(entry.mesh, entry.snapshot);
-          }
-        }
-        this.updateStats();
-        this.events.onSceneModified?.();
-      },
-      redo: () => {
-        for (const entry of postSnapshots) {
-          if (!entry.mesh.isDisposed()) {
-            restoreMeshSurfaceSnapshot(entry.mesh, entry.snapshot);
-          }
-        }
-        this.updateStats();
-        this.events.onSceneModified?.();
-      },
-    });
-
-    this.updateStats();
-    this.events.onSceneModified?.();
-    return stats;
+  public async compressActiveModel(options?: Partial<ModelCompressorOptions>): Promise<ModelCompressorStats> {
+    return this.sceneIOService.compressActiveModel(options);
   }
 
-  /**
-   * Compresses active scene meshes and exports them directly to the chosen format (GLB, glTF, OBJ, STL)
-   * with optional Draco compression.
-   */
-  public async exportCompressedActiveModel(
-    options?: Partial<ModelCompressorOptions>,
-    filename?: string
-  ): Promise<{ blob: Blob; filename: string; size: number }> {
-    if (this.decalController && this.decalController.getUnmergedDecals().length > 0) {
-      this.decalController.mergeAllDecalsIntoMeshes();
-    }
-    const targetMeshes = this.selectedMesh
-      ? [this.selectedMesh]
-      : this.importedMeshes.filter((m) => !m.isDisposed() && m.isEnabled());
-
-    if (targetMeshes.length === 0) {
-      throw new Error('No 3D meshes available in scene to export.');
-    }
-
-    const baseName = filename || this.currentFilename || 'compressed_model';
-    await this.texturePaintController?.prepareMeshesForExport();
-    await this.heightmapController?.prepareMeshesForExport();
-    try {
-      return await ModelCompressor.exportCompressedModel(this.scene, targetMeshes, baseName, options);
-    } finally {
-      this.heightmapController?.restoreMeshesAfterExport();
-      this.texturePaintController?.restoreAfterExport();
-    }
+  public async exportCompressedActiveModel(options?: Partial<ModelCompressorOptions>, filename?: string): Promise<{ blob: Blob; filename: string; size: number }> {
+    return this.sceneIOService.exportCompressedActiveModel(options, filename);
   }
 
-  /* =========================================================================
-     15. FILE LOADING & SCENE MANAGEMENT
-     ========================================================================= */
   private setupLoaderInterceptors(): void {
-    this.loaderObserver = SceneLoader.OnPluginActivatedObservable.add((loader) => {
-      if (loader.name === 'gltf') {
-        const gltfLoader = loader as any;
-        gltfLoader.preprocessUrlAsync = async (url: string, rootUrl?: string): Promise<string> => {
-          return await this.preprocessLoaderUrl(url, rootUrl);
-        };
-      } else if (loader.name === 'splat') {
-        const splatLoader = loader as any;
-        if (splatLoader._loadingOptions) {
-          splatLoader._loadingOptions.keepInRam = true;
-          splatLoader._loadingOptions.disableAutoCameraLimits = true;
-        }
-      }
-    });
+    this.sceneIOService.setupLoaderInterceptors();
   }
 
   public registerDroppedFiles(files: File[]): void {
-    for (const f of files) {
-      if (f.name.startsWith('.')) continue;
-      const lowerName = f.name.toLowerCase();
-      this.inMemoryFiles.set(lowerName, f);
-      this.inMemoryFiles.set('textures/' + lowerName, f);
-      FilesInputStore.FilesToLoad[lowerName] = f;
-      FilesInputStore.FilesToLoad['textures/' + lowerName] = f;
-
-      const correctName = (f as any).correctName || (f as any).fullRelativePath || f.webkitRelativePath;
-      if (correctName) {
-        const cleanPath = correctName.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
-        this.inMemoryFiles.set(cleanPath, f);
-        FilesInputStore.FilesToLoad[cleanPath] = f;
-
-        let currentSub = cleanPath;
-        let slashIdx = currentSub.indexOf('/');
-        while (slashIdx !== -1) {
-          currentSub = currentSub.substring(slashIdx + 1);
-          this.inMemoryFiles.set(currentSub, f);
-          FilesInputStore.FilesToLoad[currentSub] = f;
-          slashIdx = currentSub.indexOf('/');
-        }
-      }
-    }
-  }
-
-  private async preprocessLoaderUrl(url: string, rootUrl?: string): Promise<string> {
-    // 1x1 neutral white fallback PNG data URI (pure white #FFFFFF with alpha 255)
-    const FALLBACK_1X1_PNG =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=';
-
-    if (url.startsWith('data:') || url.startsWith('blob:')) {
-      return url;
-    }
-
-    const rawUri = url.startsWith('file:') ? url.substring(5) : url;
-    const decodedUri = decodeURIComponent(rawUri);
-    const cleanUri = decodedUri.replace(/\\/g, '/').replace(/^(\.\/|\/)+/, '');
-    const lowerCleanUri = cleanUri.toLowerCase();
-    const fileName = cleanUri.split('/').pop() || cleanUri;
-    const lowerFileName = fileName.toLowerCase();
-
-    // 1. Try finding in inMemoryFiles or FilesInputStore
-    let matchedFile: File | undefined =
-      this.inMemoryFiles.get(lowerCleanUri) ||
-      this.inMemoryFiles.get(lowerFileName) ||
-      FilesInputStore.FilesToLoad[lowerCleanUri] ||
-      FilesInputStore.FilesToLoad[lowerFileName];
-
-    if (!matchedFile) {
-      for (const [key, file] of this.inMemoryFiles.entries()) {
-        const lowerKey = key.toLowerCase();
-        if (
-          lowerKey === lowerFileName ||
-          lowerKey.endsWith('/' + lowerFileName) ||
-          lowerKey === lowerCleanUri ||
-          lowerKey.endsWith('/' + lowerCleanUri)
-        ) {
-          matchedFile = file;
-          break;
-        }
-      }
-    }
-
-    if (!matchedFile && FilesInputStore.FilesToLoad) {
-      for (const key of Object.keys(FilesInputStore.FilesToLoad)) {
-        const lowerKey = key.toLowerCase();
-        if (
-          lowerKey === lowerFileName ||
-          lowerKey.endsWith('/' + lowerFileName) ||
-          lowerKey === lowerCleanUri ||
-          lowerKey.endsWith('/' + lowerCleanUri)
-        ) {
-          matchedFile = FilesInputStore.FilesToLoad[key];
-          break;
-        }
-      }
-    }
-
-    if (matchedFile) {
-      const blobUrl = URL.createObjectURL(matchedFile);
-      this.objectUrls.add(blobUrl);
-      console.log(`[MeshEditor] Texture '${cleanUri}' resolved to in-memory file '${matchedFile.name}'`);
-      return blobUrl;
-    }
-
-    // 2. Fallback placeholder for image textures so model loading never crashes
-    if (/\.(png|jpe?g|webp|bmp|gif|dds|ktx2?)$/i.test(fileName)) {
-      console.warn(`[MeshEditor] Texture '${cleanUri}' not found in dropped files. Using fallback placeholder.`);
-      this.events.onToast?.(`Texture "${cleanUri}" not found. Loaded with neutral fallback. Drop the texture file to apply it.`, 'warning');
-      return FALLBACK_1X1_PNG;
-    }
-
-    return url;
-  }
-
-  private async preprocessImportBatch(files: File[]) {
-    const validFiles = files.filter((f) => !f.name.startsWith('.'));
-    if (ColladaConverter.hasColladaFiles(validFiles)) {
-      this.events.onStatusChanged?.('Converting Collada (.dae) to GLB...', true);
-    }
-    const batch = await ColladaConverter.preprocessImportFiles(validFiles);
-    for (const warning of batch.warnings) {
-      this.events.onToast?.(warning, 'warning');
-    }
-    return batch;
+    this.sceneIOService.registerDroppedFiles(files);
   }
 
   public async loadFiles(files: File[]): Promise<void> {
-    if (!files || files.length === 0) return;
-    const modelExtensions = ['.glb', '.gltf', '.obj', '.stl', '.ply', '.fbx', '.dae', '.babylon', '.splat', '.spz', '.sog'];
-
-    const initialValid = files.filter((f) => !f.name.startsWith('.'));
-    if (initialValid.length === 0) return;
-
-    try {
-      const batch = await this.preprocessImportBatch(initialValid);
-      const validFiles = batch.files;
-      if (validFiles.length === 0) return;
-
-      const primaryFile =
-        validFiles.find((f) => {
-          const ext = '.' + (f.name.split('.').pop() || '').toLowerCase();
-          return modelExtensions.includes(ext);
-        }) || validFiles[0];
-      const displayName = batch.originalNames.get(primaryFile) || primaryFile.name;
-
-      this.events.onStatusChanged?.(`Loading ${displayName}...`, true);
-      this.clearModel();
-      this.registerDroppedFiles(validFiles);
-      this.currentFilename = displayName;
-      this.setSceneName(displayName.replace(/\.[^/.]+$/, ''), {
-        markCustom: true,
-        syncCurrentFilename: false,
-      });
-
-      const result = await SceneLoader.ImportMeshAsync('', 'file:', primaryFile, this.scene);
-
-      this.processLoadedScene(result.meshes as Mesh[]);
-
-      // Restore embedded project tool state if loading a .babylon project file
-      if (primaryFile.name.toLowerCase().endsWith('.babylon')) {
-        try {
-          const text = await primaryFile.text();
-          const parsed = JSON.parse(text);
-          if (parsed.metadata?.meshEditor) {
-            this.restoreProjectState(parsed.metadata.meshEditor);
-          }
-        } catch (err) {
-          console.warn('Could not read project metadata from .babylon file:', err);
-        }
-      }
-
-      // Ensure any unconsumed images included in the multi-file drop are immediately applied to materials
-      const imageExtensions = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.dds', '.ktx2'];
-      const imagesInDrop = validFiles.filter((f) => {
-        if (batch.consumedTextureFiles.has(f)) return false;
-        const ext = '.' + (f.name.split('.').pop() || '').toLowerCase();
-        return imageExtensions.includes(ext);
-      });
-      if (imagesInDrop.length > 0) {
-        await this.runWithoutRecordingAsync(() => this.applyDroppedTextures(imagesInDrop));
-      }
-
-      this.markDocumentClean();
-      this.events.onModelLoaded?.(displayName);
-      this.events.onRecentSourceLoaded?.({ name: displayName, files: initialValid });
-      this.events.onToast?.(`File "${displayName}" loaded successfully!`, 'success');
-      this.events.onStatusChanged?.('Ready');
-    } catch (err: any) {
-      console.error('Error loading file:', err);
-      this.events.onToast?.(`Failed to load file: ${err.message || err}`, 'error');
-      this.events.onStatusChanged?.('Error loading model');
-    }
+    return this.sceneIOService.loadFiles(files);
   }
 
   public async importFiles(files: File[]): Promise<void> {
-    if (!files || files.length === 0) return;
-    const modelExtensions = ['.glb', '.gltf', '.obj', '.stl', '.ply', '.fbx', '.dae', '.babylon', '.splat', '.spz', '.sog'];
-
-    const initialValid = files.filter((f) => !f.name.startsWith('.'));
-    if (initialValid.length === 0) return;
-
-    try {
-      const batch = await this.preprocessImportBatch(initialValid);
-      const validFiles = batch.files;
-      if (validFiles.length === 0) return;
-
-      this.registerDroppedFiles(validFiles);
-
-      const modelFiles = validFiles.filter((f) => {
-        const ext = '.' + (f.name.split('.').pop() || '').toLowerCase();
-        return modelExtensions.includes(ext);
-      });
-
-      if (modelFiles.length > 0) {
-        for (const m of modelFiles) {
-          await this.importPreparedFile(m, batch.originalNames.get(m) || m.name);
-        }
-      } else {
-        await this.importPreparedFile(validFiles[0], batch.originalNames.get(validFiles[0]) || validFiles[0].name);
-      }
-
-      const imageExtensions = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.dds', '.ktx2'];
-      const imagesInDrop = validFiles.filter((f) => {
-        if (batch.consumedTextureFiles.has(f)) return false;
-        const ext = '.' + (f.name.split('.').pop() || '').toLowerCase();
-        return imageExtensions.includes(ext);
-      });
-      if (imagesInDrop.length > 0) {
-        await this.applyDroppedTextures(imagesInDrop);
-      }
-    } catch (err: any) {
-      console.error('Error importing files:', err);
-      this.events.onToast?.(`Failed to import: ${err.message || err}`, 'error');
-      this.events.onStatusChanged?.('Error importing');
-    }
+    return this.sceneIOService.importFiles(files);
   }
 
   public async loadFile(file: File): Promise<void> {
-    await this.loadFiles([file]);
+    return this.sceneIOService.loadFile(file);
   }
 
   public async importFile(file: File): Promise<void> {
-    if (ColladaConverter.isColladaFile(file)) {
-      await this.importFiles([file]);
-      return;
-    }
-    await this.importPreparedFile(file, file.name);
-  }
-
-  private async importPreparedFile(file: File, displayName: string): Promise<void> {
-    this.events.onStatusChanged?.(`Importing ${displayName}...`, true);
-    try {
-      if (!this.hasCustomSceneName) {
-        this.currentFilename = displayName;
-        this.setSceneName(displayName.replace(/\.[^/.]+$/, ''), {
-          markCustom: true,
-          syncCurrentFilename: false,
-        });
-      }
-      FilesInputStore.FilesToLoad[file.name.toLowerCase()] = file;
-      const result = await SceneLoader.ImportMeshAsync('', 'file:', file, this.scene);
-      this.processImportedMeshes(result.meshes as Mesh[], displayName);
-
-      if (file.name.toLowerCase().endsWith('.babylon')) {
-        try {
-          const text = await file.text();
-          const parsed = JSON.parse(text);
-          if (parsed.metadata?.meshEditor) {
-            this.restoreProjectState(parsed.metadata.meshEditor);
-          }
-        } catch (err) {
-          console.warn('Could not read project metadata from imported .babylon file:', err);
-        }
-      }
-
-      this.markDocumentDirty(true);
-      this.events.onToast?.(`"${displayName}" imported into scene!`, 'success');
-      this.events.onStatusChanged?.('Ready');
-    } catch (err: any) {
-      console.error('Error importing file:', err);
-      this.events.onToast?.(`Failed to import: ${err.message || err}`, 'error');
-      this.events.onStatusChanged?.('Error importing');
-    }
+    return this.sceneIOService.importFile(file);
   }
 
   public async loadFromUrl(url: string, name?: string): Promise<void> {
-    const filename = name || url.split('/').pop() || 'model.glb';
-    this.events.onStatusChanged?.(`Loading ${filename}...`, true);
-    try {
-      let result;
-      if (ColladaConverter.isColladaFile(filename) || ColladaConverter.isColladaFile(url)) {
-        this.events.onStatusChanged?.('Converting Collada (.dae) to GLB...', true);
-        const converted = await ColladaConverter.convertUrlToGlbFile(url, filename);
-        for (const warning of converted.warnings) {
-          this.events.onToast?.(warning, 'warning');
-        }
-        this.clearModel();
-        this.currentFilename = filename;
-        this.setSceneName(filename.replace(/\.[^/.]+$/, ''), {
-          markCustom: true,
-          syncCurrentFilename: false,
-        });
-        FilesInputStore.FilesToLoad[converted.glbFile.name.toLowerCase()] = converted.glbFile;
-        result = await SceneLoader.ImportMeshAsync('', 'file:', converted.glbFile, this.scene);
-      } else {
-        this.clearModel();
-        this.currentFilename = filename;
-        this.setSceneName(filename.replace(/\.[^/.]+$/, ''), {
-          markCustom: true,
-          syncCurrentFilename: false,
-        });
-
-        const lastSlash = url.lastIndexOf('/');
-        const rootUrl = lastSlash !== -1 ? url.substring(0, lastSlash + 1) : './';
-        const file = lastSlash !== -1 ? url.substring(lastSlash + 1) : url;
-
-        result = await SceneLoader.ImportMeshAsync('', rootUrl, file, this.scene);
-      }
-      this.processLoadedScene(result.meshes as Mesh[]);
-
-      if (filename.toLowerCase().endsWith('.babylon')) {
-        try {
-          const res = await fetch(url);
-          const parsed = await res.json();
-          if (parsed.metadata?.meshEditor) {
-            this.restoreProjectState(parsed.metadata.meshEditor);
-          }
-        } catch (err) {
-          console.warn('Could not read project metadata from URL:', err);
-        }
-      }
-
-      this.markDocumentClean();
-      this.events.onModelLoaded?.(filename);
-      this.events.onRecentSourceLoaded?.({ name: filename, url });
-      this.events.onToast?.(`Model "${filename}" loaded successfully!`, 'success');
-      this.events.onStatusChanged?.('Ready');
-    } catch (err: any) {
-      console.error('Error loading model from URL:', err);
-      this.events.onToast?.(`Failed to load: ${err.message || err}`, 'error');
-      this.events.onStatusChanged?.('Error loading');
-    }
+    return this.sceneIOService.loadFromUrl(url, name);
   }
 
   public async importFromUrl(url: string, name?: string): Promise<void> {
-    const filename = name || url.split('/').pop() || 'model.glb';
-    this.events.onStatusChanged?.(`Importing ${filename}...`, true);
-    try {
-      let result;
-      if (ColladaConverter.isColladaFile(filename) || ColladaConverter.isColladaFile(url)) {
-        this.events.onStatusChanged?.('Converting Collada (.dae) to GLB...', true);
-        const converted = await ColladaConverter.convertUrlToGlbFile(url, filename);
-        for (const warning of converted.warnings) {
-          this.events.onToast?.(warning, 'warning');
-        }
-        FilesInputStore.FilesToLoad[converted.glbFile.name.toLowerCase()] = converted.glbFile;
-        result = await SceneLoader.ImportMeshAsync('', 'file:', converted.glbFile, this.scene);
-      } else {
-        const lastSlash = url.lastIndexOf('/');
-        const rootUrl = lastSlash !== -1 ? url.substring(0, lastSlash + 1) : './';
-        const file = lastSlash !== -1 ? url.substring(lastSlash + 1) : url;
-
-        result = await SceneLoader.ImportMeshAsync('', rootUrl, file, this.scene);
-      }
-      this.processImportedMeshes(result.meshes as Mesh[], filename);
-
-      if (filename.toLowerCase().endsWith('.babylon')) {
-        try {
-          const res = await fetch(url);
-          const parsed = await res.json();
-          if (parsed.metadata?.meshEditor) {
-            this.restoreProjectState(parsed.metadata.meshEditor);
-          }
-        } catch (err) {
-          console.warn('Could not read project metadata from imported URL:', err);
-        }
-      }
-
-      this.events.onToast?.(`Model "${filename}" imported into scene!`, 'success');
-      this.events.onStatusChanged?.('Ready');
-    } catch (err: any) {
-      console.error('Error importing model from URL:', err);
-      this.events.onToast?.(`Failed to import: ${err.message || err}`, 'error');
-      this.events.onStatusChanged?.('Error importing');
-    }
+    return this.sceneIOService.importFromUrl(url, name);
   }
 
-  /**
-   * Restores embedded project state (e.g. VoxelPainter blocks/palette, pathways, custom tool state)
-   * from a loaded .babylon scene file.
-   */
   public restoreProjectState(projectData: MeshEditorProjectData | any): void {
-    if (!projectData || typeof projectData !== 'object') return;
-    const tools = projectData.tools || {};
-
-    // Restore VoxelPainter state
-    if (tools.voxelPainter) {
-      const vp = tools.voxelPainter;
-      if (vp.voxelSize !== undefined && typeof vp.voxelSize === 'number') {
-        this.voxelPainter.setVoxelSize(vp.voxelSize);
-      }
-      if (vp.atlasId !== undefined) {
-        this.voxelPainter.useTextureAtlas(vp.atlasId || null);
-      }
-      if (vp.paletteId) {
-        this.voxelPainter.setPaletteItem(vp.paletteId);
-      }
-      if (vp.voxelData) {
-        const count = this.voxelPainter.loadVoxelData(vp.voxelData);
-        this.events.onToast?.(`Restored ${count} painted voxels from project state.`, 'info');
-      }
-    }
-
-    // Restore Path Extrusion state
-    const pathsToRestore = tools.pathExtrusion || tools.pathWays;
-    if (pathsToRestore && Array.isArray(pathsToRestore)) {
-      this.pathExtrusion.loadState(pathsToRestore);
-      this.events.onToast?.(`Restored ${pathsToRestore.length} path extrusions from project state.`, 'info');
-    }
-
-    // Restore Heightmap Terrain state
-    if (tools.heightmap && this.heightmapController) {
-      this.heightmapController.restoreState(tools.heightmap);
-    }
-
-    // Restore AI Shader Studio state (Material & Post-Process shaders + mesh assignments)
-    if (tools.shaderStudio && this.shaderStudioStateProvider) {
-      void this.shaderStudioStateProvider.restoreState(tools.shaderStudio);
-    }
-
-    // Restore AI Parametric Generator state (blueprint, live slider values & root TransformNode link)
-    if (tools.parametricGenerator && this.parametricGeneratorStateProvider) {
-      void this.parametricGeneratorStateProvider.restoreState(tools.parametricGenerator);
-    }
-
-    this.events.onSceneModified?.();
-  }
-
-  /**
-   * Removes duplicate editor lights/cameras accidentally baked into exported GLBs
-   * (e.g. repeated `sunLight` / `ambientLight` / `editorCamera` nodes that multiply
-   * PBR fragment shader cost) and optimizes loaded skeletons for GPU skinning.
-   */
-  private optimizeLoadedSceneAssets(meshes: Mesh[]): void {
-    for (const light of this.scene.lights.slice()) {
-      if (
-        light !== this.ambientLight &&
-        light !== this.sunLight &&
-        (light.name === 'ambientLight' || light.name === 'sunLight')
-      ) {
-        light.dispose();
-      }
-    }
-    for (const cam of this.scene.cameras.slice()) {
-      if (cam !== this.camera && cam.name === 'editorCamera') {
-        cam.dispose();
-      }
-    }
-    for (const skel of this.scene.skeletons) {
-      skel.useTextureToStoreBoneMatrices = true;
-    }
-    for (const mesh of meshes) {
-      if (mesh.skeleton) {
-        mesh.doNotSyncBoundingInfo = true;
-      }
-    }
-  }
-
-  private processLoadedScene(newMeshes?: Mesh[]): void {
-    const meshes = (newMeshes || (this.scene.meshes as Mesh[])).filter(
-      (m) => !this.isEditorHelper(m) && m !== this.gridMesh
-    );
-    this.importedMeshes = meshes;
-
-    for (const mesh of meshes) {
-      mesh.isPickable = true;
-    }
-
-    this.optimizeLoadedSceneAssets(meshes);
-    this.centerSceneToOrigin();
-    this.loadAnimationsFromScene();
-    this.updateStats();
-
-    // Auto-frame camera to maximize mesh in frustum
-    this.focusOnAll();
-
-    this.events.onSceneModified?.();
-
-    // Do not auto-select any mesh after opening a file
-    this.selectNodes([]);
-  }
-
-  private centerSceneToOrigin(): void {
-    const validMeshes = this.scene.meshes.filter(
-      (m) => !this.isEditorHelper(m) && m !== this.gridMesh && m instanceof Mesh && m.getTotalVertices() > 0
-    ) as Mesh[];
-    if (validMeshes.length === 0) return;
-
-    let min = new Vector3(Infinity, Infinity, Infinity);
-    let max = new Vector3(-Infinity, -Infinity, -Infinity);
-    let hasGeometry = false;
-
-    for (const m of validMeshes) {
-      m.computeWorldMatrix(true);
-      const bb = m.getBoundingInfo()?.boundingBox;
-      if (bb && isFinite(bb.minimumWorld.x) && isFinite(bb.maximumWorld.x)) {
-        min = Vector3.Minimize(min, bb.minimumWorld);
-        max = Vector3.Maximize(max, bb.maximumWorld);
-        hasGeometry = true;
-      }
-    }
-
-    if (!hasGeometry) {
-      this.resetCamera();
-      return;
-    }
-
-    const center = min.add(max).scale(0.5);
-    const radius = Math.max(Vector3.Distance(min, max) * 0.5, 0.5);
-
-    // Find top-level root nodes
-    const topLevelNodes = new Set<TransformNode>();
-    for (const m of validMeshes) {
-      let top: TransformNode = m;
-      while (top.parent && top.parent instanceof TransformNode && !this.isEditorHelper(top.parent)) {
-        top = top.parent as TransformNode;
-      }
-      topLevelNodes.add(top);
-    }
-
-    const delta = new Vector3(-center.x, -min.y, -center.z);
-    if (delta.lengthSquared() > 0.002) {
-      for (const node of topLevelNodes) {
-        node.position.addInPlace(delta);
-        node.computeWorldMatrix(true);
-      }
-    }
-
-    this.updateGridForModel(radius);
-  }
-
-  private processImportedMeshes(newMeshes: Mesh[], sourceName: string): void {
-    const valid = newMeshes.filter((m) => !this.isEditorHelper(m) && m !== this.gridMesh);
-    if (valid.length === 0) return;
-
-    this.optimizeLoadedSceneAssets(valid);
-
-    this.groupCounter++;
-    const groupName = `${sourceName.replace(/\.[^/.]+$/, '')}_group_${this.groupCounter}`;
-    const group = new TransformNode(groupName, this.scene);
-    (group as any).metadata = { isEditorGroup: true };
-
-    for (const m of valid) {
-      m.isPickable = true;
-      if (!this.importedMeshes.includes(m)) {
-        this.importedMeshes.push(m);
-      }
-      if (!m.parent) {
-        m.setParent(group);
-      }
-    }
-
-    const prevSelected = [...this.selectedNodes];
-    this.groups.push(group);
-    this.selectNodes([group]);
-
-    this.recordAction({
-      name: `Import "${sourceName}"`,
-      undo: () => {
-        this.clearSelectionProxy();
-        for (const m of valid) {
-          if (!m.isDisposed()) m.setEnabled(false);
-          const idx = this.importedMeshes.indexOf(m);
-          if (idx !== -1) this.importedMeshes.splice(idx, 1);
-        }
-        if (!group.isDisposed()) group.setEnabled(false);
-        const gIdx = this.groups.indexOf(group);
-        if (gIdx !== -1) this.groups.splice(gIdx, 1);
-        this.selectNodes(prevSelected.filter((n) => !n.isDisposed()));
-      },
-      redo: () => {
-        this.clearSelectionProxy();
-        if (!group.isDisposed()) {
-          group.setEnabled(true);
-          if (!this.groups.includes(group)) this.groups.push(group);
-        }
-        for (const m of valid) {
-          if (!m.isDisposed()) {
-            m.setEnabled(true);
-            if (!this.importedMeshes.includes(m)) this.importedMeshes.push(m);
-          }
-        }
-        this.selectNodes([group]);
-      },
-    });
-
-    if (this.scene.animationGroups.length > 0) {
-      this.loadAnimationsFromScene();
-    }
-    this.updateStats();
-    this.events.onSceneModified?.();
+    this.sceneIOService.restoreProjectState(projectData);
   }
 
   public loadSampleModel(): void {
-    this.clearModel();
-    const box = MeshBuilder.CreateBox('sample_body', { size: 1.2 }, this.scene);
-    box.position.y = 1.0;
-    const boxMat = new PBRMaterial('sample_body_mat', this.scene);
-    boxMat.albedoColor = new Color3(0.3, 0.6, 0.9);
-    box.material = boxMat;
-
-    const head = MeshBuilder.CreateSphere('sample_head', { diameter: 0.8 }, this.scene);
-    head.position.y = 2.0;
-    const headMat = new PBRMaterial('sample_head_mat', this.scene);
-    headMat.albedoColor = new Color3(0.9, 0.7, 0.5);
-    head.material = headMat;
-
-    this.importedMeshes = [box, head];
-    this.centerSceneToOrigin();
-    this.focusOnAll();
-    this.selectMesh(box);
-    this.updateStats();
-    this.events.onSceneModified?.();
-    this.events.onToast?.('Loaded sample 3D character.', 'success');
+    this.sceneIOService.loadSampleModel();
   }
 
   public clearModel(options?: { silent?: boolean }): void {
-    this.clearSelectionProxy();
-    this.gizmoManager?.attachToNode(null);
-    this.highlightLayer.removeAllMeshes();
-    for (const mesh of Array.from(this.boundingBoxHighlightedMeshes)) {
-      if (!mesh.isDisposed()) {
-        mesh.showBoundingBox = false;
-      }
-    }
-    this.boundingBoxHighlightedMeshes.clear();
-
-    for (const layer of [...(this.scene.effectLayers || [])]) {
-      if (layer !== this.highlightLayer) {
-        layer.dispose();
-      }
-    }
-
-    for (const mesh of this.importedMeshes) {
-      if (!mesh.isDisposed()) mesh.dispose();
-    }
-    this.importedMeshes = [];
-
-    for (const group of this.groups) {
-      if (!group.isDisposed()) group.dispose();
-    }
-    this.groups = [];
-
-    if (this.currentModelRoot && !this.currentModelRoot.isDisposed()) {
-      this.currentModelRoot.dispose();
-      this.currentModelRoot = null;
-    }
-
-    if (this.voxelPainter && this.voxelPainter.blocks.size > 0) {
-      this.voxelPainter.clear();
-    }
-
-    if (this.pathExtrusion) {
-      this.pathExtrusion.clear();
-    }
-
-    // Stop and clear animations
-    while (this.scene.animationGroups.length > 0) {
-      this.scene.animationGroups[0].dispose();
-    }
-    while (this.scene.skeletons.length > 0) {
-      this.scene.skeletons[0].dispose();
-    }
-    for (const light of this.scene.lights.slice()) {
-      if (light !== this.ambientLight && light !== this.sunLight) {
-        light.dispose();
-      }
-    }
-    for (const cam of this.scene.cameras.slice()) {
-      if (cam !== this.camera) {
-        cam.dispose();
-      }
-    }
-    this.animationGroups = [];
-    this.activeAnimationGroup = null;
-    this.isAnimPlaying = false;
-    this.animFrameCurrent = 0;
-    this.events.onAnimationsLoaded?.([], null);
-
-    this.selectedNodes = [];
-    this.selectedMesh = null;
-    this.selectedSubMeshId = null;
-    for (const mesh of Array.from(this.viewportShadingAppliedMeshes)) {
-      if (mesh.isDisposed()) {
-        this.viewportShadingAppliedMeshes.delete(mesh);
-      }
-    }
-    this.undoStack = [];
-    this.redoStack = [];
-    this.savedUndoAction = null;
-    this.setDocumentDirty(false);
-    this.parametricGeneratorStateProvider?.resetState?.();
-
-    // Revoke any created blob URLs and clear memory caches
-    for (const url of this.objectUrls) {
-      try {
-        URL.revokeObjectURL(url);
-      } catch {}
-    }
-    this.objectUrls.clear();
-    this.inMemoryFiles.clear();
-
-    this.resetCamera();
-    this.updateStats();
-    this.events.onHistoryChanged?.(false, false);
-    this.events.onSceneModified?.();
-    if (!options?.silent) {
-      this.events.onToast?.('Scene cleared.', 'info');
-    }
+    this.sceneIOService.clearModel(options);
   }
 
-  /**
-   * Returns true if the current scene contains any user work, unsaved changes,
-   * history entries, or session state that would be discarded by starting a new scene.
-   */
   public hasSceneWork(): boolean {
-    if (this.isDocumentDirty) return true;
-    if (this.hasCustomSceneName) return true;
-    if (this.importedMeshes.some((m) => !m.isDisposed())) return true;
-    if (this.groups.some((g) => !g.isDisposed())) return true;
-    if (this.undoStack.length > 0 || this.redoStack.length > 0) return true;
-    if (this.voxelPainter && this.voxelPainter.blocks.size > 0) return true;
-    if (this.pathExtrusion && this.pathExtrusion.paths.length > 0) return true;
-    if (this.animationGroups.length > 0) return true;
-    if (this.aiAgent && this.aiAgent.chatHistory.length > 0) return true;
-    return false;
+    return this.sceneIOService.hasSceneWork();
   }
 
-  /**
-   * Discards all current work and resets the 3D scene, tools, history, camera,
-   * and document identity back to the clean initial-load state.
-   */
   public newScene(): void {
-    // 1. Deactivate all interactive 3D tools, placement mode, and viewport rotation
-    this.deactivateOtherInteractive3DTools('none');
-    if (this.isPlaceModeActive) {
-      this.cancelPlacementMode();
-    }
-    if (this.isViewportRotationActive()) {
-      this.setViewportRotation(false);
-    }
-    if (this.viewportShadingMode !== 'textured') {
-      this.setViewportShadingMode('textured');
-    }
-    this.setGizmoMode('translate');
-
-    // 2. Clear clipboard & facet/vertex editor selection state
-    this.clipboardNodes = [];
-    this.clipboardMesh = null;
-    this.selectedFaceId = null;
-    this.selectedFaceIsQuad = false;
-    this.selectedVertexIndex = null;
-    this.selectedVertexIndices = [];
-    this.selectedFaceVertexIndices = [];
-
-    // 3. Clear standard scene models, groups, voxels, paths, animations, lights, cameras, URLs
-    this.clearModel({ silent: true });
-
-    // 4. Dispose any remaining non-helper user meshes, transform nodes, or particle systems
-    for (const mesh of this.scene.meshes.slice()) {
-      if (mesh.isDisposed()) continue;
-      if (mesh === this.gridMesh || this.isEditorHelper(mesh)) continue;
-      try {
-        mesh.dispose();
-      } catch {
-        // Ignore disposal errors on already-invalid meshes
-      }
-    }
-    for (const node of this.scene.transformNodes.slice()) {
-      if (node.isDisposed()) continue;
-      if (this.isEditorHelper(node)) continue;
-      try {
-        node.dispose();
-      } catch {
-        // Ignore disposal errors
-      }
-    }
-    for (const ps of (this.scene.particleSystems || []).slice()) {
-      try {
-        ps.dispose();
-      } catch {
-        // Ignore
-      }
-    }
-
-    // 5. Clear embedded project metadata on the Babylon scene
-    if (this.scene.metadata && typeof this.scene.metadata === 'object' && 'meshEditor' in this.scene.metadata) {
-      const nextMetadata = { ...this.scene.metadata };
-      delete nextMetadata.meshEditor;
-      this.scene.metadata = Object.keys(nextMetadata).length > 0 ? nextMetadata : null;
-    }
-
-    // 6. Reset tool controllers to initial state
-    try {
-      this.heightmapController?.clearHeightmapToBlack(false);
-    } catch {
-      // Ignore in headless/non-canvas environments
-    }
-    try {
-      this.decalController?.clearUnmergedDecals();
-    } catch {
-      // Ignore
-    }
-    try {
-      this.weightPaintController?.clearBoneOverlay();
-    } catch {
-      // Ignore
-    }
-    try {
-      this.keyframeAnimationService?.clearActiveClipTracks();
-    } catch {
-      // Ignore
-    }
-    this.aiAgent?.clearChatHistory();
-    this.parametricGeneratorStateProvider?.resetState?.();
-
-    // 7. Reset document identity, history state, and export parameters
-    this.undoStack = [];
-    this.redoStack = [];
-    this.savedUndoAction = null;
-    this.historySuppressionDepth = 0;
-    this.capturedActionBatches = [];
-    this.sceneName = MeshEditorService.DEFAULT_SCENE_NAME;
-    this.hasCustomSceneName = false;
-    this.currentFilename = 'model.glb';
-    this.exportParams = {
-      format: 'glb',
-      filename: MeshEditorService.DEFAULT_SCENE_NAME,
-      selectedOnly: false,
-    };
-    this.setDocumentDirty(false);
-    this.events.onDocumentStateChanged?.(this.sceneName, false);
-    this.events.onHistoryChanged?.(false, false);
-    this.events.onSelectionChanged?.([], null, null);
-
-    // 8. Reset camera, stats, and trigger full UI refresh
-    this.resetCamera();
-    this.updateStats();
-    this.markRenderDirty();
-    this.events.onSceneModified?.();
+    this.sceneIOService.newScene();
   }
 
-  /* =========================================================================
-     16. CAMERA & VIEW CONTROLS
-     ========================================================================= */
-  public focusOnSelected(): void {
-    if (this.selectedNodes.length > 0) {
-      this.focusOnTarget(this.selectedNodes[0]);
-    } else if (this.selectedMesh) {
-      this.focusOnTarget(this.selectedMesh);
-    } else {
-      this.focusOnAll();
-    }
-  }
+  // --- Core Gizmo Mode & Attachment ---
 
-  public focusOnAll(): void {
-    const validMeshes = this.scene.meshes.filter(
-      (m) => !this.isEditorHelper(m) && m !== this.gridMesh && m instanceof Mesh && m.getTotalVertices() > 0
-    ) as Mesh[];
-
-    if (validMeshes.length === 0) {
-      this.resetCamera();
-      return;
-    }
-
-    let min = new Vector3(Infinity, Infinity, Infinity);
-    let max = new Vector3(-Infinity, -Infinity, -Infinity);
-    let hasValidBounds = false;
-
-    for (const m of validMeshes) {
-      m.computeWorldMatrix(true);
-      const b = m.getBoundingInfo()?.boundingBox;
-      if (!b) continue;
-      const minW = b.minimumWorld;
-      const maxW = b.maximumWorld;
-      if (isFinite(minW.x) && isFinite(minW.y) && isFinite(minW.z) && isFinite(maxW.x) && isFinite(maxW.y) && isFinite(maxW.z)) {
-        min = Vector3.Minimize(min, minW);
-        max = Vector3.Maximize(max, maxW);
-        hasValidBounds = true;
-      }
-    }
-
-    if (!hasValidBounds) {
-      this.resetCamera();
-      return;
-    }
-
-    const center = min.add(max).scale(0.5);
-    const size = max.subtract(min);
-    const radius = Math.max(Vector3.Distance(min, max) * 0.5, 0.5);
-
-    // Calculate optimal distance using Camera Frustum FOV to maximize model in view
-    const vFov = this.camera.fov || 0.8;
-    const aspect = this.engine.getAspectRatio(this.camera) || this.canvas.width / this.canvas.height || 16 / 9;
-    const hFov = 2 * Math.atan(Math.tan(vFov * 0.5) * aspect);
-
-    // Elevation angle (20 degrees above horizontal for ideal 3D perspective)
-    const elevationAngle = (20 * Math.PI) / 180;
-    const projHeight = size.y * Math.cos(elevationAngle) + size.z * Math.sin(elevationAngle);
-    const projWidth = size.x;
-
-    const distV = (projHeight * 0.5) / Math.tan(vFov * 0.5);
-    const distH = (projWidth * 0.5) / Math.tan(hFov * 0.5);
-    const distRadius = radius / Math.sin(Math.min(vFov, hFov) * 0.5);
-
-    // Optimal distance with a comfortable margin to maximize the mesh in view
-    const optimalDistance = Math.max(distV, distH, distRadius * 0.75) * 1.15;
-
-    // Adjust camera clipping planes to accommodate large models
-    this.camera.minZ = Math.min(0.1, optimalDistance * 0.001);
-    this.camera.maxZ = Math.max(50000, optimalDistance * 30);
-
-    // Dynamic camera speed adapted to model scale
-    this.camera.speed = Math.max(0.3, optimalDistance * 0.025);
-
-    // Position camera FIRST, then set target so camera rotation calculates accurately!
-    const camY = center.y + optimalDistance * Math.sin(elevationAngle);
-    const horizontalDist = optimalDistance * Math.cos(elevationAngle);
-    const camZ = center.z + horizontalDist;
-    const camX = center.x;
-
-    this.camera.rotationQuaternion = null;
-    this.camera.position.set(camX, camY, camZ);
-    this.camera.setTarget(center);
-    this.touchOrbitTarget.copyFrom(center);
-  }
-
-  public focusOnTarget(target: TransformNode): void {
-    if (!target || target.isDisposed()) return;
-    target.computeWorldMatrix(true);
-
-    let min = new Vector3(Infinity, Infinity, Infinity);
-    let max = new Vector3(-Infinity, -Infinity, -Infinity);
-    let hasBounds = false;
-
-    if (target instanceof Mesh) {
-      const b = target.getBoundingInfo()?.boundingBox;
-      if (b && isFinite(b.minimumWorld.x) && isFinite(b.maximumWorld.x)) {
-        min = b.minimumWorld.clone();
-        max = b.maximumWorld.clone();
-        hasBounds = true;
-      }
-    } else {
-      for (const m of target.getChildMeshes()) {
-        if (!m || m.isDisposed()) continue;
-        m.computeWorldMatrix(true);
-        const b = m.getBoundingInfo()?.boundingBox;
-        if (b && isFinite(b.minimumWorld.x) && isFinite(b.maximumWorld.x)) {
-          min = Vector3.Minimize(min, b.minimumWorld);
-          max = Vector3.Maximize(max, b.maximumWorld);
-          hasBounds = true;
-        }
-      }
-    }
-
-    if (!hasBounds) {
-      this.resetCamera();
-      return;
-    }
-
-    const center = min.add(max).scale(0.5);
-    const size = max.subtract(min);
-    const radius = Math.max(Vector3.Distance(min, max) * 0.5, 0.5);
-
-    const vFov = this.camera.fov || 0.8;
-    const aspect = this.engine.getAspectRatio(this.camera) || this.canvas.width / this.canvas.height || 16 / 9;
-    const hFov = 2 * Math.atan(Math.tan(vFov * 0.5) * aspect);
-
-    const elevationAngle = (20 * Math.PI) / 180;
-    const projHeight = size.y * Math.cos(elevationAngle) + size.z * Math.sin(elevationAngle);
-    const projWidth = size.x;
-
-    const distV = (projHeight * 0.5) / Math.tan(vFov * 0.5);
-    const distH = (projWidth * 0.5) / Math.tan(hFov * 0.5);
-    const distRadius = radius / Math.sin(Math.min(vFov, hFov) * 0.5);
-
-    const optimalDistance = Math.max(distV, distH, distRadius * 0.75) * 1.15;
-
-    this.camera.minZ = Math.min(0.1, optimalDistance * 0.001);
-    this.camera.maxZ = Math.max(50000, optimalDistance * 30);
-
-    const camY = center.y + optimalDistance * Math.sin(elevationAngle);
-    const horizontalDist = optimalDistance * Math.cos(elevationAngle);
-    const camZ = center.z + horizontalDist;
-    const camX = center.x;
-
-    this.camera.rotationQuaternion = null;
-    this.camera.position.set(camX, camY, camZ);
-    this.camera.setTarget(center);
-    this.touchOrbitTarget.copyFrom(center);
-  }
-
-  public resetCamera(): void {
-    this.camera.minZ = 0.05;
-    this.camera.maxZ = 50000;
-    this.camera.speed = 0.4;
-    this.camera.rotationQuaternion = null;
-    this.camera.position.set(0, 2.5, 6);
-    this.touchOrbitTarget.set(0, 1, 0);
-    this.camera.setTarget(this.touchOrbitTarget);
-  }
-
-  public isViewportRotationActive(): boolean {
-    if (this.cameraHasNativeAutoRotation && this.camera) {
-      return Boolean((this.camera as any).useAutoRotationBehavior);
-    }
-    return this.viewportRotationActive;
-  }
-
-  public setViewportRotation(enabled: boolean): void {
-    const next = Boolean(enabled);
-    const current = this.isViewportRotationActive();
-    if (current === next) return;
-
-    this.viewportRotationActive = next;
-    this.viewportRotationLastTime = null;
-
-    if (this.cameraHasNativeAutoRotation && this.camera) {
-      (this.camera as any).useAutoRotationBehavior = next;
-    } else if (next) {
-      this.viewportRotationTarget.copyFrom(this.resolveViewportRotationTarget());
-      this.touchOrbitTarget.copyFrom(this.viewportRotationTarget);
-    }
-
-    this.events.onViewportRotationChanged?.(next);
-  }
-
-  public toggleViewportRotation(): boolean {
-    const next = !this.isViewportRotationActive();
-    this.setViewportRotation(next);
-    return next;
-  }
-
-  public getViewportShadingMode(): ViewportShadingMode {
-    return this.viewportShadingMode;
-  }
-
-  public getViewportShadingModeLabel(mode: ViewportShadingMode = this.viewportShadingMode): string {
-    switch (mode) {
-      case 'solid':
-        return 'Solid';
-      case 'wireframe':
-        return 'Wireframe';
-      case 'wireframe_overlay':
-        return 'Textured + Wireframe';
-      case 'textured':
-      default:
-        return 'Textured';
-    }
-  }
-
-  public setViewportShadingMode(mode: ViewportShadingMode): ViewportShadingMode {
-    const valid: ViewportShadingMode =
-      mode === 'solid' || mode === 'wireframe' || mode === 'wireframe_overlay' ? mode : 'textured';
-    if (valid !== 'wireframe') {
-      this.lastNonWireframeShadingMode = valid;
-    }
-    const changed = this.viewportShadingMode !== valid;
-    this.viewportShadingMode = valid;
-    this.viewportShadingDirty = false;
-    if (!this.viewportShadingSuspendedForExport) {
-      this.syncViewportShadingToScene();
-    }
-    if (changed) {
-      this.events.onViewportShadingModeChanged?.(valid);
-    }
-    return valid;
-  }
-
-  public toggleViewportWireframe(): ViewportShadingMode {
-    if (this.viewportShadingMode === 'wireframe') {
-      const restoreMode =
-        this.lastNonWireframeShadingMode && this.lastNonWireframeShadingMode !== 'wireframe'
-          ? this.lastNonWireframeShadingMode
-          : 'textured';
-      return this.setViewportShadingMode(restoreMode);
-    }
-    this.lastNonWireframeShadingMode = this.viewportShadingMode;
-    return this.setViewportShadingMode('wireframe');
-  }
-
-  private getMainViewportRenderPassId(): number {
-    return this.camera?.renderPassId ?? this.engine?.currentRenderPassId ?? 0;
-  }
-
-  private isViewportShadingTargetMesh(mesh: AbstractMesh | null | undefined): mesh is Mesh {
-    if (!mesh || mesh.isDisposed()) return false;
-    if (!(mesh instanceof Mesh)) return false;
-    if (mesh instanceof LinesMesh) return false;
-    const className = typeof mesh.getClassName === 'function' ? mesh.getClassName() : '';
-    if (className === 'LinesMesh' || className === 'InstancedLinesMesh') return false;
-    if (mesh === this.gridMesh || this.isEditorHelper(mesh)) return false;
-    if (isGaussianSplatMesh(mesh) || isGaussianSplatProxyMesh(mesh)) return false;
-    if (mesh.metadata?.isEditorHelper) return false;
-    return true;
-  }
-
-  private getOrCreateViewportSolidMaterial(): StandardMaterial {
-    if (this.viewportSolidMaterial && this.scene.materials.includes(this.viewportSolidMaterial)) {
-      return this.viewportSolidMaterial;
-    }
-    const mat = new StandardMaterial('editor_viewport_solid_mat', this.scene);
-    mat.diffuseColor = new Color3(0.72, 0.74, 0.78);
-    mat.specularColor = new Color3(0.16, 0.16, 0.18);
-    mat.specularPower = 24;
-    mat.backFaceCulling = false;
-    mat.twoSidedLighting = true;
-    mat.doNotSerialize = true;
-    mat.metadata = { isEditorHelper: true };
-    this.viewportSolidMaterial = mat;
-    return mat;
-  }
-
-  private getOrCreateViewportWireframeOverlayMaterial(): StandardMaterial {
-    if (
-      this.viewportWireframeOverlayMaterial &&
-      this.scene.materials.includes(this.viewportWireframeOverlayMaterial)
-    ) {
-      return this.viewportWireframeOverlayMaterial;
-    }
-    const mat = new StandardMaterial('editor_viewport_wireframe_overlay_mat', this.scene);
-    mat.wireframe = true;
-    mat.disableLighting = true;
-    mat.emissiveColor = new Color3(0.22, 0.72, 0.96);
-    mat.alpha = 0.55;
-    mat.zOffset = -2;
-    mat.zOffsetUnits = -2;
-    mat.disableDepthWrite = true;
-    mat.backFaceCulling = false;
-    mat.doNotSerialize = true;
-    mat.metadata = { isEditorHelper: true };
-    this.viewportWireframeOverlayMaterial = mat;
-    return mat;
-  }
-
-  private ensureViewportWireframeOverlayRenderPassId(): number | null {
-    if (this.viewportWireframeOverlayRenderPassId !== null) {
-      return this.viewportWireframeOverlayRenderPassId;
-    }
-    if (this.engine && typeof this.engine.createRenderPassId === 'function') {
-      this.viewportWireframeOverlayRenderPassId = this.engine.createRenderPassId('editor_viewport_wireframe_overlay');
-      return this.viewportWireframeOverlayRenderPassId;
-    }
-    return null;
-  }
-
-  private clearViewportShadingFromMesh(mesh: Mesh): void {
-    if (mesh.isDisposed()) return;
-    const mainPassId = this.getMainViewportRenderPassId();
-    mesh.overrideRenderingFillMode = null;
-    if (typeof mesh.setMaterialForRenderPass === 'function') {
-      mesh.setMaterialForRenderPass(mainPassId, undefined);
-      if (this.viewportWireframeOverlayRenderPassId !== null) {
-        mesh.setMaterialForRenderPass(this.viewportWireframeOverlayRenderPassId, undefined);
-      }
-    }
-  }
-
-  private applyViewportShadingToMesh(mesh: Mesh): void {
-    if (!this.isViewportShadingTargetMesh(mesh)) {
-      if (this.viewportShadingAppliedMeshes.has(mesh)) {
-        this.clearViewportShadingFromMesh(mesh);
-        this.viewportShadingAppliedMeshes.delete(mesh);
-      }
-      return;
-    }
-
-    const mainPassId = this.getMainViewportRenderPassId();
-    const mode = this.viewportShadingMode;
-
-    if (mode === 'textured') {
-      this.clearViewportShadingFromMesh(mesh);
-      this.viewportShadingAppliedMeshes.delete(mesh);
-      return;
-    }
-
-    if (mode === 'solid') {
-      mesh.overrideRenderingFillMode = null;
-      const solidMat = this.getOrCreateViewportSolidMaterial();
-      if (typeof mesh.setMaterialForRenderPass === 'function') {
-        mesh.setMaterialForRenderPass(mainPassId, solidMat);
-        if (this.viewportWireframeOverlayRenderPassId !== null) {
-          mesh.setMaterialForRenderPass(this.viewportWireframeOverlayRenderPassId, undefined);
-        }
-      }
-      this.viewportShadingAppliedMeshes.add(mesh);
-      return;
-    }
-
-    if (mode === 'wireframe') {
-      if (typeof mesh.setMaterialForRenderPass === 'function') {
-        mesh.setMaterialForRenderPass(mainPassId, undefined);
-        if (this.viewportWireframeOverlayRenderPassId !== null) {
-          mesh.setMaterialForRenderPass(this.viewportWireframeOverlayRenderPassId, undefined);
-        }
-      }
-      mesh.overrideRenderingFillMode = Material.WireFrameFillMode;
-      this.viewportShadingAppliedMeshes.add(mesh);
-      return;
-    }
-
-    // mode === 'wireframe_overlay'
-    mesh.overrideRenderingFillMode = null;
-    if (typeof mesh.setMaterialForRenderPass === 'function') {
-      mesh.setMaterialForRenderPass(mainPassId, undefined);
-      const overlayPassId = this.ensureViewportWireframeOverlayRenderPassId();
-      if (overlayPassId !== null) {
-        mesh.setMaterialForRenderPass(overlayPassId, this.getOrCreateViewportWireframeOverlayMaterial());
-      }
-    }
-    this.viewportShadingAppliedMeshes.add(mesh);
-  }
-
-  private syncViewportShadingToScene(): void {
-    for (const tracked of Array.from(this.viewportShadingAppliedMeshes)) {
-      if (tracked.isDisposed()) {
-        this.viewportShadingAppliedMeshes.delete(tracked);
-        continue;
-      }
-      if (this.viewportShadingMode === 'textured' || !this.isViewportShadingTargetMesh(tracked)) {
-        this.clearViewportShadingFromMesh(tracked);
-        this.viewportShadingAppliedMeshes.delete(tracked);
-      }
-    }
-
-    if (this.viewportShadingMode === 'textured') {
-      return;
-    }
-
-    for (const mesh of this.scene.meshes) {
-      if (this.isViewportShadingTargetMesh(mesh)) {
-        this.applyViewportShadingToMesh(mesh);
-      }
-    }
-    this.viewportShadingLastMeshCount = this.scene.meshes.length;
-  }
-
-  private renderViewportWireframeOverlayPass(): void {
-    if (this.viewportShadingSuspendedForExport || this.viewportShadingMode !== 'wireframe_overlay') {
-      return;
-    }
-    if (this.scene.activeCamera && this.camera && this.scene.activeCamera !== this.camera) {
-      return;
-    }
-    const overlayPassId = this.ensureViewportWireframeOverlayRenderPassId();
-    if (overlayPassId === null) return;
-    const overlayMat = this.getOrCreateViewportWireframeOverlayMaterial();
-
-    const prevPassId = this.engine.currentRenderPassId;
-    this.engine.currentRenderPassId = overlayPassId;
-    try {
-      if (typeof this.engine.setDepthBuffer === 'function') {
-        this.engine.setDepthBuffer(true);
-      }
-      for (const mesh of this.scene.meshes) {
-        if (!this.isViewportShadingTargetMesh(mesh)) continue;
-        if (!mesh.isEnabled() || !mesh.isVisible || mesh.visibility <= 0 || mesh.getTotalVertices() <= 0) {
-          continue;
-        }
-        if (this.isMeshWireframe(mesh)) continue;
-        if (!mesh.subMeshes || mesh.subMeshes.length === 0) continue;
-        if (
-          typeof mesh.getMaterialForRenderPass === 'function' &&
-          mesh.getMaterialForRenderPass(overlayPassId) !== overlayMat
-        ) {
-          mesh.setMaterialForRenderPass(overlayPassId, overlayMat);
-          this.viewportShadingAppliedMeshes.add(mesh);
-        }
-        for (const subMesh of mesh.subMeshes) {
-          subMesh.render(true);
-        }
-      }
-    } finally {
-      this.engine.currentRenderPassId = prevPassId;
-    }
-  }
-
-  private suspendViewportShadingForExport(): () => void {
-    if (this.viewportShadingMode === 'textured' && this.viewportShadingAppliedMeshes.size === 0) {
-      return () => {};
-    }
-    this.viewportShadingSuspendedForExport = true;
-    for (const mesh of Array.from(this.viewportShadingAppliedMeshes)) {
-      if (mesh.isDisposed()) {
-        this.viewportShadingAppliedMeshes.delete(mesh);
-      } else {
-        this.clearViewportShadingFromMesh(mesh);
-      }
-    }
-    return () => {
-      this.viewportShadingSuspendedForExport = false;
-      this.syncViewportShadingToScene();
-    };
-  }
-
-  private syncViewportShadingIfDirty(): void {
-    if (this.viewportShadingSuspendedForExport) return;
-    const meshCountChanged =
-      this.viewportShadingMode !== 'textured' &&
-      this.scene.meshes.length !== this.viewportShadingLastMeshCount;
-    if (this.viewportShadingDirty || meshCountChanged) {
-      this.viewportShadingDirty = false;
-      this.syncViewportShadingToScene();
-    }
-  }
-
-  private initViewportShadingObservers(): void {
-    this.viewportShadingNewMeshObserver = this.scene.onNewMeshAddedObservable.add(() => {
-      if (this.viewportShadingSuspendedForExport || this.viewportShadingMode === 'textured') return;
-      this.viewportShadingDirty = true;
-    });
-
-    this.viewportShadingBeforeRenderObserver = this.scene.onBeforeRenderObservable.add(() => {
-      this.syncViewportShadingIfDirty();
-    });
-
-    this.viewportShadingAfterDrawObserver = this.scene.onAfterDrawPhaseObservable.add(() => {
-      this.renderViewportWireframeOverlayPass();
-    });
-  }
-
-  private disposeViewportShadingResources(): void {
-    if (this.viewportShadingNewMeshObserver) {
-      this.scene?.onNewMeshAddedObservable?.remove(this.viewportShadingNewMeshObserver);
-      this.viewportShadingNewMeshObserver = null;
-    }
-    if (this.viewportShadingBeforeRenderObserver) {
-      this.scene?.onBeforeRenderObservable?.remove(this.viewportShadingBeforeRenderObserver);
-      this.viewportShadingBeforeRenderObserver = null;
-    }
-    if (this.viewportShadingAfterDrawObserver) {
-      this.scene?.onAfterDrawPhaseObservable?.remove(this.viewportShadingAfterDrawObserver);
-      this.viewportShadingAfterDrawObserver = null;
-    }
-    for (const mesh of Array.from(this.viewportShadingAppliedMeshes)) {
-      if (!mesh.isDisposed()) {
-        this.clearViewportShadingFromMesh(mesh);
-      }
-    }
-    this.viewportShadingAppliedMeshes.clear();
-    if (this.viewportWireframeOverlayRenderPassId !== null && this.engine?.releaseRenderPassId) {
-      this.engine.releaseRenderPassId(this.viewportWireframeOverlayRenderPassId);
-      this.viewportWireframeOverlayRenderPassId = null;
-    }
-    if (this.viewportSolidMaterial) {
-      this.viewportSolidMaterial.dispose();
-      this.viewportSolidMaterial = null;
-    }
-    if (this.viewportWireframeOverlayMaterial) {
-      this.viewportWireframeOverlayMaterial.dispose();
-      this.viewportWireframeOverlayMaterial = null;
-    }
-  }
-
-  public getOrbitPivotTarget(): Vector3 {
-    return this.resolveViewportRotationTarget();
-  }
-
-  private resolveViewportRotationTarget(): Vector3 {
-    const collectTargetMeshes = (): AbstractMesh[] => {
-      const result: AbstractMesh[] = [];
-      const seen = new Set<AbstractMesh>();
-      const addMesh = (mesh: AbstractMesh | null | undefined) => {
-        if (!mesh || mesh.isDisposed() || !mesh.isEnabled() || seen.has(mesh)) return;
-        seen.add(mesh);
-        result.push(mesh);
-      };
-
-      const selectedSources: TransformNode[] =
-        this.selectedNodes.length > 0
-          ? this.selectedNodes
-          : this.selectedMesh
-            ? [this.selectedMesh]
-            : [];
-
-      for (const node of selectedSources) {
-        if (!node || node.isDisposed()) continue;
-        if (node instanceof AbstractMesh) {
-          addMesh(node);
-        }
-        for (const child of node.getChildMeshes()) {
-          addMesh(child);
-        }
-      }
-
-      if (result.length > 0) return result;
-
-      for (const mesh of this.scene.meshes) {
-        if (!this.isEditorHelper(mesh) && mesh !== this.gridMesh && mesh instanceof Mesh && mesh.getTotalVertices() > 0) {
-          addMesh(mesh);
-        }
-      }
-      return result;
-    };
-
-    const targetMeshes = collectTargetMeshes();
-    let min = new Vector3(Infinity, Infinity, Infinity);
-    let max = new Vector3(-Infinity, -Infinity, -Infinity);
-    let hasBounds = false;
-
-    for (const mesh of targetMeshes) {
-      mesh.computeWorldMatrix(true);
-      const b = mesh.getBoundingInfo()?.boundingBox;
-      if (!b) continue;
-      const minW = b.minimumWorld;
-      const maxW = b.maximumWorld;
-      if (
-        isFinite(minW.x) &&
-        isFinite(minW.y) &&
-        isFinite(minW.z) &&
-        isFinite(maxW.x) &&
-        isFinite(maxW.y) &&
-        isFinite(maxW.z)
-      ) {
-        min = Vector3.Minimize(min, minW);
-        max = Vector3.Maximize(max, maxW);
-        hasBounds = true;
-      }
-    }
-
-    if (hasBounds) {
-      return min.add(max).scale(0.5);
-    }
-
-    return this.touchOrbitTarget.clone();
-  }
-
-  public updateViewportRotation(nowMs?: number): void {
-    if (!this.viewportRotationActive || this.cameraHasNativeAutoRotation || !this.camera) {
-      return;
-    }
-
-    const now = typeof nowMs === 'number' ? nowMs : typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (this.viewportRotationLastTime === null) {
-      this.viewportRotationLastTime = now;
-      this.camera.rotationQuaternion = null;
-      this.camera.setTarget(this.viewportRotationTarget);
-      return;
-    }
-
-    const dt = Math.min(Math.max((now - this.viewportRotationLastTime) / 1000, 0), 0.1);
-    this.viewportRotationLastTime = now;
-    if (dt <= 0) return;
-
-    const offset = this.camera.position.subtract(this.viewportRotationTarget);
-    const horizontalRadius = Math.hypot(offset.x, offset.z);
-    if (horizontalRadius < 0.01) {
-      return;
-    }
-
-    const deltaAngle = this.viewportRotationSpeed * dt;
-    const cosA = Math.cos(deltaAngle);
-    const sinA = Math.sin(deltaAngle);
-    const nextX = offset.x * cosA - offset.z * sinA;
-    const nextZ = offset.x * sinA + offset.z * cosA;
-
-    this.camera.position.set(
-      this.viewportRotationTarget.x + nextX,
-      this.viewportRotationTarget.y + offset.y,
-      this.viewportRotationTarget.z + nextZ
-    );
-    this.camera.rotationQuaternion = null;
-    this.camera.setTarget(this.viewportRotationTarget);
-  }
-
-  public setClearColor(hex: string): void {
-    this.sceneParams.clearColor = this.normalizeHexColor(hex, '#141820');
-    this.applySceneBackground();
-  }
-
-  public setClearColorSecondary(hex: string): void {
-    this.sceneParams.clearColorSecondary = this.normalizeHexColor(hex, '#263248');
-    this.applySceneBackground();
-  }
-
-  public setSceneBackgroundMode(mode: SceneBackgroundMode): void {
-    const valid: SceneBackgroundMode =
-      mode === 'linear' || mode === 'radial' || mode === 'solid' ? mode : 'solid';
-    this.sceneParams.sceneBackgroundMode = valid;
-    this.applySceneBackground();
-  }
-
-  public applySceneBackground(): void {
-    const primaryHex = this.normalizeHexColor(this.sceneParams.clearColor, '#141820');
-    const secondaryHex = this.normalizeHexColor(this.sceneParams.clearColorSecondary, '#263248');
-    this.sceneParams.clearColor = primaryHex;
-    this.sceneParams.clearColorSecondary = secondaryHex;
-    this.scene.clearColor = Color4.FromHexString(primaryHex + 'ff');
-
-    const mode = this.sceneParams.sceneBackgroundMode;
-    if (mode === 'solid') {
-      if (this.backgroundGradientLayer) {
-        this.backgroundGradientLayer.dispose();
-        this.backgroundGradientLayer = null;
-      }
-      if (this.backgroundGradientTexture) {
-        this.backgroundGradientTexture.dispose();
-        this.backgroundGradientTexture = null;
-      }
-      return;
-    }
-
-    const c1 = Color3.FromHexString(primaryHex);
-    const c2 = Color3.FromHexString(secondaryHex);
-    const r1 = Math.round(c1.r * 255);
-    const g1 = Math.round(c1.g * 255);
-    const b1 = Math.round(c1.b * 255);
-    const r2 = Math.round(c2.r * 255);
-    const g2 = Math.round(c2.g * 255);
-    const b2 = Math.round(c2.b * 255);
-
-    let width = 1;
-    let height = 256;
-    let pixels: Uint8Array;
-
-    if (mode === 'linear') {
-      pixels = new Uint8Array(width * height * 4);
-      for (let y = 0; y < height; y++) {
-        // invertY=false: y=0 is bottom (v=0), y=height-1 is top (v=1); primary at top, secondary at bottom
-        const t = 1 - y / (height - 1);
-        const offset = y * 4;
-        pixels[offset] = Math.round(r1 + (r2 - r1) * t);
-        pixels[offset + 1] = Math.round(g1 + (g2 - g1) * t);
-        pixels[offset + 2] = Math.round(b1 + (b2 - b1) * t);
-        pixels[offset + 3] = 255;
-      }
-    } else {
-      width = 128;
-      height = 128;
-      pixels = new Uint8Array(width * height * 4);
-      const maxDist = Math.SQRT1_2;
-      for (let y = 0; y < height; y++) {
-        const dy = y / (height - 1) - 0.5;
-        for (let x = 0; x < width; x++) {
-          const dx = x / (width - 1) - 0.5;
-          const dist = Math.min(1, Math.hypot(dx, dy) / maxDist);
-          const t = dist * dist * (3 - 2 * dist);
-          const offset = (y * width + x) * 4;
-          pixels[offset] = Math.round(r1 + (r2 - r1) * t);
-          pixels[offset + 1] = Math.round(g1 + (g2 - g1) * t);
-          pixels[offset + 2] = Math.round(b1 + (b2 - b1) * t);
-          pixels[offset + 3] = 255;
-        }
-      }
-    }
-
-    if (this.backgroundGradientTexture) {
-      this.backgroundGradientTexture.dispose();
-    }
-    const tex = RawTexture.CreateRGBATexture(
-      pixels,
-      width,
-      height,
-      this.scene,
-      false,
-      false,
-      Texture.BILINEAR_SAMPLINGMODE
-    );
-    tex.name = 'editor_background_gradient_tex';
-    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
-    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
-    this.backgroundGradientTexture = tex;
-
-    if (!this.backgroundGradientLayer) {
-      this.backgroundGradientLayer = new Layer('editor_background_gradient', null, this.scene, true);
-    }
-    this.backgroundGradientLayer.texture = tex;
-  }
-
-  public setGridVisible(visible: boolean): void {
-    this.sceneParams.grid = visible;
-    if (this.gridMesh) this.gridMesh.setEnabled(visible);
-  }
-
-  public setGridSize(size: number): void {
-    this.sceneParams.gridSize = size;
-    if (this.gridMesh && !this.gridMesh.isDisposed()) {
-      this.gridMesh.dispose();
-    }
-    this.gridMesh = MeshBuilder.CreateGround('editor_ground_grid', { width: size, height: size }, this.scene);
-    this.gridMesh.material = this.gridMaterial;
-    this.gridMesh.position.y = -0.001;
-    this.gridMesh.isPickable = true;
-    this.gridMesh.alphaIndex = this.sceneParams.gridFillTransparent ? -10 : Number.MAX_VALUE;
-    this.gridMesh.setEnabled(this.sceneParams.grid);
-    (this.gridMesh as any).metadata = { isEditorHelper: true };
-  }
-
-  public setGridLineColor(hex: string): void {
-    this.sceneParams.gridLineColor = this.normalizeHexColor(hex, '#3299fd');
-    this.applyGridAppearance();
-  }
-
-  public setGridFillColor(hex: string): void {
-    this.sceneParams.gridFillColor = this.normalizeHexColor(hex, '#ffffff');
-    this.applyGridAppearance();
-  }
-
-  public setGridFillTransparent(transparent: boolean): void {
-    this.sceneParams.gridFillTransparent = !!transparent;
-    this.applyGridAppearance();
-  }
-
-  public setAmbientIntensity(val: number): void {
-    this.sceneParams.ambientLight = val;
-    this.ambientLight.intensity = val;
-  }
-
-  public setSunIntensity(val: number): void {
-    this.sceneParams.sunLight = val;
-    this.sunLight.intensity = val;
-  }
-
-  public setCameraSpeed(val: number): void {
-    this.sceneParams.cameraSpeed = val;
-    this.camera.speed = val;
-  }
-
-  public setTranslateSnap(val: number): void {
-    this.sceneParams.translateSnap = Math.max(0.001, Number(val) || 0.1);
-    if (this.isSnapModifierActive) {
-      this.updateGizmoSnapping(true);
-    }
-  }
-
-  public setRotateSnap(val: number): void {
-    this.sceneParams.rotateSnap = Math.max(0.1, Number(val) || 5);
-    if (this.isSnapModifierActive) {
-      this.updateGizmoSnapping(true);
-    }
-  }
-
-  public setMeshSelectionColor(hex: string): void {
-    this.sceneParams.meshSelectionColor = this.normalizeHexColor(hex, '#3399ff');
-    this.applySelectionHighlights();
-  }
-
-  public setFaceSelectionColor(hex: string): void {
-    this.sceneParams.faceSelectionColor = this.normalizeHexColor(hex, '#ffcc33');
-    if (this.facetHighlightMesh && !this.facetHighlightMesh.isDisposed()) {
-      this.facetHighlightMesh.color = this.getFaceSelectionColor3();
-    }
-  }
-
-  public setVertexColor(hex: string): void {
-    this.sceneParams.vertexColor = this.normalizeHexColor(hex, '#00d9ff');
-    this.refreshVertexHandleColors();
-  }
-
-  public setVertexSelectionColor(hex: string): void {
-    this.sceneParams.vertexSelectionColor = this.normalizeHexColor(hex, '#ffa61a');
-    this.refreshVertexHandleColors();
-  }
-
-  public setVoxelToolColor(hex: string): void {
-    this.sceneParams.voxelToolColor = this.normalizeHexColor(hex, '#ffd91a');
-    this.voxelPainter?.refreshHighlightColor();
-  }
-
-  public setHighPolyHighlightThreshold(tris: number): void {
-    const clamped = Math.max(0, Math.min(10000000, Math.round(Number.isFinite(tris) ? tris : 200000)));
-    this.sceneParams.highPolyHighlightThreshold = clamped;
-    this.applySelectionHighlights();
-  }
-
-  public setIdleRenderThrottling(enabled: boolean): void {
-    this.sceneParams.idleRenderThrottling = Boolean(enabled);
-    this.markRenderDirty();
-  }
-
-  public setSnapModifierActive(active: boolean): void {
-    if (this.isSnapModifierActive === active) return;
-    this.isSnapModifierActive = active;
-    this.updateGizmoSnapping(active);
-  }
 
   public updateGizmoSnapping(snappingActive?: boolean): void {
     const isSnap = snappingActive !== undefined ? snappingActive : this.isSnapModifierActive;
@@ -13738,6 +3760,7 @@ export class MeshEditorService {
       this.gizmoManager.gizmos.rotationGizmo.snapDistance = isSnap ? ((snapDeg * Math.PI) / 180) : 0;
     }
   }
+
 
   public setGizmoMode(mode: 'translate' | 'rotate' | 'scale' | 'bounds'): void {
     this.gizmoMode = mode;
@@ -13751,342 +3774,247 @@ export class MeshEditorService {
     this.refreshGizmoAttachment();
   }
 
+
+  /** @internal */
+  public attachGizmoTarget(target: TransformNode | null): void {
+    if (!this.gizmoManager) return;
+    if (!target || target.isDisposed?.()) {
+      this.gizmoManager.attachToMesh(null);
+      this.gizmoManager.attachToNode(null);
+      return;
+    }
+    if (this.gizmoMode === 'bounds') {
+      if (target instanceof AbstractMesh) {
+        this.gizmoManager.attachToMesh(target);
+        if (this.gizmoManager.gizmos.boundingBoxGizmo) {
+          this.gizmoManager.gizmos.boundingBoxGizmo.includeChildPredicate = (m) => !this.isEditorHelper(m);
+          this.gizmoManager.gizmos.boundingBoxGizmo.updateBoundingBox();
+        }
+      } else {
+        // BoundingBoxGizmo requires an AbstractMesh (attachedMesh); plain TransformNodes cannot be attached safely
+        this.gizmoManager.attachToMesh(null);
+        this.gizmoManager.attachToNode(null);
+      }
+    } else {
+      this.gizmoManager.attachToNode(target);
+    }
+  }
+
+
   public setSceneInteractionLocked(locked: boolean): void {
     this.isSceneInteractionLocked = locked;
     if (locked) {
       this.isMarqueeCandidate = false;
       this.isMarqueeActive = false;
       this.hideMarqueeVisual();
-      this.gizmoManager.attachToNode(null);
+      this.attachGizmoTarget(null);
     } else {
       this.refreshGizmoAttachment();
     }
   }
 
+
   public refreshGizmoAttachment(): void {
     if (this.isSceneInteractionLocked) {
-      this.gizmoManager.attachToNode(null);
+      this.attachGizmoTarget(null);
       return;
     }
     if (this.selectedNodes.length === 0) {
-      this.gizmoManager.attachToNode(null);
+      this.attachGizmoTarget(null);
     } else if (this.selectedNodes.length === 1) {
       const single = this.selectedNodes[0];
       if (this.facetEditorActive && this.facetEditMode === 'vertex') {
         if (this.selectedVertexIndex !== null) {
           this.attachVertexGizmo();
         } else {
-          this.gizmoManager.attachToNode(null);
+          this.attachGizmoTarget(null);
         }
       } else {
-        this.gizmoManager.attachToNode(single);
+        this.attachGizmoTarget(single);
       }
     } else {
       if (!this.selectionProxyActive || !this.selectionProxyNode || this.selectionProxyNode.isDisposed()) {
         this.setupSelectionProxy();
       } else {
-        this.gizmoManager.attachToNode(this.selectionProxyNode);
+        this.attachGizmoTarget(this.selectionProxyNode);
       }
     }
+  }
+
+  // --- Delegated to ViewportAndSceneSettingsService ---
+  public focusOnSelected(): void {
+    this.viewportService.focusOnSelected();
+  }
+
+  public focusOnAll(): void {
+    this.viewportService.focusOnAll();
+  }
+
+  public focusOnTarget(target: TransformNode): void {
+    this.viewportService.focusOnTarget(target);
+  }
+
+  public resetCamera(): void {
+    this.viewportService.resetCamera();
+  }
+
+  public isViewportRotationActive(): boolean {
+    return this.viewportService.isViewportRotationActive();
+  }
+
+  public setViewportRotation(enabled: boolean): void {
+    this.viewportService.setViewportRotation(enabled);
+  }
+
+  public toggleViewportRotation(): boolean {
+    return this.viewportService.toggleViewportRotation();
+  }
+
+  public getViewportShadingMode(): ViewportShadingMode {
+    return this.viewportService.getViewportShadingMode();
+  }
+
+  public getViewportShadingModeLabel(mode: ViewportShadingMode = this.viewportShadingMode): string {
+    return this.viewportService.getViewportShadingModeLabel(mode);
+  }
+
+  public setViewportShadingMode(mode: ViewportShadingMode): ViewportShadingMode {
+    return this.viewportService.setViewportShadingMode(mode);
+  }
+
+  public toggleViewportWireframe(): ViewportShadingMode {
+    return this.viewportService.toggleViewportWireframe();
+  }
+
+  public applyViewportShadingToMesh(mesh: Mesh): void {
+    this.viewportService.applyViewportShadingToMesh(mesh);
+  }
+
+  public suspendViewportShadingForExport(): () => void {
+    return this.viewportService.suspendViewportShadingForExport();
+  }
+
+  private initViewportShadingObservers(): void {
+    this.viewportService.initViewportShadingObservers();
+  }
+
+  private disposeViewportShadingResources(): void {
+    this.viewportService.disposeViewportShadingResources();
+  }
+
+  public getOrbitPivotTarget(): Vector3 {
+    return this.viewportService.getOrbitPivotTarget();
+  }
+
+  public updateViewportRotation(nowMs?: number): void {
+    this.viewportService.updateViewportRotation(nowMs);
+  }
+
+  public setClearColor(hex: string): void {
+    this.viewportService.setClearColor(hex);
+  }
+
+  public setClearColorSecondary(hex: string): void {
+    this.viewportService.setClearColorSecondary(hex);
+  }
+
+  public setSceneBackgroundMode(mode: SceneBackgroundMode): void {
+    this.viewportService.setSceneBackgroundMode(mode);
+  }
+
+  public applySceneBackground(): void {
+    this.viewportService.applySceneBackground();
+  }
+
+  public setGridVisible(visible: boolean): void {
+    this.viewportService.setGridVisible(visible);
+  }
+
+  public setGridSize(size: number): void {
+    this.viewportService.setGridSize(size);
+  }
+
+  public setGridLineColor(hex: string): void {
+    this.viewportService.setGridLineColor(hex);
+  }
+
+  public setGridFillColor(hex: string): void {
+    this.viewportService.setGridFillColor(hex);
+  }
+
+  public setGridFillTransparent(transparent: boolean): void {
+    this.viewportService.setGridFillTransparent(transparent);
+  }
+
+  public setAmbientIntensity(val: number): void {
+    this.viewportService.setAmbientIntensity(val);
+  }
+
+  public setSunIntensity(val: number): void {
+    this.viewportService.setSunIntensity(val);
+  }
+
+  public setCameraSpeed(val: number): void {
+    this.viewportService.setCameraSpeed(val);
+  }
+
+  public setTranslateSnap(val: number): void {
+    this.viewportService.setTranslateSnap(val);
+  }
+
+  public setRotateSnap(val: number): void {
+    this.viewportService.setRotateSnap(val);
+  }
+
+  public setMeshSelectionColor(hex: string): void {
+    this.viewportService.setMeshSelectionColor(hex);
+  }
+
+  public setFaceSelectionColor(hex: string): void {
+    this.viewportService.setFaceSelectionColor(hex);
+  }
+
+  public setVertexColor(hex: string): void {
+    this.viewportService.setVertexColor(hex);
+  }
+
+  public setVertexSelectionColor(hex: string): void {
+    this.viewportService.setVertexSelectionColor(hex);
+  }
+
+  public setVoxelToolColor(hex: string): void {
+    this.viewportService.setVoxelToolColor(hex);
+  }
+
+  public setHighPolyHighlightThreshold(tris: number): void {
+    this.viewportService.setHighPolyHighlightThreshold(tris);
+  }
+
+  public setIdleRenderThrottling(enabled: boolean): void {
+    this.viewportService.setIdleRenderThrottling(enabled);
+  }
+
+  public setSnapModifierActive(active: boolean): void {
+    this.viewportService.setSnapModifierActive(active);
   }
 
   public updateGridForModel(radius: number): void {
-    const desiredSize = Math.max(20, Math.ceil((radius * 3) / 20) * 20);
-    if (desiredSize !== this.sceneParams.gridSize) {
-      this.setGridSize(desiredSize);
-    }
+    this.viewportService.updateGridForModel(radius);
   }
 
   public getMeshTriangleCount(mesh: AbstractMesh | null | undefined): number {
-    if (!mesh || mesh.isDisposed?.()) return 0;
-    if (isGaussianSplatMesh(mesh)) return 0;
-    if (mesh instanceof LinesMesh) return 0;
-    const className = typeof mesh.getClassName === 'function' ? mesh.getClassName() : '';
-    if (className === 'LinesMesh' || className === 'DashedLinesMesh') return 0;
-
-    const idxCount = typeof mesh.getTotalIndices === 'function' ? mesh.getTotalIndices() : 0;
-    const vertCount = typeof mesh.getTotalVertices === 'function' ? mesh.getTotalVertices() : 0;
-    const baseTris = idxCount > 0 ? Math.floor(idxCount / 3) : Math.floor(vertCount / 3);
-    if (baseTris <= 0) return 0;
-
-    const thinCount =
-      typeof (mesh as any).thinInstanceCount === 'number' ? (mesh as any).thinInstanceCount : 0;
-    return thinCount > 0 ? baseTris * thinCount : baseTris;
+    return this.viewportService.getMeshTriangleCount(mesh);
   }
 
   public updateStats(): void {
-    const counted = new Set<AbstractMesh>();
-    let count = 0;
-    let totalPolys = 0;
-
-    for (const m of this.importedMeshes) {
-      if (!m || m.isDisposed?.() || counted.has(m)) continue;
-      counted.add(m);
-      count++;
-      totalPolys += this.getMeshTriangleCount(m);
-    }
-
-    // Also include live, enabled user meshes in the scene that were not pushed into
-    // importedMeshes (such as InstancedMesh instances created by procedural scripts).
-    if (this.scene && Array.isArray(this.scene.meshes)) {
-      for (const m of this.scene.meshes) {
-        if (
-          !m ||
-          counted.has(m) ||
-          m.isDisposed?.() ||
-          !m.isEnabled?.() ||
-          this.isEditorHelper(m) ||
-          this.isGizmoMesh(m)
-        ) {
-          continue;
-        }
-        const tris = this.getMeshTriangleCount(m);
-        if (tris > 0 || isGaussianSplatMesh(m)) {
-          counted.add(m);
-          count++;
-          totalPolys += tris;
-        }
-      }
-    }
-
-    this.cachedTotalScenePolys = totalPolys;
-    this.events.onStatsUpdated?.(count, totalPolys);
+    this.viewportService.updateStats();
   }
 
-  /* =========================================================================
-     17. SCREENSHOT CAPTURE
-     ========================================================================= */
-
-  /**
-   * Returns a suggested base filename (without extension) if a model or named object is active,
-   * or an empty string when no meaningful name is available.
-   */
   public getSuggestedScreenshotName(): string {
-    const hasSceneContent =
-      this.importedMeshes.length > 0 ||
-      this.groups.length > 0 ||
-      (this.voxelPainter && this.voxelPainter.blocks.size > 0) ||
-      (this.pathExtrusion && this.pathExtrusion.paths.length > 0);
-
-    if (hasSceneContent) {
-      const currentBase = (this.currentFilename || '').replace(/\.[^/.]+$/, '').trim();
-      const exportName = (this.exportParams?.filename || '').trim();
-
-      if (
-        exportName &&
-        exportName !== MeshEditorService.DEFAULT_SCENE_NAME &&
-        exportName !== 'model_edited'
-      ) {
-        return exportName;
-      }
-      if (this.hasCustomSceneName && this.sceneName && this.sceneName !== MeshEditorService.DEFAULT_SCENE_NAME) {
-        return this.sceneName;
-      }
-      if (this.currentFilename && this.currentFilename !== 'model.glb' && currentBase) {
-        return currentBase;
-      }
-    }
-
-    if (this.selectedNodes.length === 1) {
-      const name = (this.selectedNodes[0]?.name || '').trim();
-      if (name && name !== '__root__') return name;
-    }
-
-    if (this.selectedMesh?.name) {
-      const name = this.selectedMesh.name.trim();
-      if (name && name !== '__root__') return name;
-    }
-
-    if (this.currentModelRoot?.name) {
-      const name = this.currentModelRoot.name.trim();
-      if (name && name !== '__root__') return name;
-    }
-
-    if (this.groups.length === 1 && this.groups[0]?.name) {
-      const name = this.groups[0].name.trim();
-      if (name && name !== '__root__') return name;
-    }
-
-    if (this.importedMeshes.length === 1 && this.importedMeshes[0]?.name) {
-      const name = this.importedMeshes[0].name.trim();
-      if (name && name !== '__root__') return name;
-    }
-
-    return '';
+    return this.viewportService.getSuggestedScreenshotName();
   }
 
-  private sanitizeScreenshotBaseName(rawName?: string): string {
-    const stripped = (rawName || '')
-      .trim()
-      .replace(/\.(jpe?g|png|zip)$/i, '')
-      .replace(/[\\/?%*:|"<>]/g, '_')
-      .trim();
-    return stripped || 'screenshot';
-  }
-
-  private computeScreenshotOrbitPivot(cam: UniversalCamera): Vector3 {
-    const validMeshes = this.scene.meshes.filter(
-      (m) =>
-        !this.isEditorHelper(m) &&
-        m !== this.gridMesh &&
-        m instanceof Mesh &&
-        m.getTotalVertices() > 0 &&
-        m.isVisible &&
-        m.isEnabled()
-    ) as Mesh[];
-
-    let min = new Vector3(Infinity, Infinity, Infinity);
-    let max = new Vector3(-Infinity, -Infinity, -Infinity);
-    let hasBounds = false;
-
-    for (const m of validMeshes) {
-      m.computeWorldMatrix(true);
-      const b = m.getBoundingInfo()?.boundingBox;
-      if (!b) continue;
-      const minW = b.minimumWorld;
-      const maxW = b.maximumWorld;
-      if (
-        isFinite(minW.x) &&
-        isFinite(minW.y) &&
-        isFinite(minW.z) &&
-        isFinite(maxW.x) &&
-        isFinite(maxW.y) &&
-        isFinite(maxW.z)
-      ) {
-        min = Vector3.Minimize(min, minW);
-        max = Vector3.Maximize(max, maxW);
-        hasBounds = true;
-      }
-    }
-
-    cam.computeWorldMatrix();
-    const forward = cam.getDirection(Vector3.Forward()).normalize();
-
-    if (hasBounds) {
-      const center = min.add(max).scale(0.5);
-      const toCenter = center.subtract(cam.position);
-      if (Vector3.Dot(toCenter, forward) > 0.01) {
-        return center;
-      }
-      const fallbackDist = Math.max(toCenter.length(), 4);
-      return cam.position.add(forward.scale(fallbackDist));
-    }
-
-    const defaultTarget = new Vector3(0, 1, 0);
-    if (Vector3.Dot(defaultTarget.subtract(cam.position), forward) > 0.01) {
-      return defaultTarget;
-    }
-    return cam.position.add(forward.scale(6));
-  }
-
-  private decodeDataUrlToBytes(dataUrl: string): Uint8Array {
-    const commaIdx = dataUrl.indexOf(',');
-    const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return bytes;
-  }
-
-  private captureCanvasJpegBytes(quality = 0.92): Uint8Array {
-    this.scene.render();
-    const dataUrl =
-      this.canvas && typeof this.canvas.toDataURL === 'function'
-        ? this.canvas.toDataURL('image/jpeg', quality)
-        : '';
-    if (!dataUrl || !dataUrl.startsWith('data:image/')) {
-      throw new Error('Could not capture JPEG image from the 3D viewport canvas.');
-    }
-    return this.decodeDataUrlToBytes(dataUrl);
-  }
-
-  /**
-   * Captures one JPEG ('current') or a turntable ZIP archive ('4-directions' / '8-directions')
-   * of JPEG images with the ground grid temporarily hidden.
-   */
   public captureScreenshots(mode: ScreenshotMode, baseFilename?: string): ScreenshotCaptureResult {
-    const baseName = this.sanitizeScreenshotBaseName(baseFilename);
-    const cam = this.camera;
-
-    const wasGridEnabled = this.gridMesh ? this.gridMesh.isEnabled() : this.sceneParams.grid;
-    if (this.gridMesh) {
-      this.gridMesh.setEnabled(false);
-    }
-
-    const savedPos = cam ? cam.position.clone() : Vector3.Zero();
-    const savedRot = cam ? cam.rotation.clone() : Vector3.Zero();
-    const savedQuat = cam && cam.rotationQuaternion ? cam.rotationQuaternion.clone() : null;
-
-    try {
-      if (mode === 'current') {
-        const bytes = this.captureCanvasJpegBytes(0.92);
-        const blob = new Blob([bytes as unknown as BlobPart], { type: 'image/jpeg' });
-        return {
-          blob,
-          filename: `${baseName}.jpg`,
-          count: 1,
-          mode,
-        };
-      }
-
-      const directionCount = mode === '8-directions' ? 8 : 4;
-      const stepDeg = 360 / directionCount;
-      const entries: ZipEntryInput[] = [];
-
-      this.scene.render();
-      const pivot = cam ? this.computeScreenshotOrbitPivot(cam) : Vector3.Zero();
-      const offset = savedPos.subtract(pivot);
-
-      for (let i = 0; i < directionCount; i++) {
-        const deg = i * stepDeg;
-        const angleRad = (deg * Math.PI) / 180;
-
-        if (cam && i > 0) {
-          const rotMat = Matrix.RotationY(angleRad);
-          const rotatedOffset = Vector3.TransformCoordinates(offset, rotMat);
-          cam.position.copyFrom(pivot.add(rotatedOffset));
-
-          if (savedQuat) {
-            cam.rotationQuaternion = Quaternion.RotationAxis(Vector3.Up(), angleRad).multiply(savedQuat);
-          } else {
-            cam.rotationQuaternion = null;
-            cam.rotation.set(savedRot.x, savedRot.y + angleRad, savedRot.z);
-          }
-        }
-
-        const bytes = this.captureCanvasJpegBytes(0.92);
-        const indexLabel = String(i + 1).padStart(2, '0');
-        const degLabel = String(deg).padStart(3, '0');
-        entries.push({
-          name: `${baseName}_${indexLabel}_${degLabel}deg.jpg`,
-          data: bytes,
-        });
-      }
-
-      const zipBytes = createZipArchive(entries);
-      const blob = new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' });
-      return {
-        blob,
-        filename: `${baseName}.zip`,
-        count: directionCount,
-        mode,
-      };
-    } finally {
-      if (cam) {
-        cam.position.copyFrom(savedPos);
-        cam.rotation.copyFrom(savedRot);
-        cam.rotationQuaternion = savedQuat ? savedQuat.clone() : null;
-      }
-      if (this.gridMesh) {
-        this.gridMesh.setEnabled(wasGridEnabled);
-      }
-      try {
-        this.scene.render();
-      } catch {
-        // Ignore in headless/disposed environments
-      }
-    }
+    return this.viewportService.captureScreenshots(mode, baseFilename);
   }
 }

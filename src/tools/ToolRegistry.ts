@@ -60,6 +60,7 @@ import {
   CreateNodeGeometryTool,
   CreateNodeMaterialTool,
   BabylonMcpTool,
+  GenerateAssetPackTool,
 } from './builtin';
 
 /**
@@ -203,5 +204,6 @@ export function createDefaultToolRegistry(): ToolRegistry {
     new CreateNodeGeometryTool(),
     new CreateNodeMaterialTool(),
     new BabylonMcpTool(),
+    new GenerateAssetPackTool(),
   ]);
 }

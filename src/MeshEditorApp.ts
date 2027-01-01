@@ -906,6 +906,16 @@ export class MeshEditorApp {
       if (this.isAIGenerating) return;
       this.service.centerSelectedPivot();
     });
+    this.getElement('btnSnapToGround')?.addEventListener('click', () => {
+      this.closeAllDropdowns();
+      if (this.isAIGenerating) return;
+      this.service.snapSelectedToGround();
+    });
+    this.getElement('btnBakeTransform')?.addEventListener('click', () => {
+      this.closeAllDropdowns();
+      if (this.isAIGenerating) return;
+      this.service.bakeSelectedTransform();
+    });
     document.getElementById('btnExtractSubmesh')?.addEventListener('click', () => {
       this.closeAllDropdowns();
       if (this.isAIGenerating) return;

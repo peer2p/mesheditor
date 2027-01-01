@@ -144,9 +144,17 @@
               <span class="btn-label">Center Selection</span>
               <span class="shortcut-tag">F</span>
             </button>
-            <button class="dropdown-item" id="btnCenterPivot" title="Center pivot to mesh visual center">
+            <button class="dropdown-item" id="btnCenterPivot" title="Center pivot to visual center (recursively for transform nodes)">
               <span class="btn-icon"><i class="app-icon" data-lucide="target"></i></span>
               <span class="btn-label">Center Pivot</span>
+            </button>
+            <button class="dropdown-item" id="btnSnapToGround" title="Drop selected object onto the ground plane (Y = 0)">
+              <span class="btn-icon"><i class="app-icon" data-lucide="arrow-down-circle"></i></span>
+              <span class="btn-label">Snap to Ground</span>
+            </button>
+            <button class="dropdown-item" id="btnBakeTransform" title="Bake position, rotation, scale, and pivot permanently into mesh vertices">
+              <span class="btn-icon"><i class="app-icon" data-lucide="check-circle-2"></i></span>
+              <span class="btn-label">Bake Transform</span>
             </button>
             <div class="dropdown-divider"></div>
             <button class="dropdown-item" id="btnExtractSubmesh" title="Separate into loose parts or submeshes">

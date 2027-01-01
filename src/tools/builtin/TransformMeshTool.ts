@@ -55,7 +55,7 @@ export class TransformMeshTool extends AbstractTool {
     context.applyTransformArgs(mesh, args);
 
     if (args.centerPivot) {
-      context.service.centerMeshPivot(mesh);
+      context.service.centerNodePivot(mesh, true);
     }
     if (args.snapToGround) {
       mesh.computeWorldMatrix(true);

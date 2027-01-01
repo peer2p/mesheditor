@@ -21,12 +21,13 @@ export class MeshPropertiesEditorTool extends AbstractEditorTool {
 <h4><i class="app-icon" data-lucide="info"></i> Overview</h4>
 <p>The <strong>Mesh Properties</strong> panel provides CAD-grade numeric transform controls, pivot alignment tools, and geometry decomposition utilities for selected objects.</p>
 
-<h4><i class="app-icon" data-lucide="sliders"></i> Transform Controls</h4>
+<h4><i class="app-icon" data-lucide="sliders"></i> Transform &amp; Pivot Controls</h4>
 <ul>
   <li><strong>Position (X, Y, Z):</strong> Numeric coordinates in scene units.</li>
-  <li><strong>Rotation (X, Y, Z):</strong> Angular rotations in degrees.</li>
-  <li><strong>Scale (X, Y, Z):</strong> Axis scaling factors and convenient Uniform Scale slider.</li>
-  <li><strong>Bounding Box:</strong> Toggle visual wireframe bounding box volume.</li>
+  <li><strong>Rotation (X, Y, Z):</strong> Angular rotations in degrees (hold <code>Ctrl</code>/<code>Cmd</code> while scrubbing to snap to 15&deg; increments).</li>
+  <li><strong>Scale (X, Y, Z):</strong> Per-axis scale factors with a <strong>Link Axes</strong> toggle for proportional uniform scaling.</li>
+  <li><strong>Pivot (X, Y, Z):</strong> View and edit the local pivot point directly. Transform gizmos automatically anchor to the pivot, and quick buttons let you snap the pivot to <strong>Bottom-Center</strong>, <strong>Center Pivot</strong>, or reset to <code>(0, 0, 0)</code>.</li>
+  <li><strong>Pro Tips:</strong> Drag horizontally on any <strong>X / Y / Z</strong> badge to scrub values (hold <code>Shift</code> for fine precision, <code>Ctrl</code>/<code>Cmd</code> for coarse snapping). Double-click an axis badge to reset just that axis, or type math expressions like <code>90 / 2</code>, <code>1.5 + 0.25</code>, or <code>*=2</code>.</li>
 </ul>
 
 <h4><i class="app-icon" data-lucide="wrench"></i> Geometric Operations</h4>

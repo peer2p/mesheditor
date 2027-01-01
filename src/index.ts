@@ -1,4 +1,5 @@
 import { MeshEditorApp } from './MeshEditorApp';
+import { registerVector3ControlElement } from './components/Vector3Control';
 import { registerMeshEditorElement } from './web-component';
 
 export * from './types';
@@ -30,12 +31,13 @@ export * from './ai/LLMProviderAdapter';
 export * from './AIAgentService';
 export * from './MeshEditorService';
 export * from './MeshEditorApp';
-export * from './components/ViewportOrientationGizmo';
+export * from './components';
 export * from './web-component';
 
-// Automatically register <mesh-editor> Web Component in browser environments
+// Automatically register <mesh-editor> and <mesh-vector3-input> Web Components in browser environments
 if (typeof window !== 'undefined' && typeof customElements !== 'undefined') {
   registerMeshEditorElement();
+  registerVector3ControlElement();
 }
 
 // Auto-bootstrap standalone application when a top-level #renderCanvas is found in DOM

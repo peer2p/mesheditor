@@ -6,6 +6,7 @@ export type DockButtonStyle = 'labeled' | 'round';
 
 const DOCK_CATEGORIZED_STORAGE_KEY = 'mesheditor_dock_categorized';
 const DOCK_BUTTON_STYLE_STORAGE_KEY = 'mesheditor_dock_button_style';
+const DOCK_MINIMIZED_STORAGE_KEY = 'mesheditor_dock_minimized';
 const LEGACY_DOCK_VIEW_MODE_STORAGE_KEY = 'mesheditor_dock_view_mode';
 const DOCK_CATEGORY_ORDER: readonly string[] = [
   'Creation',
@@ -24,6 +25,7 @@ export class WindowLayoutService {
   private justFinishedDockDrag: boolean = false;
   private dockCategorized: boolean = true;
   private dockButtonStyle: DockButtonStyle = 'labeled';
+  private dockToolbarMinimized: boolean = false;
   private activeDockCategory: string | null = null;
   private lastActiveDockDialogId: string = '';
   private hoveredDockDialogId: string | null = null;
@@ -32,6 +34,37 @@ export class WindowLayoutService {
   constructor(private readonly app: MeshEditorAppHost) {
     this.dockCategorized = this.loadDockCategorized();
     this.dockButtonStyle = this.loadDockButtonStyle();
+    this.dockToolbarMinimized = this.loadDockToolbarMinimized();
+  }
+
+  private loadDockToolbarMinimized(): boolean {
+    try {
+      return localStorage.getItem(DOCK_MINIMIZED_STORAGE_KEY) === 'true';
+    } catch {
+      // Ignore storage access errors in restricted contexts
+    }
+    return false;
+  }
+
+  public isDockToolbarMinimized(): boolean {
+    return this.dockToolbarMinimized;
+  }
+
+  public setDockToolbarMinimized(minimized: boolean, save: boolean = true): void {
+    this.dockToolbarMinimized = Boolean(minimized);
+    if (save) {
+      try {
+        localStorage.setItem(DOCK_MINIMIZED_STORAGE_KEY, String(this.dockToolbarMinimized));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    this.app.tooltipManager?.hideAll(0);
+    this.renderDockToolbar();
+  }
+
+  public toggleDockToolbarMinimized(): void {
+    this.setDockToolbarMinimized(!this.dockToolbarMinimized);
   }
 
   private loadDockCategorized(): boolean {
@@ -432,11 +465,14 @@ export class WindowLayoutService {
 
     const isCategorized = this.dockCategorized;
     const isRound = this.dockButtonStyle === 'round';
+    const isMinimized = isCategorized && this.dockToolbarMinimized;
     dockBar.classList.toggle('is-categorized', isCategorized);
     dockBar.classList.toggle('is-uncategorized', !isCategorized);
+    dockBar.classList.toggle('is-minimized', isMinimized);
     dockBar.classList.toggle('view-labeled', !isRound);
     dockBar.classList.toggle('view-round', isRound);
     dockSlot?.classList.toggle('is-categorized', isCategorized);
+    dockSlot?.classList.toggle('is-minimized', isMinimized);
     dockSlot?.classList.toggle('view-labeled', !isRound);
     dockSlot?.classList.toggle('view-round', isRound);
     this.updateDockMenuStates();
@@ -483,6 +519,9 @@ export class WindowLayoutService {
       tab.classList.toggle('has-active-tool', hasActiveTool);
       tab.innerHTML = `<i class="app-icon" data-lucide="${cat.icon}"></i>`;
       tab.addEventListener('click', () => {
+        if (this.dockToolbarMinimized) {
+          this.setDockToolbarMinimized(false);
+        }
         this.setActiveDockCategory(cat.id);
       });
       categoryTabs.appendChild(tab);
@@ -532,7 +571,20 @@ export class WindowLayoutService {
       '<span class="dock-hover-sep" aria-hidden="true">&middot;</span>' +
       '<span class="dock-hover-label"></span>';
 
+    const minimizeBtn = document.createElement('button');
+    minimizeBtn.type = 'button';
+    minimizeBtn.className = 'dock-minimize-btn';
+    minimizeBtn.setAttribute('aria-expanded', String(!isMinimized));
+    minimizeBtn.setAttribute('aria-label', isMinimized ? 'Expand tools dock' : 'Minimize tools dock');
+    minimizeBtn.setAttribute('title', isMinimized ? 'Expand tools dock' : 'Minimize tools dock');
+    minimizeBtn.innerHTML = '<i class="app-icon" data-lucide="chevron-down"></i>';
+    minimizeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleDockToolbarMinimized();
+    });
+
     header.appendChild(categoryTabs);
+    header.appendChild(minimizeBtn);
     fragment.appendChild(header);
 
     // 2. Tools container (2-col labeled chips in categories mode; round category-tinted icon grid in icons mode)
@@ -641,7 +693,16 @@ export class WindowLayoutService {
     activeDialogCategory: string | null
   ): void {
     const isCategorized = this.dockCategorized;
+    const isMinimized = isCategorized && this.dockToolbarMinimized;
     const supportsFocusGroup = typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype;
+
+    const minimizeBtn = dockBar.querySelector<HTMLButtonElement>('.dock-minimize-btn');
+    if (minimizeBtn) {
+      const label = isMinimized ? 'Expand tools dock' : 'Minimize tools dock';
+      minimizeBtn.setAttribute('aria-expanded', String(!isMinimized));
+      minimizeBtn.setAttribute('aria-label', label);
+      minimizeBtn.setAttribute('title', label);
+    }
 
     dockBar.querySelectorAll<HTMLButtonElement>('.dock-category-tab').forEach((tab) => {
       const isSelected = tab.dataset.category === this.activeDockCategory;

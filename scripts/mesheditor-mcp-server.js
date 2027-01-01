@@ -186,6 +186,71 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'mesheditor_generate_asset_pack',
+    description:
+      'Prepares a cohesive 3D Asset Pack with a unified Style Bible, collision-free Pack_XX_ prefixes, non-overlapping Row/Shelf-Packing world coordinates (x, 0, z), and N ready-to-execute per-asset prompts for sequential execution via mesheditor_execute_babylon_code. Works without an internal Mesh Editor API key when `assets`, `requestedItems`, or `preset` is supplied (or uses the editor Phase-1 planner when an AI provider is configured).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        packName: { type: 'string', description: 'Optional pack title (e.g. "Medieval Dungeon Props").' },
+        themePrompt: {
+          type: 'string',
+          description: 'Overall theme, setting, and art-direction brief for the asset pack.',
+        },
+        requestedItems: {
+          type: 'string',
+          description: 'Optional comma- or newline-separated list of desired 3D assets.',
+        },
+        preset: {
+          type: 'string',
+          enum: ['medieval_dungeon', 'cozy_bakery', 'scifi_corridor', 'enchanted_forest'],
+          description: 'Optional built-in theme preset ID.',
+        },
+        assetCount: {
+          type: 'integer',
+          description: 'Number of distinct assets to prepare (1-30).',
+        },
+        styleBible: {
+          type: 'object',
+          description: 'Optional shared Style Bible applied uniformly to every asset prompt.',
+          properties: {
+            styleName: { type: 'string' },
+            summary: { type: 'string' },
+            palette: { type: 'array', items: { type: 'string' } },
+            materialsGuidance: { type: 'string' },
+            scaleGuidance: { type: 'string' },
+            detailBudget: { type: 'string' },
+          },
+        },
+        assets: {
+          type: 'array',
+          description: 'Optional structured asset specs [{ name, category?, targetSize?: [w,h,d], prompt? }].',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              category: { type: 'string' },
+              targetSize: { type: 'array', items: { type: 'number' } },
+              prompt: { type: 'string' },
+            },
+            required: ['name'],
+          },
+        },
+        padding: { type: 'number', description: 'Minimum clear gap in meters between shelf-packed assets (default 0.8).' },
+        maxRowWidth: { type: 'number', description: 'Optional max row width in meters (<= 0 auto-computes balanced grid).' },
+        maxPolygonsPerAsset: { type: 'integer', description: 'Optional per-asset triangle ceiling (default 25000).' },
+        useEditorPlanner: {
+          type: 'boolean',
+          description: 'When `assets` is omitted and Mesh Editor has an AI provider, run Phase-1 planning inside the editor (default true).',
+        },
+        includeFullScriptGuide: {
+          type: 'boolean',
+          description: 'Include full Script-First Babylon.js worker system guide in the response (default false).',
+        },
+      },
+    },
+  },
+  {
     name: 'mesheditor_create_node_geometry',
     description:
       'Creates or updates a procedural 3D mesh in the live Mesh Editor viewport from a Babylon.js Node Geometry (NGE) JSON graph, Babylon snippet ID, or built-in parametric preset.',
@@ -349,6 +414,20 @@ async function executeMcpTool(name, args = {}) {
       args: {
         toolName: 'modeler_execute_babylon_code',
         arguments: { code: String(args?.code || '') },
+      },
+    });
+    const out = res?.result?.output ?? res?.result;
+    return {
+      content: [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out, null, 2) }],
+    };
+  }
+
+  if (name === 'mesheditor_generate_asset_pack') {
+    const res = await callBridge('/api/mcp/relay/command', 'POST', {
+      command: 'execute_tool',
+      args: {
+        toolName: 'modeler_generate_asset_pack',
+        arguments: args || {},
       },
     });
     const out = res?.result?.output ?? res?.result;

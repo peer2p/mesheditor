@@ -22,6 +22,20 @@
 5. **Conversational Communication**:
    - Even if the user communicates in German, code changes, UI additions, and runtime artifacts must remain strictly English.
 
+## No Duplicate Implementations — Single Source of Truth & Delegation Policy
+
+**Under NO circumstances may duplicate or parallel implementations of the same functionality be left behind in the codebase** (especially in core services such as `src/MeshEditorService.ts`, `src/MeshEditorApp.ts`, and `src/services/*`).
+
+### Rules:
+1. **Single Source of Truth**:
+   - Whenever you introduce a newer, more general, or refactored implementation of an existing capability (e.g. pivot manipulation, transforms, selection, undo/redo recording, export, or UI controls), you MUST consolidate the logic into one canonical implementation.
+2. **Delegate or Remove Legacy Code**:
+   - Never keep an old copy of the logic side-by-side with the new implementation.
+   - If older public methods or APIs must remain for backwards compatibility, replace their bodies with thin **delegation calls** to the new canonical implementation.
+   - If an older helper is no longer needed, delete it immediately.
+3. **Diff Check Before Finishing**:
+   - Before completing any refactor or feature addition, audit your diff (`git diff`) to verify that replaced code was actually removed or delegated rather than duplicated.
+
 ## Top Toolbar Policy: No Quick-Toggle Buttons
 
 - **Do NOT add "Quick Toggle" buttons or quick-access tool buttons to the top toolbar (`#top-toolbar`).**

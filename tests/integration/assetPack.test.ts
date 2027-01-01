@@ -16,6 +16,8 @@ import {
   AssetPackPlan,
 } from '../../src/assetPack';
 import { AssetPackEditorTool, createBuiltinEditorTools } from '../../src/tools/editor';
+import { createDefaultToolRegistry } from '../../src/tools/ToolRegistry';
+import { GenerateAssetPackTool } from '../../src/tools/builtin/GenerateAssetPackTool';
 
 describe('AI Asset Pack Generator Tool', () => {
   it('registers AssetPackEditorTool under Creation with compiled English EJS template', () => {
@@ -454,6 +456,198 @@ return "Built crate";
     expect(runner.findSlotRootNode(mockApp, plan.slots[0])).not.toBeNull();
     expect(plan.slots[1].status).toBe('cancelled');
     expect(plan.slots[2].status).toBe('cancelled');
+
+    scene.dispose();
+    engine.dispose();
+  });
+});
+
+describe('MCP GenerateAssetPackTool (modeler_generate_asset_pack)', () => {
+  const createMockContext = (scene: Scene, aiAgent?: any): any => ({
+    scene,
+    service: {
+      isEditorHelper: () => false,
+      isGizmoMesh: () => false,
+    },
+    aiAgent,
+    materialRegistry: new Map(),
+  });
+
+  it('registers modeler_generate_asset_pack in default ToolRegistry', () => {
+    const registry = createDefaultToolRegistry();
+    expect(registry.has('modeler_generate_asset_pack')).toBe(true);
+    expect(registry.get('modeler_generate_asset_pack')).toBeInstanceOf(GenerateAssetPackTool);
+  });
+
+  it('returns unified Style Bible, non-overlapping shelf placements, and sequential prompts from caller assets without internal AI', async () => {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+
+    // Place an existing mesh at origin to verify pack offsets beside existing scene geometry
+    const existingBox = MeshBuilder.CreateBox('ExistingTower', { width: 4, height: 2, depth: 4 }, scene);
+    existingBox.position.set(0, 1, 0);
+    existingBox.computeWorldMatrix(true);
+
+    const tool = new GenerateAssetPackTool();
+    const raw = await tool.execute(
+      {
+        packName: 'Dungeon Props',
+        styleBible: {
+          styleName: 'Dark Fantasy PBR',
+          summary: 'Chunky beveled oak and hammered dark iron.',
+          palette: ['#6b4423', '#3a404a', '#d9822b'],
+          materialsGuidance: 'Rough oak 0.8, forged steel metallic 0.85 roughness 0.35.',
+        },
+        assets: [
+          { name: 'Wooden Barrel', category: 'Container', targetSize: [0.8, 1.0, 0.8], prompt: 'Staved oak barrel with two iron bands.' },
+          { name: 'Wall Torch', category: 'Lighting', targetSize: [0.4, 0.9, 0.5], prompt: 'Forged iron wall sconce with glowing ember head.' },
+          { name: 'Treasure Chest', category: 'Container', targetSize: [1.2, 0.9, 0.8], prompt: 'Arched lid chest with brass lockplate.' },
+        ],
+        padding: 1.0,
+        maxPolygonsPerAsset: 8000,
+      },
+      createMockContext(scene)
+    );
+
+    const res = JSON.parse(raw);
+    expect(res.status).toBe('ready');
+    expect(res.planningSource).toBe('caller_plan');
+    expect(res.packName).toBe('Dungeon Props');
+    expect(res.assetCount).toBe(3);
+    expect(res.styleBible.styleName).toBe('Dark Fantasy PBR');
+    expect(res.styleBible.palette).toEqual(['#6b4423', '#3a404a', '#d9822b']);
+    expect(res.assets).toHaveLength(3);
+
+    // Every slot gets unique Pack_XX_ prefix, grounded placement, and unified Style Bible inside its prompt
+    const placements = res.assets.map((a: any) => ({
+      id: a.id,
+      x: a.placement.x,
+      y: a.placement.y,
+      z: a.placement.z,
+      width: a.targetSize[0],
+      depth: a.targetSize[2],
+      row: a.placement.row,
+      col: a.placement.col,
+      minX: a.placement.x - a.targetSize[0] * 0.5,
+      maxX: a.placement.x + a.targetSize[0] * 0.5,
+      minZ: a.placement.z - a.targetSize[2] * 0.5,
+      maxZ: a.placement.z + a.targetSize[2] * 0.5,
+    }));
+    expect(hasAnyPlacementOverlap(placements, 0.99)).toBe(false);
+
+    for (const item of res.assets) {
+      expect(item.placement.y).toBe(0);
+      // Must be placed past existingBox.maxX (= 2.0)
+      expect(item.placement.x).toBeGreaterThan(2.0);
+      expect(item.prefix).toBe(`${item.nodeName}_`);
+      expect(item.prompt).toContain('Dark Fantasy PBR');
+      expect(item.prompt).toContain('#6b4423');
+      expect(item.prompt).toContain(item.nodeName);
+      expect(item.prompt).toContain(`root.position.set(${item.placement.x}, 0, ${item.placement.z})`);
+      expect(item.prompt).toContain('mesheditor_execute_babylon_code');
+    }
+
+    scene.dispose();
+    engine.dispose();
+  });
+
+  it('synthesizes prompts from preset or requestedItems when no internal AI is configured', async () => {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const tool = new GenerateAssetPackTool();
+
+    const raw = await tool.execute(
+      {
+        preset: 'cozy_bakery',
+        assetCount: 4,
+      },
+      createMockContext(scene)
+    );
+    const res = JSON.parse(raw);
+
+    expect(res.status).toBe('ready');
+    expect(res.planningSource).toBe('requested_items_synthesis');
+    expect(res.packName).toBe('Cozy Bakery & Cafe');
+    expect(res.assets).toHaveLength(4);
+    expect(res.assets[0].name).toBe('Wooden display counter');
+    expect(res.assets[0].prompt).toContain('SHARED STYLE BIBLE');
+
+    scene.dispose();
+    engine.dispose();
+  });
+
+  it('returns needs_plan with Art-Director prompts when only themePrompt is given and no internal AI is configured', async () => {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const tool = new GenerateAssetPackTool();
+
+    const raw = await tool.execute(
+      {
+        themePrompt: 'Cyberpunk street food market',
+        assetCount: 5,
+      },
+      createMockContext(scene)
+    );
+    const res = JSON.parse(raw);
+
+    expect(res.status).toBe('needs_plan');
+    expect(res.assetCount).toBe(5);
+    expect(res.plannerSystemPrompt).toContain('styleBible');
+    expect(res.plannerUserPrompt).toContain('Cyberpunk street food market');
+    expect(res.plannerUserPrompt).toContain('EXACTLY 5');
+
+    scene.dispose();
+    engine.dispose();
+  });
+
+  it('uses editor Phase-1 LLM planner when configured and returns sequential prompts without running Phase-2 workers', async () => {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const tool = new GenerateAssetPackTool();
+
+    const mockSendPlainChat = vi.fn().mockResolvedValue(
+      JSON.stringify({
+        packName: 'Desert Outpost',
+        styleBible: {
+          styleName: 'Sun-Baked Adobe PBR',
+          summary: 'Warm sandstone blocks and canvas shade awnings.',
+          palette: ['#d4a373', '#9c6644', '#e9edc9', '#3d405b'],
+          materialsGuidance: 'Matte sandstone roughness 0.85, woven fabric 0.9.',
+          scaleGuidance: '1 unit = 1m, Y = 0 grounded.',
+          detailBudget: 'Up to 6,000 tris per asset',
+        },
+        assets: [
+          { name: 'Sandstone Well', category: 'Prop', targetSize: [1.5, 1.8, 1.5], prompt: 'Circular stone well with wooden crossbeam.' },
+          { name: 'Spice Stall', category: 'Architecture', targetSize: [2.4, 2.5, 1.4], prompt: 'Timber market stall with striped cloth canopy.' },
+        ],
+      })
+    );
+
+    const mockAiAgent = {
+      config: { maxPolygons: 6000, polygonBudgetMode: 'balanced' },
+      isAIConfigured: () => true,
+      sendPlainChat: mockSendPlainChat,
+    };
+
+    const raw = await tool.execute(
+      {
+        themePrompt: 'Sun-baked desert bazaar',
+        assetCount: 2,
+        includeFullScriptGuide: true,
+      },
+      createMockContext(scene, mockAiAgent)
+    );
+
+    expect(mockSendPlainChat).toHaveBeenCalledTimes(1);
+    const res = JSON.parse(raw);
+    expect(res.status).toBe('ready');
+    expect(res.planningSource).toBe('editor_llm_planner');
+    expect(res.packName).toBe('Desert Outpost');
+    expect(res.styleBible.styleName).toBe('Sun-Baked Adobe PBR');
+    expect(res.assets).toHaveLength(2);
+    expect(res.workerSystemPrompt).toContain('ONE SINGLE SHOT');
+    expect(res.assets[0].prompt).toContain('Sun-Baked Adobe PBR');
+    expect(res.assets[1].prompt).toContain('Sun-Baked Adobe PBR');
 
     scene.dispose();
     engine.dispose();

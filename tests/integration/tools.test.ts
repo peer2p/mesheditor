@@ -103,11 +103,12 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
   });
 
   describe('2. ToolRegistry Management', () => {
-    it('initializes default registry with all 59 built-in modeling tools', () => {
+    it('initializes default registry with all 60 built-in modeling tools', () => {
       const registry = createDefaultToolRegistry();
       const allTools = registry.getAll();
 
-      expect(allTools.length).toBe(59);
+      expect(allTools.length).toBe(60);
+      expect(registry.has('modeler_generate_asset_pack')).toBe(true);
       expect(registry.has('modeler_game_readiness_audit')).toBe(true);
       expect(registry.has('modeler_keyframe_animate')).toBe(true);
       expect(registry.has('modeler_character_animate')).toBe(true);
@@ -165,7 +166,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
       expect(registry.has('modeler_create_heightmap')).toBe(true);
 
       const openAiDefs = registry.getOpenAITools();
-      expect(openAiDefs.length).toBe(59);
+      expect(openAiDefs.length).toBe(60);
       expect(openAiDefs.every((d) => d.type === 'function' && typeof d.function.name === 'string')).toBe(true);
     });
 

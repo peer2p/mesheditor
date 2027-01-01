@@ -58,6 +58,9 @@
   --success-color: #2da44e;
   --warning-color: #bf8700;
   --danger-color: #cf222e;
+  --axis-x-color: var(--danger-color);
+  --axis-y-color: var(--success-color);
+  --axis-z-color: var(--accent-text, var(--accent-text-derived));
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
@@ -1205,6 +1208,61 @@ body.layout-dock .dock-toolbar.is-empty,
 
 .dock-toolbar.is-uncategorized .dock-toolbar-header {
   display: none;
+}
+
+.dock-toolbar.is-categorized.is-minimized {
+  padding: 6px 10px;
+  gap: 0;
+}
+
+.dock-toolbar.is-categorized.is-minimized .dock-toolbar-header {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.dock-toolbar.is-categorized.is-minimized .dock-tools-grid,
+.dock-toolbar.is-categorized.is-minimized .dock-hover-info {
+  display: none;
+}
+
+.dock-minimize-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.dock-minimize-btn .app-icon {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  transform: rotate(180deg);
+  transition: transform 0.18s ease;
+}
+
+.dock-toolbar.is-minimized .dock-minimize-btn .app-icon {
+  transform: rotate(0deg);
+}
+
+.dock-minimize-btn:hover,
+.dock-minimize-btn:focus-visible {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+}
+
+.dock-minimize-btn:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 55%, transparent);
 }
 
 .dock-category-tabs {
@@ -6191,6 +6249,8 @@ progress.loading-spinner:indeterminate {
 #app-container.is-ai-scene-locked #btnOpenModel,
 #app-container.is-ai-scene-locked #btnImportModel,
 #app-container.is-ai-scene-locked #btnCenterPivot,
+#app-container.is-ai-scene-locked #btnSnapToGround,
+#app-container.is-ai-scene-locked #btnBakeTransform,
 #app-container.is-ai-scene-locked #btnExtractSubmesh,
 #app-container.is-ai-scene-locked #btnMergeMeshes,
 #app-container.is-ai-scene-locked #btnGroup,
@@ -7526,49 +7586,133 @@ progress.loading-spinner:indeterminate {
 
 .ai-tool-step.is-error,
 .ai-tool-step.error {
-  background: rgba(248, 81, 73, 0.14);
-  border-color: rgba(248, 81, 73, 0.45);
-  color: #ff7b72;
-  cursor: help;
+  background: color-mix(in srgb, var(--danger-color) 14%, transparent);
+  border-color: color-mix(in srgb, var(--danger-color) 45%, transparent);
+  color: color-mix(in srgb, var(--danger-color) 78%, var(--text-primary));
+  cursor: pointer;
 }
 
 .ai-tool-step.is-error:hover,
-.ai-tool-step.is-error:focus-visible {
-  background: rgba(248, 81, 73, 0.22);
-  border-color: #f85149;
+.ai-tool-step.is-error:focus-visible,
+.ai-tool-step.is-error.is-error-open {
+  background: color-mix(in srgb, var(--danger-color) 22%, transparent);
+  border-color: var(--danger-color);
   outline: none;
 }
 
 .ai-step-error-popover {
   position: fixed;
   z-index: 9999;
-  max-width: 360px;
-  min-width: 220px;
+  max-width: 420px;
+  min-width: 240px;
   background: var(--bg-dark);
-  border: 1px solid rgba(248, 81, 73, 0.6);
+  border: 1px solid color-mix(in srgb, var(--danger-color) 60%, transparent);
   border-radius: 7px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75);
   padding: 8px 10px;
-  pointer-events: none;
+  pointer-events: auto;
+}
+
+.ai-step-error-popover.is-pinned {
+  border-color: var(--danger-color);
 }
 
 .ai-step-error-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ai-step-error-popover-title {
   font-size: 11px;
   font-weight: 600;
-  color: #ff7b72;
-  margin-bottom: 5px;
+  color: color-mix(in srgb, var(--danger-color) 78%, var(--text-primary));
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-step-error-popover-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ai-step-error-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+.ai-step-error-copy-btn .ai-step-error-copy-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ai-step-error-copy-btn .app-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.ai-step-error-copy-btn.is-copied {
+  color: var(--success-color) !important;
+  border-color: color-mix(in srgb, var(--success-color) 45%, transparent) !important;
+  background: color-mix(in srgb, var(--success-color) 16%, transparent) !important;
+}
+
+.ai-step-error-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ai-step-error-close-btn:hover,
+.ai-step-error-close-btn:focus-visible {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+  border-color: var(--border-color);
+  outline: none;
+}
+
+.ai-step-error-close-btn .app-icon {
+  width: 13px;
+  height: 13px;
 }
 
 .ai-step-error-popover-body {
   margin: 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--bg-well);
+  border: 1px solid var(--border-color);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 10.5px;
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--text-primary);
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 220px;
+  max-height: 240px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 /* Session & Per-Generation Token Usage */
@@ -10203,7 +10347,7 @@ textarea.form-input {
 }
 
 .facet-mode-btn.active {
-  background: #238636;
+  background: var(--accent-color);
   color: #ffffff;
   font-weight: 600;
 }
@@ -10278,9 +10422,9 @@ textarea.form-input {
 }
 
 .facet-toggle-btn.active {
-  background: rgba(35, 134, 54, 0.35);
-  color: #3fb950;
-  border-color: rgba(63, 185, 80, 0.5);
+  background: var(--accent-color);
+  color: var(--text-primary);
+  border-color: var(--accent-hover);
 }
 
 .facet-badge {
@@ -18834,6 +18978,389 @@ dialog#aiUsageDashboardModal::backdrop {
   .ai-usage-table tbody td:nth-child(6)::before { content: var(--label-6); color: var(--text-muted); font-weight: 600; }
   .ai-usage-table tbody td:nth-child(7)::before { content: var(--label-7); color: var(--text-muted); font-weight: 600; }
 }
+
+/* =========================================================================
+   REUSABLE VECTOR3 CONTROL COMPONENT & MESH PROPERTIES INSPECTOR
+   ========================================================================= */
+
+mesh-vector3-input {
+  display: block;
+  min-width: 0;
+  width: 100%;
+}
+
+body.vec3-body-scrubbing,
+body.vec3-body-scrubbing * {
+  cursor: ew-resize !important;
+  user-select: none !important;
+}
+
+.vec3-control {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  width: 100%;
+}
+
+.vec3-control.is-compact {
+  gap: 3px;
+}
+
+.vec3-control.is-disabled {
+  opacity: 0.55;
+}
+
+.vec3-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  min-height: 20px;
+}
+
+.vec3-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.vec3-title-icon {
+  width: 12px !important;
+  height: 12px !important;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.vec3-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: 0.01em;
+}
+
+.vec3-unit {
+  padding: 0 4px;
+}
+
+.vec3-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.vec3-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.vec3-icon-btn .app-icon {
+  width: 12px !important;
+  height: 12px !important;
+}
+
+.vec3-icon-btn:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-color);
+  color: var(--text-primary);
+}
+
+.vec3-icon-btn:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+}
+
+.vec3-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.vec3-icon-btn.is-active {
+  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent-color) 52%, transparent);
+  color: var(--accent-text, var(--accent-text-derived));
+}
+
+.vec3-reset-btn.is-modified:not(:disabled) {
+  color: var(--text-secondary);
+}
+
+.vec3-reset-btn.is-modified:hover:not(:disabled) {
+  color: var(--accent-text, var(--accent-text-derived));
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent-color) 40%, transparent);
+}
+
+.vec3-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  min-width: 0;
+}
+
+.vec3-cell {
+  --vec3-axis-accent: var(--accent-color);
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  height: 26px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  overflow: hidden;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.vec3-control.is-compact .vec3-cell {
+  height: 24px;
+}
+
+.vec3-cell.axis-x {
+  --vec3-axis-accent: var(--axis-x-color);
+}
+
+.vec3-cell.axis-y {
+  --vec3-axis-accent: var(--axis-y-color);
+}
+
+.vec3-cell.axis-z {
+  --vec3-axis-accent: var(--axis-z-color);
+}
+
+.vec3-cell:hover:not(.is-focused) {
+  border-color: color-mix(in srgb, var(--vec3-axis-accent) 48%, var(--border-color));
+}
+
+.vec3-cell.is-focused,
+.vec3-cell:focus-within {
+  border-color: var(--vec3-axis-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--vec3-axis-accent) 22%, transparent);
+  background: var(--bg-dark);
+}
+
+.vec3-cell.is-scrubbing {
+  border-color: var(--vec3-axis-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--vec3-axis-accent) 30%, transparent);
+  background: color-mix(in srgb, var(--vec3-axis-accent) 8%, var(--bg-dark));
+}
+
+.vec3-cell.is-invalid {
+  border-color: var(--danger-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger-color) 26%, transparent);
+}
+
+.vec3-control.is-linked .vec3-cell {
+  border-color: color-mix(in srgb, var(--accent-color) 42%, var(--border-color));
+}
+
+.vec3-axis-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  flex: 0 0 20px;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  letter-spacing: 0.02em;
+  color: var(--vec3-axis-accent);
+  background: color-mix(in srgb, var(--vec3-axis-accent) 14%, transparent);
+  border-inline-end: 1px solid color-mix(in srgb, var(--vec3-axis-accent) 24%, transparent);
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.vec3-axis-handle:hover {
+  background: color-mix(in srgb, var(--vec3-axis-accent) 24%, transparent);
+}
+
+.vec3-cell.is-scrubbing .vec3-axis-handle {
+  background: var(--vec3-axis-accent);
+  color: var(--bg-primary);
+}
+
+.vec3-control.is-disabled .vec3-axis-handle,
+.vec3-control.is-readonly .vec3-axis-handle {
+  cursor: default;
+}
+
+.vec3-input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 500;
+  text-align: right;
+  padding: 0 6px 0 3px;
+  user-select: text;
+}
+
+.vec3-input::selection {
+  background: color-mix(in srgb, var(--accent-color) 32%, transparent);
+}
+
+.vec3-input:disabled {
+  cursor: default;
+  color: var(--text-muted);
+}
+
+/* Touch device comfort */
+@media (pointer: coarse) {
+  .vec3-cell {
+    height: 32px;
+  }
+
+  .vec3-axis-handle {
+    width: 24px;
+    flex-basis: 24px;
+    font-size: 11px;
+  }
+
+  .vec3-input {
+    font-size: 12px;
+  }
+
+  .vec3-icon-btn {
+    width: 26px;
+    height: 26px;
+  }
+}
+
+/* Mesh Properties Panel Layout */
+.mesh-props-body {
+  gap: 10px;
+}
+
+.mesh-props-identity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mesh-props-name-input {
+  flex: 1 1 0;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.mesh-props-vis-btn {
+  flex-shrink: 0;
+}
+
+.mesh-props-vis-btn[aria-pressed='false'] {
+  color: var(--text-muted);
+  border-color: color-mix(in srgb, var(--warning-color) 45%, var(--border-color));
+  background: color-mix(in srgb, var(--warning-color) 12%, var(--bg-surface));
+}
+
+.mesh-props-section {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  overflow: hidden;
+}
+
+.mesh-props-section-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.mesh-props-section-summary::-webkit-details-marker {
+  display: none;
+}
+
+.mesh-props-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mesh-props-section-title .app-icon {
+  width: 12px !important;
+  height: 12px !important;
+  color: var(--text-muted);
+}
+
+.mesh-props-chevron {
+  width: 13px !important;
+  height: 13px !important;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+.mesh-props-section:not([open]) .mesh-props-chevron {
+  transform: rotate(-90deg);
+}
+
+.mesh-props-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 9px 10px 10px;
+  border-top: 1px solid var(--border-color);
+}
+
+.mesh-props-divider {
+  height: 1px;
+  background: var(--border-color);
+  margin: 1px 0;
+}
+
+.mesh-props-tools-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.mesh-props-tools-grid .tool-btn {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mesh-props-tools-grid .tool-btn-span-2 {
+  grid-column: span 2;
+}
+
 
 
 

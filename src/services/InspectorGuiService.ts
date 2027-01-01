@@ -1,11 +1,12 @@
 import { Color3, Material, Mesh, PBRMaterial, Quaternion, StandardMaterial, Texture, TransformNode, Vector3 } from '@babylonjs/core';
 import * as dat from 'dat.gui';
+import { Vector3Control, type Vec3Like } from '../components/Vector3Control';
 import type { PrimitiveShape } from '../types';
 import type { MeshEditorAppHost } from './MeshEditorAppHost';
 
 export class InspectorGuiService {
   public guiScene!: dat.GUI;
-  public guiMesh!: dat.GUI;
+  public guiMesh?: dat.GUI;
   public guiMaterial!: dat.GUI;
   private guiMaterialBumpFolder: dat.GUI | null = null;
   private guiMaterialUVFolder: dat.GUI | null = null;
@@ -14,6 +15,15 @@ export class InspectorGuiService {
   public guiCreate!: dat.GUI;
   public guiCSG!: dat.GUI;
   public guiFacet!: dat.GUI;
+
+  public meshVectorControls: {
+    position: Vector3Control;
+    rotation: Vector3Control;
+    scale: Vector3Control;
+    pivot: Vector3Control;
+  } | null = null;
+  private meshNameInput: HTMLInputElement | null = null;
+  private meshVisibleBtn: HTMLButtonElement | null = null;
 
   public sceneControllers: { [key: string]: dat.GUIController } = {};
   public meshControllers: { [key: string]: dat.GUIController } = {};
@@ -36,10 +46,14 @@ export class InspectorGuiService {
     scaleX: 1,
     scaleY: 1,
     scaleZ: 1,
+    pivotX: 0,
+    pivotY: 0,
+    pivotZ: 0,
     uniformScale: 1,
     showBoundingBox: false,
     snapToGround: () => this.app.service.snapSelectedToGround(),
     centerOrigin: () => this.app.service.centerSelectedPivot(),
+    setPivotBottomCenter: () => this.app.service.setSelectedPivotToBottomCenter(),
     centerAllPivots: () => this.app.service.centerAllMeshPivots(),
     bakeTransform: () => this.app.service.bakeSelectedTransform(),
     separateLooseParts: () => this.app.service.separateSelectedLooseParts(),
@@ -205,6 +219,15 @@ export class InspectorGuiService {
     };
     destroyDatGui(this.guiScene);
     destroyDatGui(this.guiMesh);
+    if (this.meshVectorControls) {
+      this.meshVectorControls.position.destroy();
+      this.meshVectorControls.rotation.destroy();
+      this.meshVectorControls.scale.destroy();
+      this.meshVectorControls.pivot.destroy();
+      this.meshVectorControls = null;
+    }
+    this.meshNameInput = null;
+    this.meshVisibleBtn = null;
     destroyDatGui(this.guiMaterial);
     destroyDatGui(this.guiAnim);
     destroyDatGui(this.guiCreate);
@@ -355,241 +378,9 @@ export class InspectorGuiService {
         }
       });
 
-    // 2. Mesh Properties GUI
+    // 2. Mesh Properties UI (Modern Vector3Control-based Inspector)
     const containerMesh = document.getElementById('gui-mesh-container') || document.getElementById('gui-container-mesh');
-    this.guiMesh = new dat.GUI({ autoPlace: false, width: 280 });
-    containerMesh?.appendChild(this.guiMesh.domElement);
-
-    this.meshControllers['name'] = this.guiMesh
-      .add(this.meshParams, 'name')
-      .name('Name')
-      .listen()
-      .onFinishChange((newName: string) => {
-        const node = this.getSingleSelectedNode();
-        if (!node) return;
-        const renamed = this.app.service.renameNode(node, newName);
-        if (!renamed) {
-          this.meshParams.name = node.name;
-          this.meshControllers['name']?.updateDisplay();
-        }
-      });
-
-    this.meshControllers['visible'] = this.guiMesh
-      .add(this.meshParams, 'visible')
-      .name('Visible')
-      .onChange((v: boolean) => {
-        const node = this.getSingleSelectedNode();
-        if (!node) return;
-        if (node instanceof Mesh) {
-          if (node.isVisible === v) return;
-          const prev = node.isVisible;
-          node.isVisible = v;
-          this.app.service.recordAction({
-            name: `${v ? 'Show' : 'Hide'} "${node.name}"`,
-            undo: () => {
-              if (!node.isDisposed()) node.isVisible = prev;
-            },
-            redo: () => {
-              if (!node.isDisposed()) node.isVisible = v;
-            },
-          });
-          this.app.service.events.onSceneModified?.();
-          return;
-        }
-        const descMeshes = this.app.service.collectNodeAndDescendants(node).meshes;
-        if (descMeshes.length === 0) return;
-        const beforeStates = descMeshes.map((m) => ({ mesh: m, visible: m.isVisible }));
-        const anyChanged = beforeStates.some((s) => s.visible !== v);
-        if (!anyChanged) return;
-        for (const m of descMeshes) {
-          m.isVisible = v;
-        }
-        this.app.service.recordAction({
-          name: `${v ? 'Show' : 'Hide'} "${node.name}"`,
-          undo: () => {
-            for (const s of beforeStates) {
-              if (!s.mesh.isDisposed()) s.mesh.isVisible = s.visible;
-            }
-          },
-          redo: () => {
-            for (const s of beforeStates) {
-              if (!s.mesh.isDisposed()) s.mesh.isVisible = v;
-            }
-          },
-        });
-        this.app.service.events.onSceneModified?.();
-      });
-
-    const fTransform = this.guiMesh.addFolder('Transform');
-    let pendingMeshTransform: {
-      node: TransformNode;
-      pos: Vector3;
-      rot: Vector3;
-      rotQuat: Quaternion | null;
-      scale: Vector3;
-    } | null = null;
-
-    const capturePendingMeshTransform = () => {
-      const node = this.getSingleSelectedNode();
-      if (!node) return;
-      if (!pendingMeshTransform || pendingMeshTransform.node !== node) {
-        pendingMeshTransform = {
-          node,
-          pos: node.position.clone(),
-          rot: node.rotation.clone(),
-          rotQuat: node.rotationQuaternion ? node.rotationQuaternion.clone() : null,
-          scale: node.scaling.clone(),
-        };
-      }
-      this.isDraggingGuiSlider = true;
-    };
-
-    const commitPendingMeshTransform = (label: string) => {
-      this.isDraggingGuiSlider = false;
-      const before = pendingMeshTransform;
-      pendingMeshTransform = null;
-      if (!before || before.node.isDisposed()) return;
-      const node = before.node;
-      const afterPos = node.position.clone();
-      const afterRot = node.rotation.clone();
-      const afterRotQuat = node.rotationQuaternion ? node.rotationQuaternion.clone() : null;
-      const afterScale = node.scaling.clone();
-
-      const posChanged = Vector3.DistanceSquared(before.pos, afterPos) > 1e-10;
-      const scaleChanged = Vector3.DistanceSquared(before.scale, afterScale) > 1e-10;
-      const rotChanged =
-        before.rotQuat && afterRotQuat
-          ? !before.rotQuat.equalsWithEpsilon(afterRotQuat, 1e-5)
-          : Vector3.DistanceSquared(before.rot, afterRot) > 1e-10 || Boolean(before.rotQuat) !== Boolean(afterRotQuat);
-
-      if (posChanged || rotChanged || scaleChanged) {
-        this.app.service.recordAction({
-          name: `${label} "${node.name}"`,
-          undo: () => {
-            if (node.isDisposed()) return;
-            node.position.copyFrom(before.pos);
-            node.rotation.copyFrom(before.rot);
-            node.rotationQuaternion = before.rotQuat ? before.rotQuat.clone() : null;
-            node.scaling.copyFrom(before.scale);
-            node.computeWorldMatrix(true);
-          },
-          redo: () => {
-            if (node.isDisposed()) return;
-            node.position.copyFrom(afterPos);
-            node.rotation.copyFrom(afterRot);
-            node.rotationQuaternion = afterRotQuat ? afterRotQuat.clone() : null;
-            node.scaling.copyFrom(afterScale);
-            node.computeWorldMatrix(true);
-          },
-        });
-        this.app.service.events.onSceneModified?.();
-      }
-    };
-
-    this.meshControllers['posX'] = fTransform
-      .add(this.meshParams, 'posX')
-      .step(0.05)
-      .name('Pos X')
-      .onChange((v: number) => {
-        const node = this.getSingleSelectedNode();
-        if (!node) return;
-        capturePendingMeshTransform();
-        node.position.x = v;
-      })
-      .onFinishChange(() => commitPendingMeshTransform('Move'));
-    this.meshControllers['posY'] = fTransform
-      .add(this.meshParams, 'posY')
-      .step(0.05)
-      .name('Pos Y')
-      .onChange((v: number) => {
-        const node = this.getSingleSelectedNode();
-        if (!node) return;
-        capturePendingMeshTransform();
-        node.position.y = v;
-      })
-      .onFinishChange(() => commitPendingMeshTransform('Move'));
-    this.meshControllers['posZ'] = fTransform
-      .add(this.meshParams, 'posZ')
-      .step(0.05)
-      .name('Pos Z')
-      .onChange((v: number) => {
-        const node = this.getSingleSelectedNode();
-        if (!node) return;
-        capturePendingMeshTransform();
-        node.position.z = v;
-      })
-      .onFinishChange(() => commitPendingMeshTransform('Move'));
-
-    this.meshControllers['rotX'] = fTransform
-      .add(this.meshParams, 'rotX', -180, 180, 1)
-      .name('Rot X°')
-      .onChange((v: number) => {
-        const node = this.getSingleSelectedNode();
-        if (!node) return;
-        capturePendingMeshTransform();
-        this.app.service.setMeshRotationDegrees(node, 'x', v);
-      })
-      .onFinishChange(() => commitPendingMeshTransform('Rotate'));
-    this.meshControllers['rotY'] = fTransform
-      .add(this.meshParams, 'rotY', -180, 180, 1)
-      .name('Rot Y°')
-      .onChange((v: number) => {
-        const node = this.getSingleSelectedNode();
-        if (!node) return;
-        capturePendingMeshTransform();
-        this.app.service.setMeshRotationDegrees(node, 'y', v);
-      })
-      .onFinishChange(() => commitPendingMeshTransform('Rotate'));
-    this.meshControllers['rotZ'] = fTransform
-      .add(this.meshParams, 'rotZ', -180, 180, 1)
-      .name('Rot Z°')
-      .onChange((v: number) => {
-        const node = this.getSingleSelectedNode();
-        if (!node) return;
-        capturePendingMeshTransform();
-        this.app.service.setMeshRotationDegrees(node, 'z', v);
-      })
-      .onFinishChange(() => commitPendingMeshTransform('Rotate'));
-
-    this.meshControllers['scaleX'] = fTransform
-      .add(this.meshParams, 'scaleX', 0.01, 20, 0.05)
-      .name('Scale X')
-      .onChange((v: number) => {
-        const node = this.getSingleSelectedNode();
-        if (!node) return;
-        capturePendingMeshTransform();
-        node.scaling.x = v;
-      })
-      .onFinishChange(() => commitPendingMeshTransform('Scale'));
-    this.meshControllers['scaleY'] = fTransform
-      .add(this.meshParams, 'scaleY', 0.01, 20, 0.05)
-      .name('Scale Y')
-      .onChange((v: number) => {
-        const node = this.getSingleSelectedNode();
-        if (!node) return;
-        capturePendingMeshTransform();
-        node.scaling.y = v;
-      })
-      .onFinishChange(() => commitPendingMeshTransform('Scale'));
-    this.meshControllers['scaleZ'] = fTransform
-      .add(this.meshParams, 'scaleZ', 0.01, 20, 0.05)
-      .name('Scale Z')
-      .onChange((v: number) => {
-        const node = this.getSingleSelectedNode();
-        if (!node) return;
-        capturePendingMeshTransform();
-        node.scaling.z = v;
-      })
-      .onFinishChange(() => commitPendingMeshTransform('Scale'));
-    fTransform.open();
-
-    const fActions = this.guiMesh.addFolder('Mesh Tools');
-    fActions.add(this.meshParams, 'snapToGround').name('Snap to Ground');
-    fActions.add(this.meshParams, 'centerOrigin').name('Center Pivot');
-    fActions.add(this.meshParams, 'bakeTransform').name('Bake Transform');
-    fActions.add(this.meshParams, 'separateLooseParts').name('Separate Loose Parts');
-    fActions.add(this.meshParams, 'mergeMeshes').name('Merge Meshes');
-    fActions.open();
+    this.initMeshPropertiesUI(containerMesh);
 
     // 3. Material Properties GUI
     const containerMat = document.getElementById('gui-material-container') || document.getElementById('gui-container-material');
@@ -1127,6 +918,531 @@ export class InspectorGuiService {
     this.setupColorPickerEnhancements();
   }
 
+  private initMeshPropertiesUI(containerMesh: HTMLElement | null): void {
+    if (!containerMesh) return;
+    containerMesh.innerHTML = '';
+
+    // 1. Identity Row (Name + Visibility toggle)
+    const identityRow = document.createElement('div');
+    identityRow.className = 'mesh-props-identity';
+
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.id = 'meshPropNameInput';
+    nameInput.className = 'tool-input mesh-props-name-input';
+    nameInput.placeholder = 'No selection';
+    nameInput.setAttribute('aria-label', 'Object Name');
+    nameInput.autocomplete = 'off';
+    nameInput.spellcheck = false;
+    this.meshNameInput = nameInput;
+
+    const visBtn = document.createElement('button');
+    visBtn.type = 'button';
+    visBtn.id = 'meshPropVisibleBtn';
+    visBtn.className = 'tool-action-btn mesh-props-vis-btn';
+    visBtn.title = 'Toggle Visibility';
+    visBtn.setAttribute('aria-label', 'Toggle Visibility');
+    visBtn.setAttribute('aria-pressed', 'true');
+    visBtn.innerHTML = '<i class="app-icon" data-lucide="eye"></i>';
+    this.meshVisibleBtn = visBtn;
+
+    identityRow.appendChild(nameInput);
+    identityRow.appendChild(visBtn);
+    containerMesh.appendChild(identityRow);
+
+    const commitRename = (newName: string) => {
+      const node = this.getSingleSelectedNode();
+      if (!node) return;
+      const renamed = this.app.service.renameNode(node, newName);
+      if (!renamed) {
+        this.meshParams.name = node.name;
+        nameInput.value = node.name;
+      } else {
+        this.meshParams.name = node.name;
+        nameInput.value = node.name;
+      }
+    };
+
+    nameInput.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        commitRename(nameInput.value);
+        nameInput.blur();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        const node = this.getSingleSelectedNode();
+        nameInput.value = node ? node.name : this.meshParams.name;
+        nameInput.blur();
+      }
+    });
+
+    nameInput.addEventListener('blur', () => {
+      const node = this.getSingleSelectedNode();
+      if (node && nameInput.value !== node.name) {
+        commitRename(nameInput.value);
+      }
+    });
+
+    const applyVisibility = (v: boolean) => {
+      const node = this.getSingleSelectedNode();
+      if (!node) return;
+      if (node instanceof Mesh) {
+        if (node.isVisible === v) return;
+        const prev = node.isVisible;
+        node.isVisible = v;
+        this.meshParams.visible = v;
+        this.updateVisibilityButtonUI(v, false);
+        this.app.service.recordAction({
+          name: `${v ? 'Show' : 'Hide'} "${node.name}"`,
+          undo: () => {
+            if (!node.isDisposed()) node.isVisible = prev;
+          },
+          redo: () => {
+            if (!node.isDisposed()) node.isVisible = v;
+          },
+        });
+        this.app.service.events.onSceneModified?.();
+        return;
+      }
+      const descMeshes = this.app.service.collectNodeAndDescendants(node).meshes;
+      if (descMeshes.length === 0) return;
+      const beforeStates = descMeshes.map((m) => ({ mesh: m, visible: m.isVisible }));
+      const anyChanged = beforeStates.some((s) => s.visible !== v);
+      if (!anyChanged) return;
+      for (const m of descMeshes) {
+        m.isVisible = v;
+      }
+      this.meshParams.visible = v;
+      this.updateVisibilityButtonUI(v, false);
+      this.app.service.recordAction({
+        name: `${v ? 'Show' : 'Hide'} "${node.name}"`,
+        undo: () => {
+          for (const s of beforeStates) {
+            if (!s.mesh.isDisposed()) s.mesh.isVisible = s.visible;
+          }
+        },
+        redo: () => {
+          for (const s of beforeStates) {
+            if (!s.mesh.isDisposed()) s.mesh.isVisible = v;
+          }
+        },
+      });
+      this.app.service.events.onSceneModified?.();
+    };
+
+    visBtn.addEventListener('click', () => {
+      applyVisibility(!this.meshParams.visible);
+    });
+
+    // 2. Transform & Pivot Section using reusable Vector3Control components
+    const transformSection = document.createElement('details');
+    transformSection.className = 'mesh-props-section';
+    transformSection.open = true;
+    transformSection.innerHTML = `
+      <summary class="mesh-props-section-summary">
+        <span class="mesh-props-section-title"><i class="app-icon" data-lucide="move-3d"></i> Transform</span>
+        <i class="app-icon mesh-props-chevron" data-lucide="chevron-down"></i>
+      </summary>
+    `;
+    const transformBody = document.createElement('div');
+    transformBody.className = 'mesh-props-section-body';
+    transformSection.appendChild(transformBody);
+    containerMesh.appendChild(transformSection);
+
+    let pendingMeshTransform: {
+      node: TransformNode;
+      pos: Vector3;
+      rot: Vector3;
+      rotQuat: Quaternion | null;
+      scale: Vector3;
+      pivot: Vector3;
+    } | null = null;
+
+    const capturePendingMeshTransform = () => {
+      const node = this.getSingleSelectedNode();
+      if (!node) return;
+      if (!pendingMeshTransform || pendingMeshTransform.node !== node) {
+        pendingMeshTransform = {
+          node,
+          pos: node.position.clone(),
+          rot: node.rotation.clone(),
+          rotQuat: node.rotationQuaternion ? node.rotationQuaternion.clone() : null,
+          scale: node.scaling.clone(),
+          pivot: this.app.service.getNodePivotPoint(node),
+        };
+      }
+      this.isDraggingGuiSlider = true;
+    };
+
+    const commitPendingMeshTransform = (label: string) => {
+      this.isDraggingGuiSlider = false;
+      const before = pendingMeshTransform;
+      pendingMeshTransform = null;
+      if (!before || before.node.isDisposed()) return;
+      const node = before.node;
+      const afterPos = node.position.clone();
+      const afterRot = node.rotation.clone();
+      const afterRotQuat = node.rotationQuaternion ? node.rotationQuaternion.clone() : null;
+      const afterScale = node.scaling.clone();
+      const afterPivot = this.app.service.getNodePivotPoint(node);
+
+      const posChanged = Vector3.DistanceSquared(before.pos, afterPos) > 1e-10;
+      const scaleChanged = Vector3.DistanceSquared(before.scale, afterScale) > 1e-10;
+      const pivotChanged = Vector3.DistanceSquared(before.pivot, afterPivot) > 1e-10;
+      const rotChanged =
+        before.rotQuat && afterRotQuat
+          ? !before.rotQuat.equalsWithEpsilon(afterRotQuat, 1e-5)
+          : Vector3.DistanceSquared(before.rot, afterRot) > 1e-10 || Boolean(before.rotQuat) !== Boolean(afterRotQuat);
+
+      if (posChanged || rotChanged || scaleChanged || pivotChanged) {
+        this.app.service.recordAction({
+          name: `${label} "${node.name}"`,
+          undo: () => {
+            if (node.isDisposed()) return;
+            this.app.service.setNodePivotPoint(node, before.pivot, false);
+            node.position.copyFrom(before.pos);
+            node.rotation.copyFrom(before.rot);
+            node.rotationQuaternion = before.rotQuat ? before.rotQuat.clone() : null;
+            node.scaling.copyFrom(before.scale);
+            node.computeWorldMatrix(true);
+          },
+          redo: () => {
+            if (node.isDisposed()) return;
+            this.app.service.setNodePivotPoint(node, afterPivot, false);
+            node.position.copyFrom(afterPos);
+            node.rotation.copyFrom(afterRot);
+            node.rotationQuaternion = afterRotQuat ? afterRotQuat.clone() : null;
+            node.scaling.copyFrom(afterScale);
+            node.computeWorldMatrix(true);
+          },
+        });
+        this.app.service.events.onSceneModified?.();
+      }
+    };
+
+    const syncMeshParamsFromNode = (node: TransformNode) => {
+      this.meshParams.posX = parseFloat(node.position.x.toFixed(3));
+      this.meshParams.posY = parseFloat(node.position.y.toFixed(3));
+      this.meshParams.posZ = parseFloat(node.position.z.toFixed(3));
+
+      const rot = this.app.service.getMeshRotationDegrees(node);
+      this.meshParams.rotX = parseFloat(rot.x.toFixed(1));
+      this.meshParams.rotY = parseFloat(rot.y.toFixed(1));
+      this.meshParams.rotZ = parseFloat(rot.z.toFixed(1));
+
+      this.meshParams.scaleX = parseFloat(node.scaling.x.toFixed(3));
+      this.meshParams.scaleY = parseFloat(node.scaling.y.toFixed(3));
+      this.meshParams.scaleZ = parseFloat(node.scaling.z.toFixed(3));
+
+      const pivot = this.app.service.getNodePivotPoint(node);
+      this.meshParams.pivotX = parseFloat(pivot.x.toFixed(3));
+      this.meshParams.pivotY = parseFloat(pivot.y.toFixed(3));
+      this.meshParams.pivotZ = parseFloat(pivot.z.toFixed(3));
+    };
+
+    const posControl = new Vector3Control({
+      id: 'meshPropPosition',
+      label: 'Position',
+      icon: 'move',
+      step: 0.05,
+      fineStep: 0.005,
+      coarseStep: 0.5,
+      precision: 3,
+      defaultValue: { x: 0, y: 0, z: 0 },
+      onChange: (v: Vec3Like) => {
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
+        capturePendingMeshTransform();
+        node.position.set(v.x, v.y, v.z);
+        node.computeWorldMatrix(true);
+        this.app.service.markRenderDirty();
+        syncMeshParamsFromNode(node);
+      },
+      onCommit: () => commitPendingMeshTransform('Move'),
+      onDragStateChange: (dragging) => {
+        this.isDraggingGuiSlider = dragging;
+        if (!dragging) pendingMeshTransform = null;
+      },
+    });
+
+    const rotControl = new Vector3Control({
+      id: 'meshPropRotation',
+      label: 'Rotation',
+      icon: 'rotate-3d',
+      unit: '°',
+      step: 1,
+      fineStep: 0.1,
+      coarseStep: 15,
+      precision: 1,
+      defaultValue: { x: 0, y: 0, z: 0 },
+      onChange: (v: Vec3Like, detail) => {
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
+        capturePendingMeshTransform();
+        if (detail.axis) {
+          this.app.service.setMeshRotationDegrees(node, detail.axis, v[detail.axis]);
+        } else {
+          const degToRad = Math.PI / 180;
+          if (node.rotationQuaternion) {
+            node.rotationQuaternion = Quaternion.FromEulerAngles(v.x * degToRad, v.y * degToRad, v.z * degToRad);
+          } else {
+            node.rotation.set(v.x * degToRad, v.y * degToRad, v.z * degToRad);
+          }
+        }
+        node.computeWorldMatrix(true);
+        this.app.service.markRenderDirty();
+        syncMeshParamsFromNode(node);
+      },
+      onCommit: () => commitPendingMeshTransform('Rotate'),
+      onDragStateChange: (dragging) => {
+        this.isDraggingGuiSlider = dragging;
+        if (!dragging) pendingMeshTransform = null;
+      },
+    });
+
+    const scaleControl = new Vector3Control({
+      id: 'meshPropScale',
+      label: 'Scale',
+      icon: 'maximize-2',
+      step: 0.05,
+      fineStep: 0.01,
+      coarseStep: 0.5,
+      min: 0.001,
+      precision: 3,
+      defaultValue: { x: 1, y: 1, z: 1 },
+      value: { x: 1, y: 1, z: 1 },
+      linkable: true,
+      linked: false,
+      linkMode: 'proportional',
+      onChange: (v: Vec3Like) => {
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
+        capturePendingMeshTransform();
+        node.scaling.set(v.x, v.y, v.z);
+        node.computeWorldMatrix(true);
+        this.app.service.markRenderDirty();
+        syncMeshParamsFromNode(node);
+      },
+      onCommit: () => commitPendingMeshTransform('Scale'),
+      onDragStateChange: (dragging) => {
+        this.isDraggingGuiSlider = dragging;
+        if (!dragging) pendingMeshTransform = null;
+      },
+    });
+
+    const divider = document.createElement('div');
+    divider.className = 'mesh-props-divider';
+
+    const pivotControl = new Vector3Control({
+      id: 'meshPropPivot',
+      label: 'Pivot',
+      icon: 'crosshair',
+      step: 0.05,
+      fineStep: 0.005,
+      coarseStep: 0.5,
+      precision: 3,
+      defaultValue: { x: 0, y: 0, z: 0 },
+      actions: [
+        {
+          id: 'bottom-center',
+          icon: 'arrow-down-to-line',
+          title: 'Set pivot to bottom-center of geometry',
+          onClick: () => this.app.service.setSelectedPivotToBottomCenter(),
+        },
+        {
+          id: 'center-pivot',
+          icon: 'target',
+          title: 'Center pivot to visual geometry center',
+          onClick: () => this.app.service.centerSelectedPivot(),
+        },
+      ],
+      onChange: (v: Vec3Like) => {
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
+        capturePendingMeshTransform();
+        this.app.service.setNodePivotPoint(node, new Vector3(v.x, v.y, v.z), true);
+        // If rotated or scaled, position compensates so the mesh stays visually stationary; sync Position display
+        posControl.setValue(node.position);
+        syncMeshParamsFromNode(node);
+      },
+      onCommit: () => commitPendingMeshTransform('Change Pivot'),
+      onDragStateChange: (dragging) => {
+        this.isDraggingGuiSlider = dragging;
+        if (!dragging) pendingMeshTransform = null;
+      },
+    });
+
+    transformBody.appendChild(posControl.element);
+    transformBody.appendChild(rotControl.element);
+    transformBody.appendChild(scaleControl.element);
+    transformBody.appendChild(divider);
+    transformBody.appendChild(pivotControl.element);
+
+    this.meshVectorControls = {
+      position: posControl,
+      rotation: rotControl,
+      scale: scaleControl,
+      pivot: pivotControl,
+    };
+
+    // 3. Mesh Tools Section
+    const toolsSection = document.createElement('details');
+    toolsSection.className = 'mesh-props-section';
+    toolsSection.open = true;
+    toolsSection.innerHTML = `
+      <summary class="mesh-props-section-summary">
+        <span class="mesh-props-section-title"><i class="app-icon" data-lucide="wrench"></i> Mesh Tools</span>
+        <i class="app-icon mesh-props-chevron" data-lucide="chevron-down"></i>
+      </summary>
+    `;
+    const toolsBody = document.createElement('div');
+    toolsBody.className = 'mesh-props-section-body';
+
+    const toolsGrid = document.createElement('div');
+    toolsGrid.className = 'mesh-props-tools-grid';
+
+    const toolActions: Array<{
+      id: string;
+      label: string;
+      icon: string;
+      title: string;
+      span2?: boolean;
+      onClick: () => void;
+    }> = [
+      {
+        id: 'btnMeshSnapToGround',
+        label: 'Snap to Ground',
+        icon: 'arrow-down-circle',
+        title: 'Drop selected object onto the ground plane (Y = 0)',
+        onClick: () => this.meshParams.snapToGround(),
+      },
+      {
+        id: 'btnMeshCenterPivot',
+        label: 'Center Pivot',
+        icon: 'crosshair',
+        title: 'Center origin and pivot to visual geometry center',
+        onClick: () => this.meshParams.centerOrigin(),
+      },
+      {
+        id: 'btnMeshBakeTransform',
+        label: 'Bake Transform',
+        icon: 'check-circle-2',
+        title: 'Bake position, rotation, scale, and pivot into mesh vertices',
+        onClick: () => this.meshParams.bakeTransform(),
+      },
+      {
+        id: 'btnMeshSeparateParts',
+        label: 'Separate Parts',
+        icon: 'scissors',
+        title: 'Split disconnected mesh parts into separate scene meshes',
+        onClick: () => this.meshParams.separateLooseParts(),
+      },
+      {
+        id: 'btnMeshMergeMeshes',
+        label: 'Merge Meshes',
+        icon: 'combine',
+        title: 'Combine multiple selected meshes into a single mesh',
+        span2: true,
+        onClick: () => this.meshParams.mergeMeshes(),
+      },
+    ];
+
+    for (const tool of toolActions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = tool.id;
+      btn.className = `tool-btn tool-btn-secondary tool-btn-sm${tool.span2 ? ' tool-btn-span-2' : ''}`;
+      btn.title = tool.title;
+      btn.innerHTML = `<i class="app-icon" data-lucide="${tool.icon}"></i><span>${tool.label}</span>`;
+      btn.addEventListener('click', tool.onClick);
+      toolsGrid.appendChild(btn);
+    }
+
+    toolsBody.appendChild(toolsGrid);
+    toolsSection.appendChild(toolsBody);
+    containerMesh.appendChild(toolsSection);
+
+    // 4. Backwards-compatible controller adapters for meshControllers callers & tests
+    const makeAxisAdapter = (
+      paramKey: 'posX' | 'posY' | 'posZ' | 'rotX' | 'rotY' | 'rotZ' | 'scaleX' | 'scaleY' | 'scaleZ' | 'pivotX' | 'pivotY' | 'pivotZ',
+      control: Vector3Control,
+      axis: 'x' | 'y' | 'z'
+    ): dat.GUIController => {
+      const adapter: any = {
+        domElement: control.getInputElement(axis),
+        getValue: () => this.meshParams[paramKey],
+        setValue: (v: number) => {
+          this.meshParams[paramKey] = v;
+          control.setAxisValue(axis, v, { emit: true });
+          return adapter;
+        },
+        updateDisplay: () => {
+          control.setAxisValue(axis, this.meshParams[paramKey]);
+          return adapter;
+        },
+      };
+      return adapter as dat.GUIController;
+    };
+
+    const nameAdapter: any = {
+      domElement: nameInput,
+      __onFinishChange: commitRename,
+      getValue: () => this.meshParams.name,
+      setValue: (v: string) => {
+        this.meshParams.name = v;
+        nameInput.value = v;
+        return nameAdapter;
+      },
+      updateDisplay: () => {
+        if (document.activeElement !== nameInput) {
+          nameInput.value = this.meshParams.name;
+        }
+        return nameAdapter;
+      },
+    };
+    this.meshControllers['name'] = nameAdapter as dat.GUIController;
+
+    const visAdapter: any = {
+      domElement: visBtn,
+      getValue: () => this.meshParams.visible,
+      setValue: (v: boolean) => {
+        applyVisibility(Boolean(v));
+        return visAdapter;
+      },
+      updateDisplay: () => {
+        this.updateVisibilityButtonUI(this.meshParams.visible, !this.getSingleSelectedNode());
+        return visAdapter;
+      },
+    };
+    this.meshControllers['visible'] = visAdapter as dat.GUIController;
+
+    this.meshControllers['posX'] = makeAxisAdapter('posX', posControl, 'x');
+    this.meshControllers['posY'] = makeAxisAdapter('posY', posControl, 'y');
+    this.meshControllers['posZ'] = makeAxisAdapter('posZ', posControl, 'z');
+    this.meshControllers['rotX'] = makeAxisAdapter('rotX', rotControl, 'x');
+    this.meshControllers['rotY'] = makeAxisAdapter('rotY', rotControl, 'y');
+    this.meshControllers['rotZ'] = makeAxisAdapter('rotZ', rotControl, 'z');
+    this.meshControllers['scaleX'] = makeAxisAdapter('scaleX', scaleControl, 'x');
+    this.meshControllers['scaleY'] = makeAxisAdapter('scaleY', scaleControl, 'y');
+    this.meshControllers['scaleZ'] = makeAxisAdapter('scaleZ', scaleControl, 'z');
+    this.meshControllers['pivotX'] = makeAxisAdapter('pivotX', pivotControl, 'x');
+    this.meshControllers['pivotY'] = makeAxisAdapter('pivotY', pivotControl, 'y');
+    this.meshControllers['pivotZ'] = makeAxisAdapter('pivotZ', pivotControl, 'z');
+
+    this.app.refreshIcons?.();
+    this.updateMeshGUI();
+  }
+
+  private updateVisibilityButtonUI(visible: boolean, disabled: boolean): void {
+    if (!this.meshVisibleBtn) return;
+    this.meshVisibleBtn.disabled = disabled;
+    this.meshVisibleBtn.setAttribute('aria-pressed', String(visible));
+    this.meshVisibleBtn.title = visible ? 'Visible — click to hide' : 'Hidden — click to show';
+    this.meshVisibleBtn.setAttribute('aria-label', this.meshVisibleBtn.title);
+    this.meshVisibleBtn.innerHTML = `<i class="app-icon" data-lucide="${visible ? 'eye' : 'eye-off'}"></i>`;
+    this.app.refreshIcons?.();
+  }
+
   /**
    * Builds a visual NLE/Blender-style Animation Player timeline (ruler with frame ticks,
    * active clip bar, keyframe markers, playhead needle, frame/timecode readout, and
@@ -1578,20 +1894,90 @@ export class InspectorGuiService {
       this.meshParams.posZ = parseFloat(node.position.z.toFixed(3));
 
       const rot = this.app.service.getMeshRotationDegrees(node);
-      this.meshParams.rotX = Math.round(rot.x);
-      this.meshParams.rotY = Math.round(rot.y);
-      this.meshParams.rotZ = Math.round(rot.z);
+      this.meshParams.rotX = parseFloat(rot.x.toFixed(1));
+      this.meshParams.rotY = parseFloat(rot.y.toFixed(1));
+      this.meshParams.rotZ = parseFloat(rot.z.toFixed(1));
 
       this.meshParams.scaleX = parseFloat(node.scaling.x.toFixed(3));
       this.meshParams.scaleY = parseFloat(node.scaling.y.toFixed(3));
       this.meshParams.scaleZ = parseFloat(node.scaling.z.toFixed(3));
-    } else {
-      this.meshParams.name = this.app.service.selectedNodes.length > 0 ? `(${this.app.service.selectedNodes.length} objects)` : 'No selection';
-      this.meshParams.visible = true;
-    }
 
-    for (const key in this.meshControllers) {
-      this.meshControllers[key]?.updateDisplay();
+      const pivot = this.app.service.getNodePivotPoint(node);
+      this.meshParams.pivotX = parseFloat(pivot.x.toFixed(3));
+      this.meshParams.pivotY = parseFloat(pivot.y.toFixed(3));
+      this.meshParams.pivotZ = parseFloat(pivot.z.toFixed(3));
+
+      if (this.meshNameInput) {
+        this.meshNameInput.disabled = false;
+        if (document.activeElement !== this.meshNameInput) {
+          this.meshNameInput.value = node.name;
+        }
+      }
+      this.updateVisibilityButtonUI(this.meshParams.visible, false);
+
+      if (this.meshVectorControls) {
+        this.meshVectorControls.position.setDisabled(false);
+        this.meshVectorControls.rotation.setDisabled(false);
+        this.meshVectorControls.scale.setDisabled(false);
+        this.meshVectorControls.pivot.setDisabled(false);
+
+        this.meshVectorControls.position.setValue({
+          x: this.meshParams.posX,
+          y: this.meshParams.posY,
+          z: this.meshParams.posZ,
+        });
+        this.meshVectorControls.rotation.setValue({
+          x: this.meshParams.rotX,
+          y: this.meshParams.rotY,
+          z: this.meshParams.rotZ,
+        });
+        this.meshVectorControls.scale.setValue({
+          x: this.meshParams.scaleX,
+          y: this.meshParams.scaleY,
+          z: this.meshParams.scaleZ,
+        });
+        this.meshVectorControls.pivot.setValue({
+          x: this.meshParams.pivotX,
+          y: this.meshParams.pivotY,
+          z: this.meshParams.pivotZ,
+        });
+      }
+    } else {
+      this.meshParams.name =
+        this.app.service.selectedNodes.length > 0
+          ? `(${this.app.service.selectedNodes.length} objects)`
+          : 'No selection';
+      this.meshParams.visible = true;
+      this.meshParams.posX = 0;
+      this.meshParams.posY = 0;
+      this.meshParams.posZ = 0;
+      this.meshParams.rotX = 0;
+      this.meshParams.rotY = 0;
+      this.meshParams.rotZ = 0;
+      this.meshParams.scaleX = 1;
+      this.meshParams.scaleY = 1;
+      this.meshParams.scaleZ = 1;
+      this.meshParams.pivotX = 0;
+      this.meshParams.pivotY = 0;
+      this.meshParams.pivotZ = 0;
+
+      if (this.meshNameInput) {
+        this.meshNameInput.disabled = true;
+        this.meshNameInput.value = this.meshParams.name;
+      }
+      this.updateVisibilityButtonUI(true, true);
+
+      if (this.meshVectorControls) {
+        this.meshVectorControls.position.setValue({ x: 0, y: 0, z: 0 }, { forceActiveInput: true });
+        this.meshVectorControls.rotation.setValue({ x: 0, y: 0, z: 0 }, { forceActiveInput: true });
+        this.meshVectorControls.scale.setValue({ x: 1, y: 1, z: 1 }, { forceActiveInput: true });
+        this.meshVectorControls.pivot.setValue({ x: 0, y: 0, z: 0 }, { forceActiveInput: true });
+
+        this.meshVectorControls.position.setDisabled(true);
+        this.meshVectorControls.rotation.setDisabled(true);
+        this.meshVectorControls.scale.setDisabled(true);
+        this.meshVectorControls.pivot.setDisabled(true);
+      }
     }
   }
 

@@ -24,6 +24,11 @@ export class AIAgentUIService {
   private hasInitializedImagePreviewModal: boolean = false;
   private supportsDisplayTransitionCache: boolean | undefined;
   private stepErrorPopoverEl: HTMLElement | null = null;
+  private stepErrorPopoverAnchor: HTMLElement | null = null;
+  private stepErrorPopoverPinned: boolean = false;
+  private stepErrorPopoverHideTimer: ReturnType<typeof setTimeout> | null = null;
+  private stepErrorPopoverOutsideClickHandler: ((e: PointerEvent) => void) | null = null;
+  private stepErrorPopoverKeydownHandler: ((e: KeyboardEvent) => void) | null = null;
   private tokenCostPopoverEl: HTMLElement | null = null;
   public syncAIAgentImageGenUI: (() => void) | null = null;
   public readonly promptHistoryStore = new PromptHistoryStore();
@@ -1298,17 +1303,73 @@ export class AIAgentUIService {
             const errDetail = this.extractStepErrorMessage(step.result);
             stepEl.dataset.errorDetail = errDetail;
             stepEl.setAttribute('tabindex', '0');
-            stepEl.onmouseenter = () => this.showStepErrorPopover(stepEl!, step.toolName, errDetail);
-            stepEl.onmouseleave = () => this.hideStepErrorPopover();
-            stepEl.onfocus = () => this.showStepErrorPopover(stepEl!, step.toolName, errDetail);
-            stepEl.onblur = () => this.hideStepErrorPopover();
+            stepEl.setAttribute('role', 'button');
+            stepEl.setAttribute('aria-expanded', 'false');
+            stepEl.setAttribute('aria-controls', 'aiStepErrorPopover');
+            stepEl.onmouseenter = () => {
+              if (this.stepErrorPopoverPinned && this.stepErrorPopoverAnchor && this.stepErrorPopoverAnchor !== stepEl) {
+                return;
+              }
+              this.showStepErrorPopover(stepEl!, step.toolName, errDetail, this.stepErrorPopoverPinned);
+            };
+            stepEl.onmouseleave = () => {
+              if (!this.stepErrorPopoverPinned) {
+                this.scheduleStepErrorPopoverHide(220);
+              }
+            };
+            stepEl.onclick = (e: MouseEvent) => {
+              e.stopPropagation();
+              const isSameOpenPinned =
+                this.stepErrorPopoverPinned &&
+                this.stepErrorPopoverAnchor === stepEl &&
+                this.stepErrorPopoverEl?.style.display === 'block';
+              if (isSameOpenPinned) {
+                this.hideStepErrorPopover();
+              } else {
+                this.showStepErrorPopover(stepEl!, step.toolName, errDetail, true);
+              }
+            };
+            stepEl.onfocus = () => {
+              if (this.stepErrorPopoverPinned && this.stepErrorPopoverAnchor && this.stepErrorPopoverAnchor !== stepEl) {
+                return;
+              }
+              this.showStepErrorPopover(stepEl!, step.toolName, errDetail, this.stepErrorPopoverPinned);
+            };
+            stepEl.onblur = (e: FocusEvent) => {
+              if (this.stepErrorPopoverPinned) return;
+              const nextFocus = e.relatedTarget as Node | null;
+              if (nextFocus && this.stepErrorPopoverEl?.contains(nextFocus)) return;
+              this.scheduleStepErrorPopoverHide(120);
+            };
+            stepEl.onkeydown = (e: KeyboardEvent) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                const isSameOpenPinned =
+                  this.stepErrorPopoverPinned &&
+                  this.stepErrorPopoverAnchor === stepEl &&
+                  this.stepErrorPopoverEl?.style.display === 'block';
+                if (isSameOpenPinned) {
+                  this.hideStepErrorPopover();
+                } else {
+                  this.showStepErrorPopover(stepEl!, step.toolName, errDetail, true);
+                }
+              } else if (e.key === 'Escape') {
+                this.hideStepErrorPopover();
+              }
+            };
           } else {
             delete stepEl.dataset.errorDetail;
             stepEl.removeAttribute('tabindex');
+            stepEl.removeAttribute('role');
+            stepEl.removeAttribute('aria-expanded');
+            stepEl.removeAttribute('aria-controls');
+            stepEl.classList.remove('is-error-open');
             stepEl.onmouseenter = null;
             stepEl.onmouseleave = null;
+            stepEl.onclick = null;
             stepEl.onfocus = null;
             stepEl.onblur = null;
+            stepEl.onkeydown = null;
           }
           if (chatLog) chatLog.scrollTop = chatLog.scrollHeight;
         },
@@ -1458,30 +1519,198 @@ export class AIAgentUIService {
     return text;
   }
 
-  private showStepErrorPopover(anchorEl: HTMLElement, toolName: string, errorMessage: string): void {
-    if (!this.stepErrorPopoverEl) {
-      const el = document.createElement('div');
-      el.id = 'aiStepErrorPopover';
-      el.className = 'ai-step-error-popover';
-      el.setAttribute('role', 'tooltip');
-      el.style.display = 'none';
-      const host = this.app.rootContainer || document.body;
-      host.appendChild(el);
-      this.stepErrorPopoverEl = el;
+  private cancelStepErrorPopoverHide(): void {
+    if (this.stepErrorPopoverHideTimer !== null) {
+      clearTimeout(this.stepErrorPopoverHideTimer);
+      this.stepErrorPopoverHideTimer = null;
+    }
+  }
+
+  private scheduleStepErrorPopoverHide(delayMs: number = 220): void {
+    this.cancelStepErrorPopoverHide();
+    this.stepErrorPopoverHideTimer = setTimeout(() => {
+      this.stepErrorPopoverHideTimer = null;
+      if (this.stepErrorPopoverPinned) return;
+      const popover = this.stepErrorPopoverEl;
+      const anchor = this.stepErrorPopoverAnchor;
+      const isPopoverHovered = !!popover && typeof popover.matches === 'function' && popover.matches(':hover');
+      const isAnchorHovered = !!anchor && typeof anchor.matches === 'function' && anchor.matches(':hover');
+      const rootNode = popover?.getRootNode?.() as Document | ShadowRoot | undefined;
+      const activeEl = rootNode && 'activeElement' in rootNode ? rootNode.activeElement : document.activeElement;
+      const isPopoverFocused = !!popover && !!activeEl && popover.contains(activeEl);
+      if (isPopoverHovered || isAnchorHovered || isPopoverFocused) return;
+      this.hideStepErrorPopover();
+    }, delayMs);
+  }
+
+  private ensureStepErrorPopoverElement(): HTMLElement {
+    if (this.stepErrorPopoverEl) return this.stepErrorPopoverEl;
+
+    const el = document.createElement('div');
+    el.id = 'aiStepErrorPopover';
+    el.className = 'ai-step-error-popover';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Tool execution error details');
+    el.style.display = 'none';
+
+    el.addEventListener('mouseenter', () => {
+      this.cancelStepErrorPopoverHide();
+    });
+    el.addEventListener('mouseleave', () => {
+      if (!this.stepErrorPopoverPinned) {
+        this.scheduleStepErrorPopoverHide(200);
+      }
+    });
+    el.addEventListener('focusout', (e: FocusEvent) => {
+      if (this.stepErrorPopoverPinned) return;
+      const nextFocus = e.relatedTarget as Node | null;
+      if (nextFocus && (el.contains(nextFocus) || nextFocus === this.stepErrorPopoverAnchor)) {
+        return;
+      }
+      this.scheduleStepErrorPopoverHide(150);
+    });
+
+    const host = this.app.rootContainer || document.body;
+    host.appendChild(el);
+    this.stepErrorPopoverEl = el;
+    return el;
+  }
+
+  private attachStepErrorPopoverGlobalListeners(): void {
+    if (!this.stepErrorPopoverOutsideClickHandler) {
+      this.stepErrorPopoverOutsideClickHandler = (e: PointerEvent) => {
+        const target = e.target as Node | null;
+        const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+        if (
+          this.stepErrorPopoverEl &&
+          (path.includes(this.stepErrorPopoverEl) || (target && this.stepErrorPopoverEl.contains(target)))
+        ) {
+          return;
+        }
+        if (
+          this.stepErrorPopoverAnchor &&
+          (path.includes(this.stepErrorPopoverAnchor) || (target && this.stepErrorPopoverAnchor.contains(target)))
+        ) {
+          return;
+        }
+        this.hideStepErrorPopover();
+      };
+      document.addEventListener('pointerdown', this.stepErrorPopoverOutsideClickHandler, true);
     }
 
-    const popover = this.stepErrorPopoverEl;
+    if (!this.stepErrorPopoverKeydownHandler) {
+      this.stepErrorPopoverKeydownHandler = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape') return;
+        const rootNode = this.stepErrorPopoverEl?.getRootNode?.() as Document | ShadowRoot | undefined;
+        const activeEl = rootNode && 'activeElement' in rootNode ? rootNode.activeElement : document.activeElement;
+        const wasFocusedInside = !!this.stepErrorPopoverEl && !!activeEl && this.stepErrorPopoverEl.contains(activeEl);
+        const anchorToRestore = this.stepErrorPopoverAnchor;
+        this.hideStepErrorPopover();
+        if (wasFocusedInside && anchorToRestore?.isConnected) {
+          anchorToRestore.focus();
+        }
+      };
+      document.addEventListener('keydown', this.stepErrorPopoverKeydownHandler, true);
+    }
+  }
+
+  private detachStepErrorPopoverGlobalListeners(): void {
+    if (this.stepErrorPopoverOutsideClickHandler) {
+      document.removeEventListener('pointerdown', this.stepErrorPopoverOutsideClickHandler, true);
+      this.stepErrorPopoverOutsideClickHandler = null;
+    }
+    if (this.stepErrorPopoverKeydownHandler) {
+      document.removeEventListener('keydown', this.stepErrorPopoverKeydownHandler, true);
+      this.stepErrorPopoverKeydownHandler = null;
+    }
+  }
+
+  private showStepErrorPopover(
+    anchorEl: HTMLElement,
+    toolName: string,
+    errorMessage: string,
+    pinned: boolean = false
+  ): void {
+    this.cancelStepErrorPopoverHide();
+    const popover = this.ensureStepErrorPopoverElement();
+    const isSameAnchorVisible =
+      this.stepErrorPopoverAnchor === anchorEl && popover.style.display === 'block';
+
+    if (this.stepErrorPopoverAnchor && this.stepErrorPopoverAnchor !== anchorEl) {
+      this.stepErrorPopoverAnchor.setAttribute('aria-expanded', 'false');
+      this.stepErrorPopoverAnchor.classList.remove('is-error-open');
+    }
+
+    this.stepErrorPopoverAnchor = anchorEl;
+    this.stepErrorPopoverPinned = pinned;
+    anchorEl.setAttribute('aria-expanded', 'true');
+    anchorEl.classList.add('is-error-open');
+    popover.classList.toggle('is-pinned', pinned);
+    this.attachStepErrorPopoverGlobalListeners();
+
+    // Preserve scroll position and text selection when re-entering the same open popover/anchor
+    if (isSameAnchorVisible) {
+      return;
+    }
+
     const cleanName = toolName.replace(/^modeler_/, '');
+    const copyPayload = `Tool: ${cleanName}\n${errorMessage}`;
+
     popover.innerHTML = `
-      <div class="ai-step-error-popover-header">⚠ ${this.escapeHtml(cleanName)} failed</div>
+      <div class="ai-step-error-popover-header">
+        <span class="ai-step-error-popover-title" title="${this.escapeHtml(cleanName)} failed">⚠ ${this.escapeHtml(cleanName)} failed</span>
+        <div class="ai-step-error-popover-actions">
+          <button type="button" class="tool-btn tool-btn-secondary tool-btn-sm ai-step-error-copy-btn" title="Copy error details" aria-label="Copy error details">
+            <span class="ai-step-error-copy-icon"><i class="app-icon" data-lucide="copy"></i></span>
+            <span class="ai-step-error-copy-label">Copy</span>
+          </button>
+          <button type="button" class="ai-step-error-close-btn" title="Close error details" aria-label="Close error details">
+            <i class="app-icon" data-lucide="x"></i>
+          </button>
+        </div>
+      </div>
       <pre class="ai-step-error-popover-body">${this.escapeHtml(errorMessage)}</pre>
     `;
+
+    const copyBtn = popover.querySelector<HTMLButtonElement>('.ai-step-error-copy-btn');
+    const closeBtn = popover.querySelector<HTMLButtonElement>('.ai-step-error-close-btn');
+
+    copyBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.copyToClipboard(copyPayload, copyBtn);
+      const iconWrap = copyBtn.querySelector<HTMLElement>('.ai-step-error-copy-icon');
+      const labelEl = copyBtn.querySelector<HTMLElement>('.ai-step-error-copy-label');
+      if (iconWrap) {
+        iconWrap.innerHTML = '<i class="app-icon" data-lucide="check"></i>';
+        this.app.refreshIcons(copyBtn);
+      }
+      if (labelEl) {
+        labelEl.textContent = 'Copied';
+      }
+      setTimeout(() => {
+        if (!copyBtn.isConnected) return;
+        if (iconWrap) {
+          iconWrap.innerHTML = '<i class="app-icon" data-lucide="copy"></i>';
+          this.app.refreshIcons(copyBtn);
+        }
+        if (labelEl) {
+          labelEl.textContent = 'Copy';
+        }
+      }, 1500);
+    });
+
+    closeBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.hideStepErrorPopover();
+    });
+
+    this.app.refreshIcons(popover);
     popover.style.display = 'block';
 
     // Position cleanly to the left or above the hovered step without leaving the viewport
     const rect = anchorEl.getBoundingClientRect();
-    const popW = Math.min(360, popover.offsetWidth || 340);
-    const popH = Math.min(260, popover.offsetHeight || 120);
+    const popW = Math.min(420, popover.offsetWidth || 360);
+    const popH = Math.min(320, popover.offsetHeight || 140);
     const margin = 8;
 
     let left = rect.left - popW - margin;
@@ -1505,8 +1734,17 @@ export class AIAgentUIService {
   }
 
   private hideStepErrorPopover(): void {
+    this.cancelStepErrorPopoverHide();
+    this.detachStepErrorPopoverGlobalListeners();
+    this.stepErrorPopoverPinned = false;
+    if (this.stepErrorPopoverAnchor) {
+      this.stepErrorPopoverAnchor.setAttribute('aria-expanded', 'false');
+      this.stepErrorPopoverAnchor.classList.remove('is-error-open');
+      this.stepErrorPopoverAnchor = null;
+    }
     if (this.stepErrorPopoverEl) {
       this.stepErrorPopoverEl.style.display = 'none';
+      this.stepErrorPopoverEl.classList.remove('is-pinned');
     }
   }
 
@@ -1702,6 +1940,7 @@ export class AIAgentUIService {
     this.promptHistoryCursor = -1;
     this.promptHistoryDraft = null;
     this.refreshTokenUsageUI();
+    this.hideStepErrorPopover();
     this.hideTokenCostPopover();
     const chatLog = this.app.getElement('aiChatLog');
     if (chatLog) {

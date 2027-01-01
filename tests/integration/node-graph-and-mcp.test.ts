@@ -33,6 +33,7 @@ describe('Node Geometry (NGE) & Node Material (NME) Integration', () => {
     expect(registry.has('modeler_create_node_geometry')).toBe(true);
     expect(registry.has('modeler_create_node_material')).toBe(true);
     expect(registry.has('modeler_babylon_mcp')).toBe(true);
+    expect(registry.has('modeler_generate_asset_pack')).toBe(true);
   });
 
   it('registers NodeGraphEditorTool in builtin editor tools', () => {
@@ -172,6 +173,7 @@ describe('MCP Bridge Relay Hub & Outbound MCP Server', () => {
     expect(toolNames).toContain('mesheditor_get_scene_info');
     expect(toolNames).toContain('mesheditor_capture_screenshot');
     expect(toolNames).toContain('mesheditor_call_tool');
+    expect(toolNames).toContain('mesheditor_generate_asset_pack');
     expect(toolNames).toContain('mesheditor_create_node_geometry');
     expect(toolNames).toContain('mesheditor_create_node_material');
     expect(toolNames).toContain('babylon_mcp_list_tools');
