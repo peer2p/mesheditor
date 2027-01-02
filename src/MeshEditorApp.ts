@@ -67,6 +67,7 @@ import { GaussianSplatUIService } from './splatting/GaussianSplatUIService';
 import { VoxelPainterUIService } from './voxel/VoxelPainterUIService';
 import { PathExtrusionUIService } from './pathExtrusion/PathExtrusionUIService';
 import { MiniCadUIService } from './minicad/MiniCadUIService';
+import { PromptArea, registerPromptAreaElement } from './components/PromptArea';
 import { ViewportOrientationGizmo } from './components/ViewportOrientationGizmo';
 
 export {
@@ -294,6 +295,8 @@ export class MeshEditorApp {
   }
 
   constructor(options: MeshEditorAppOptions = {}) {
+    registerPromptAreaElement();
+
     // Resolve or create the root container
     let targetContainer: HTMLElement | null = null;
     if (typeof options.container === 'string') {
@@ -331,6 +334,14 @@ export class MeshEditorApp {
       } else {
         this.rootContainer = document.getElementById('app-container') || document.body;
       }
+    }
+
+    if (
+      typeof customElements !== 'undefined' &&
+      typeof customElements.upgrade === 'function' &&
+      this.rootContainer
+    ) {
+      customElements.upgrade(this.rootContainer);
     }
 
     this.canvas = this.getElement<HTMLCanvasElement>('renderCanvas')!;
@@ -777,6 +788,7 @@ export class MeshEditorApp {
     this.orientationGizmo = null;
     this.tooltipManager?.dispose();
     this.tooltipManager = null;
+    PromptArea.stopAllVoiceRecognition();
     this.aiAgentUI.dispose();
     this.codeEditorModal.dispose();
     this.aiUsageDashboardModal.dispose();
@@ -2716,6 +2728,7 @@ export class MeshEditorApp {
   }
 
   private stopSpeechRecognition(): void {
+    PromptArea.stopAllVoiceRecognition();
     this.aiAgentUI.stopSpeechRecognition();
   }
 

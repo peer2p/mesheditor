@@ -208,7 +208,8 @@ export async function generateAIKeyframeAnimation(
   service: MeshEditorService,
   prompt: string,
   targetMeshes?: AbstractMesh[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  referenceImages: string[] = []
 ): Promise<KeyframeClip> {
   if (!service.aiAgent || !service.aiAgent.isAIConfigured()) {
     throw new Error('AI Keyframe Generator requires a configured AI provider in Settings.');
@@ -277,7 +278,7 @@ export async function generateAIKeyframeAnimation(
   const raw = await service.aiAgent.sendVisionChat(
     KEYFRAME_AI_SYSTEM_PROMPT,
     userPrompt,
-    [],
+    referenceImages,
     signal,
     'animation_ai'
   );
@@ -350,7 +351,8 @@ export async function generateAICharacterMotionPlan(
   prompt: string,
   boneNames: string[],
   rigType: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  referenceImages: string[] = []
 ): Promise<AICharacterMotionPlan> {
   if (!service.aiAgent || !service.aiAgent.isAIConfigured()) {
     throw new Error('AI Character Animator requires a configured AI provider in Settings.');
@@ -369,7 +371,7 @@ export async function generateAICharacterMotionPlan(
   const raw = await service.aiAgent.sendVisionChat(
     CHARACTER_AI_SYSTEM_PROMPT,
     userPrompt,
-    [],
+    referenceImages,
     signal,
     'animation_ai'
   );

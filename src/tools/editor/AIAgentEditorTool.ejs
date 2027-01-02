@@ -78,35 +78,42 @@
             <!-- Chat & Tool Execution Log -->
             <div id="aiChatLog" class="ai-chat-log"></div>
 
-            <!-- Session Token Usage Bar -->
+            <!-- Session Token Usage Bar & Clear Chat -->
             <div id="aiTokenUsageBar" class="ai-token-usage-bar" aria-live="polite">
               <span class="ai-token-usage-label">Session Tokens</span>
-              <span id="aiTokenUsageValues" class="ai-token-usage-values">
-                <span class="ai-token-metric">In: <strong id="aiSessionInputTokens">0</strong></span>
-                <span class="ai-token-sep">&middot;</span>
-                <span class="ai-token-metric">Out: <strong id="aiSessionOutputTokens">0</strong></span>
-              </span>
+              <div class="ai-token-usage-right">
+                <span id="aiTokenUsageValues" class="ai-token-usage-values">
+                  <span class="ai-token-metric">In: <strong id="aiSessionInputTokens">0</strong></span>
+                  <span class="ai-token-sep">&middot;</span>
+                  <span class="ai-token-metric">Out: <strong id="aiSessionOutputTokens">0</strong></span>
+                </span>
+                <button type="button" class="ai-clear-chat-inline-btn" id="btnAIClearChat" title="Clear Chat: Reset AI conversation history" aria-label="Clear chat history">
+                  <i class="app-icon" data-lucide="trash-2"></i>
+                </button>
+              </div>
             </div>
 
-            <!-- Attached Images Preview Bar -->
-            <div id="aiImageAttachmentsBar" class="ai-image-attachments" style="display: none"></div>
-
-            <!-- Prompt Input & Controls -->
-            <div class="ai-input-area">
-              <textarea
-                id="aiPromptInput"
-                class="ai-prompt-textarea"
-                rows="5"
-                placeholder="Enter a prompt (e.g. 'Build a stone archway' or 'Add a roof to selected mesh')... Sometimes image-to-model works better than text-to-model, use the image tools below. Attach images via button, Drag & Drop or Cmd+V. ⬆ and ⬇ to cycle previous prompts."
-              ></textarea>
-              <div class="ai-controls-row ai-quick-select-wrapper" id="aiQuickSelectWrapper">
-                <div id="aiQuickPrompts" class="ai-quick-prompts-anchor">
+            <!-- Prompt Input & Controls (Unified PromptArea) -->
+            <div class="ai-input-area ai-quick-select-wrapper" id="aiQuickSelectWrapper">
+              <prompt-area
+                id="aiAgentPromptArea"
+                history-id="ai-agent"
+                textarea-id="aiPromptInput"
+                attachments-id="aiImageAttachmentsBar"
+                voice-btn-id="btnAIRecordSpeech"
+                attach-btn-id="btnAIAttachImage"
+                rows="4"
+                submit-mode="enter"
+                aria-label="AI Mesh Agent prompt"
+                placeholder="Enter a prompt (e.g. 'Build a stone archway' or 'Add a roof to selected mesh')... Paste or drop reference images, use voice dictation, or browse history with ⬆ / ⬇."
+              >
+                <div id="aiQuickPrompts" class="ai-quick-prompts-anchor" data-prompt-slot="anchor">
                   <select id="aiQuickPromptSelect" class="ai-quick-native-select" style="display: none;" aria-hidden="true">
                     <option value="">Example Prompts...</option>
                   </select>
                   <div class="ai-quick-select-menu ai-quick-select-menu--up" id="aiQuickPromptMenu" style="display: none;" role="listbox"></div>
                 </div>
-                <div class="ai-controls-left">
+                <div data-prompt-slot="actions-left">
                   <button
                     type="button"
                     class="tool-btn"
@@ -117,26 +124,14 @@
                   >
                     <span class="btn-icon"><i class="app-icon" data-lucide="sparkles"></i></span>
                   </button>
-                  <button type="button" class="tool-btn" id="btnAIPromptHelp" title="Prompting Guide: Tips & Available AI Tools">
-                    <span class="btn-icon"><i class="app-icon" data-lucide="book-open"></i></span>
-                  </button>
-                  <button type="button" class="tool-btn" id="btnAIRecordSpeech" title="Voice: Record prompt using Speech-to-Text">
-                    <span class="btn-icon"><i class="app-icon" data-lucide="mic"></i></span>
-                  </button>
-                  <button type="button" class="tool-btn" id="btnAIAttachImage" title="Attach Image: Reference image for Image-to-Mesh">
-                    <span class="btn-icon"><i class="app-icon" data-lucide="image"></i></span>
-                  </button>
                   <button type="button" class="tool-btn" id="btnAICaptureView" title="Capture View: Attach screenshot of current 3D viewport">
                     <span class="btn-icon"><i class="app-icon" data-lucide="camera"></i></span>
                   </button>
                   <button type="button" class="tool-btn" id="btnAICircleToEdit" title="Circle-to-Edit: Draw circles, boxes, or arrows directly on the 3D viewport to guide AI edits">
                     <span class="btn-icon"><i class="app-icon" data-lucide="pencil"></i></span>
                   </button>
-                  <button type="button" class="tool-btn" id="btnAIClearChat" title="Clear Chat: Reset AI conversation history">
-                    <span class="btn-icon"><i class="app-icon" data-lucide="trash-2"></i></span>
-                  </button>
                 </div>
-                <div class="ai-controls-right">
+                <div data-prompt-slot="actions-right">
                   <button type="button" class="tool-btn btn-danger" id="btnAIStop" style="display: none" title="Stop: Cancel running AI generation">
                     <span class="btn-icon"><i class="app-icon" data-lucide="square"></i></span>
                   </button>
@@ -144,7 +139,7 @@
                     <span class="btn-icon"><i class="app-icon" data-lucide="send"></i></span>
                   </button>
                 </div>
-              </div>
+              </prompt-area>
             </div>
           </div>
         </div>

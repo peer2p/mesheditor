@@ -166,12 +166,15 @@
 
       <div class="tool-control-group">
         <label class="tool-label" for="mkitExtraNotesInput">Extra Kit Notes <span class="tool-sublabel">(Optional)</span></label>
-        <textarea
-          id="mkitExtraNotesInput"
-          class="tool-input mkit-textarea"
+        <prompt-area
+          id="mkitExtraNotesPromptArea"
+          history-id="modular-kit-notes"
+          textarea-id="mkitExtraNotesInput"
           rows="2"
+          compact
+          submit-mode="mod-enter"
           placeholder="e.g. 'Keep archway clearance at least 2.2m tall; add iron sconce brackets on corners'..."
-        ></textarea>
+        ></prompt-area>
       </div>
 
       <!-- Phase 1 Actions -->

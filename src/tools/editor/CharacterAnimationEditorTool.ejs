@@ -98,9 +98,17 @@
 
     <!-- AI Character Motion Generator -->
     <div class="tool-control-group">
-      <div class="sculpt-section-title"><i class="app-icon" data-lucide="wand-2"></i> AI Motion Generator</div>
-      <textarea id="charAnimAIPrompt" class="tool-input" rows="2" style="width: 100%; resize: vertical; font-size: 12px;" placeholder="e.g. Walk like a tired zombie with arms outstretched"></textarea>
-      <button type="button" id="btnCharAnimAIGenerate" class="tool-btn tool-btn-primary" style="width: 100%; justify-content: center;">
+      <label class="sculpt-section-title" for="charAnimAIPrompt"><i class="app-icon" data-lucide="wand-2"></i> AI Motion Generator</label>
+      <prompt-area
+        id="charAnimAIPromptArea"
+        history-id="character-animation"
+        textarea-id="charAnimAIPrompt"
+        rows="2"
+        compact
+        submit-mode="mod-enter"
+        placeholder="e.g. Walk like a tired zombie with arms outstretched"
+      ></prompt-area>
+      <button type="button" id="btnCharAnimAIGenerate" class="tool-btn tool-btn-primary" style="width: 100%; justify-content: center; margin-top: 4px;">
         <i class="app-icon" data-lucide="sparkles"></i> Generate Character Motion
       </button>
       <div id="charAnimAIStatus" class="tool-sublabel" style="min-height: 14px;"></div>

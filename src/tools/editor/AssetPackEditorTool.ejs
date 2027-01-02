@@ -77,23 +77,34 @@
       </div>
 
       <div class="tool-control-group asset-pack-field">
-        <label class="tool-label" for="assetPackThemeInput">Pack Theme &amp; Visual Style</label>
-        <textarea
-          id="assetPackThemeInput"
-          class="tool-input asset-pack-textarea"
+        <label class="tool-label" for="assetPackThemeInput">Pack Theme, Visual Style &amp; Reference Images</label>
+        <prompt-area
+          id="assetPackThemePromptArea"
+          history-id="asset-pack-theme"
+          textarea-id="assetPackThemeInput"
           rows="3"
-          placeholder="Describe your game/level theme, art style, materials, and mood (e.g. 'Stylized medieval tavern props with weathered oak, forged iron, and warm brass')..."
-        ></textarea>
+          max-images="6"
+          submit-mode="mod-enter"
+          placeholder="Describe your game/level theme, art style, materials, and mood (e.g. 'Stylized medieval tavern props with weathered oak, forged iron, and warm brass')... Paste or drop global inspiration images here."
+        ></prompt-area>
+        <label class="asset-pack-checkbox-row" style="margin-top: 2px;">
+          <input type="checkbox" id="assetPackSendGlobalToWorkers" checked />
+          <span class="tool-sublabel">Send global reference images to each Script-First asset worker</span>
+        </label>
       </div>
 
       <div class="tool-control-group asset-pack-field">
         <label class="tool-label" for="assetPackRequestedItemsInput">Requested Assets / Motifs <span class="tool-sublabel">(Optional)</span></label>
-        <textarea
-          id="assetPackRequestedItemsInput"
-          class="tool-input asset-pack-textarea"
+        <prompt-area
+          id="assetPackItemsPromptArea"
+          history-id="asset-pack-items"
+          textarea-id="assetPackRequestedItemsInput"
           rows="2"
+          compact
+          allow-images="false"
+          submit-mode="mod-enter"
           placeholder="List specific items (e.g. 'wooden barrel, iron lantern, treasure chest') or leave empty to extract motifs from theme &amp; reference images..."
-        ></textarea>
+        ></prompt-area>
       </div>
 
       <div class="asset-pack-grid-2">
@@ -105,26 +116,6 @@
           <label class="tool-label" for="assetPackConcurrencyInput" title="Maximum parallel LLM requests during batch generation. Scene commits remain serial and atomic.">Max Parallel Calls</label>
           <input id="assetPackConcurrencyInput" type="number" class="tool-number asset-pack-full-input" min="1" max="8" step="1" value="3" />
         </div>
-      </div>
-
-      <!-- Global Reference Images -->
-      <div class="asset-pack-field">
-        <div class="tool-row" style="gap: 8px;">
-          <label class="tool-label" style="margin: 0;">Global Style / Inspiration Images</label>
-          <button type="button" id="btnAssetPackAddGlobalImg" class="tool-btn asset-pack-secondary-btn asset-pack-btn-sm" title="Attach global style or inspiration images (or drag &amp; drop / Ctrl+V)">
-            <i class="app-icon" data-lucide="image"></i>
-            <span>Add Images</span>
-          </button>
-          <input type="file" id="assetPackGlobalImgInput" accept="image/*" multiple style="display: none;" />
-        </div>
-        <div id="assetPackGlobalDropzone" class="asset-pack-dropzone">
-          <span class="tool-sublabel">Drop images, paste with <strong>Ctrl/Cmd+V</strong>, or click "Add Images". Per-slot images can also be added in Tab 2.</span>
-        </div>
-        <div id="assetPackGlobalImagesStrip" class="asset-pack-thumb-strip" style="display: none;"></div>
-        <label class="asset-pack-checkbox-row" style="margin-top: 2px;">
-          <input type="checkbox" id="assetPackSendGlobalToWorkers" checked />
-          <span class="tool-sublabel" style="color: #c9d1d9;">Send global reference images to each Script-First asset worker</span>
-        </label>
       </div>
 
       <!-- Phase 1 Actions -->
@@ -189,9 +180,6 @@
           </div>
         </div>
       </details>
-
-      <!-- Hidden file input reused for per-slot reference image uploads -->
-      <input type="file" id="assetPackSlotImgInput" accept="image/*" multiple style="display: none;" />
 
       <!-- Scrollable Slot Queue -->
       <div id="assetPackSlotList" class="asset-pack-slot-list"></div>

@@ -1,3 +1,4 @@
+import { PromptArea } from '../components/PromptArea';
 import type { MeshEditorAppHost } from '../services/MeshEditorAppHost';
 import {
   EASING_LIST,
@@ -22,6 +23,7 @@ export class KeyframeAnimatorUIService {
   private unsubscribeService: (() => void) | null = null;
   private unsubscribeTick: (() => void) | null = null;
   private isGeneratingAI = false;
+  private promptArea: PromptArea | null = null;
 
   constructor(private readonly app: MeshEditorAppHost) {}
 
@@ -147,6 +149,14 @@ export class KeyframeAnimatorUIService {
     const loopSelect = document.getElementById('kfLoopModeSelect') as HTMLSelectElement | null;
     const btnBake = document.getElementById('btnKfBakeClip');
     const btnAI = document.getElementById('btnKfAIGenerate') as HTMLButtonElement | null;
+    this.promptArea = PromptArea.fromElement(document.getElementById('kfAIPromptArea'), {
+      submitMode: 'mod-enter',
+      autoRecordHistory: false,
+      onSubmit: () => {
+        btnAI?.click();
+      },
+      onToast: (msg, type) => this.app.service.events.onToast?.(msg, type),
+    });
     const aiPrompt = document.getElementById('kfAIPromptInput') as HTMLTextAreaElement | null;
 
     clipSelect?.addEventListener('change', () => {
@@ -207,11 +217,14 @@ export class KeyframeAnimatorUIService {
 
     btnAI?.addEventListener('click', async () => {
       if (this.isGeneratingAI) return;
+      this.promptArea?.stopVoiceRecording();
       const prompt = (aiPrompt?.value || '').trim();
-      if (!prompt) {
+      const referenceImages = this.promptArea?.getImages() ?? [];
+      if (!prompt && referenceImages.length === 0) {
         this.app.service.events.onToast?.('Enter a motion description first.', 'warning');
         return;
       }
+      void this.promptArea?.recordHistory(prompt, referenceImages);
       const statusEl = document.getElementById('kfAIStatus');
       const originalBtnHtml = btnAI.innerHTML;
       this.isGeneratingAI = true;
@@ -222,7 +235,13 @@ export class KeyframeAnimatorUIService {
         '<span class="char-anim-btn-spinner" aria-hidden="true"></span> Generating Motion...';
       if (statusEl) statusEl.textContent = 'Generating keyframe animation with AI...';
       try {
-        const clip = await generateAIKeyframeAnimation(this.app.service, prompt);
+        const clip = await generateAIKeyframeAnimation(
+          this.app.service,
+          prompt || 'Animate the scene based on the attached reference image(s).',
+          undefined,
+          undefined,
+          referenceImages
+        );
         this.app.service.keyframeAnimationService.play();
         if (statusEl) {
           statusEl.textContent = `Generated "${clip.name}" (${clip.tracks.length} track(s), ${clip.duration}s).`;

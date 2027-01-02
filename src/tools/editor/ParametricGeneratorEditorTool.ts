@@ -14,6 +14,7 @@ import {
   ParametricSavedInstance,
   resolveParametricMaterial,
 } from '../../parametric';
+import { PromptArea } from '../../components/PromptArea';
 import { PromptHistoryStore } from '../../services/PromptHistoryStore';
 
 type ParametricTab = 'generate' | 'sliders';
@@ -59,19 +60,16 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
   private activeTab: ParametricTab = 'generate';
   private activeBlueprint: ParametricBlueprint | null = null;
   private currentValues: ParametricParamValues = {};
-  private referenceImages: string[] = [];
+  private promptArea: PromptArea | null = null;
   private rebuildTimerId: ReturnType<typeof setTimeout> | null = null;
   private workingTimerId: ReturnType<typeof setInterval> | null = null;
   private workingStartMs = 0;
   private lastMaterialLibrarySignature = '';
   private readonly runner = new ParametricRunner();
 
-  public readonly promptHistoryStore = new PromptHistoryStore({
-    dbName: 'mesheditor_parametric_history_db',
-    storeName: 'parametric_prompt_history',
-  });
-  private promptHistoryCursor: number = -1;
-  private promptHistoryDraft: { prompt: string; images: string[] } | null = null;
+  public get promptHistoryStore(): PromptHistoryStore {
+    return this.promptArea?.historyStore ?? PromptHistoryStore.forId('parametric-generator');
+  }
 
   public attachToHost(app: any): void {
     this.appRef = app;
@@ -215,10 +213,8 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
   public onOpen(app: any): void {
     this.appRef = app;
     this.ensureBound(app);
-    void this.promptHistoryStore.init();
     this.refreshProviderBar(app);
     this.populateStarters(app);
-    this.renderReferenceImages(app);
     this.syncFromSelectionIfParametric(app);
     this.syncBlueprintUI(app);
     app.refreshIcons?.(this.getEl(app, this.dialogId) || undefined);
@@ -270,7 +266,7 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
   }
 
   public getReferenceImages(): string[] {
-    return [...this.referenceImages];
+    return this.promptArea ? this.promptArea.getImages() : [];
   }
 
   public getRunner(): ParametricRunner {
@@ -354,49 +350,24 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
     return null;
   }
 
-  private appendImageFiles(app: any, files: File[]): void {
-    for (const file of files) {
-      if (!file || !file.type.startsWith('image/')) continue;
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          this.referenceImages.push(reader.result);
-          this.renderReferenceImages(app);
-        }
-      };
-      reader.readAsDataURL(file);
-    }
-  }
-
-  private handleClipboardPaste(app: any, e: ClipboardEvent): void {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    const imageFiles: File[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (item.type && item.type.startsWith('image/')) {
-        const file = item.getAsFile();
-        if (file) imageFiles.push(file);
-      }
-    }
-    if (imageFiles.length > 0) {
-      e.preventDefault();
-      this.appendImageFiles(app, imageFiles);
-      app.showToast?.(
-        `Attached ${imageFiles.length} pasted reference image${imageFiles.length === 1 ? '' : 's'}.`,
-        'info'
-      );
-    }
-  }
-
   private ensureBound(app: any): void {
     if (this.isBound) return;
     const dialog = this.getEl(app, this.dialogId);
     if (!dialog) return;
     this.isBound = true;
 
-    void this.promptHistoryStore.init();
     this.populateStarters(app);
+
+    // Wire unified PromptArea (handles image paste/drop/upload, voice dictation, and per-instance history)
+    this.promptArea = PromptArea.fromElement(this.getEl(app, 'parametricPromptArea'), {
+      submitMode: 'enter',
+      autoRecordHistory: false,
+      onSubmit: () => {
+        void this.handleAIGenerate(app, false);
+      },
+      onToast: (msg, type) => app.showToast?.(msg, type),
+    });
+    this.promptArea?.attachPasteTarget(dialog, () => this.activeTab === 'generate');
 
     // Tabs
     dialog.querySelectorAll<HTMLButtonElement>('[data-parametric-tab]').forEach((btn) => {
@@ -424,111 +395,6 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
         void this.loadBlueprint(app, starter, { buildNow: true, switchToSliders: true });
       }
     });
-
-    // Reference image upload, Cmd+V paste & drag-and-drop
-    const imgInput = this.getEl<HTMLInputElement>(app, 'parametricImageInput');
-    const promptInput = this.getEl<HTMLTextAreaElement>(app, 'parametricPromptInput');
-
-    this.getEl(app, 'btnParametricAttachImage')?.addEventListener('click', () => imgInput?.click());
-    imgInput?.addEventListener('change', () => {
-      const files = imgInput.files ? Array.from(imgInput.files) : [];
-      if (files.length > 0) {
-        this.appendImageFiles(app, files);
-      }
-      imgInput.value = '';
-    });
-
-    this.getEl(app, 'btnParametricClearImage')?.addEventListener('click', () => {
-      this.referenceImages = [];
-      this.renderReferenceImages(app);
-    });
-
-    // Allow Cmd+V / Ctrl+V image pasting inside the prompt textarea or anywhere in Tab 1
-    dialog.addEventListener('paste', (e: ClipboardEvent) => {
-      if (this.activeTab !== 'generate') return;
-      this.handleClipboardPaste(app, e);
-    });
-
-    // Allow drag & drop of reference images onto the prompt textarea
-    if (promptInput) {
-      promptInput.addEventListener('dragover', (e) => {
-        if (e.dataTransfer?.types?.includes('Files')) {
-          e.preventDefault();
-        }
-      });
-      promptInput.addEventListener('drop', (e) => {
-        const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
-        const imgs = files.filter((f) => f.type.startsWith('image/'));
-        if (imgs.length > 0) {
-          e.preventDefault();
-          e.stopPropagation();
-          this.appendImageFiles(app, imgs);
-        }
-      });
-
-      // Reset history cursor on manual edit
-      promptInput.addEventListener('input', () => {
-        this.promptHistoryCursor = -1;
-        this.promptHistoryDraft = null;
-      });
-
-      // Prompt History ArrowUp/ArrowDown paging (with reference images) + Cmd/Ctrl+Enter submit
-      promptInput.addEventListener('keydown', (e: KeyboardEvent) => {
-        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
-          e.preventDefault();
-          void this.handleAIGenerate(app, false);
-          return;
-        }
-
-        if (e.key === 'ArrowUp') {
-          const entries = this.promptHistoryStore.getEntries();
-          const atStart = promptInput.selectionStart === 0 && promptInput.selectionEnd === 0;
-          const canStartPaging =
-            this.promptHistoryCursor === -1 && (promptInput.value === '' || atStart);
-          if (entries.length > 0 && (this.promptHistoryCursor !== -1 || canStartPaging)) {
-            e.preventDefault();
-            if (this.promptHistoryCursor === -1) {
-              this.promptHistoryDraft = {
-                prompt: promptInput.value,
-                images: [...this.referenceImages],
-              };
-              this.promptHistoryCursor = entries.length - 1;
-            } else if (this.promptHistoryCursor > 0) {
-              this.promptHistoryCursor -= 1;
-            }
-            const entry = entries[this.promptHistoryCursor];
-            promptInput.value = entry.prompt;
-            this.referenceImages = [...entry.images];
-            this.renderReferenceImages(app);
-          }
-          return;
-        }
-
-        if (e.key === 'ArrowDown' && this.promptHistoryCursor !== -1) {
-          e.preventDefault();
-          const entries = this.promptHistoryStore.getEntries();
-          if (this.promptHistoryCursor < entries.length - 1) {
-            this.promptHistoryCursor += 1;
-            const entry = entries[this.promptHistoryCursor];
-            promptInput.value = entry.prompt;
-            this.referenceImages = [...entry.images];
-            this.renderReferenceImages(app);
-          } else {
-            this.promptHistoryCursor = -1;
-            if (this.promptHistoryDraft) {
-              promptInput.value = this.promptHistoryDraft.prompt;
-              this.referenceImages = [...this.promptHistoryDraft.images];
-              this.renderReferenceImages(app);
-            } else {
-              promptInput.value = '';
-              this.referenceImages = [];
-              this.renderReferenceImages(app);
-            }
-            this.promptHistoryDraft = null;
-          }
-        }
-      });
-    }
 
     // AI Generate & Refine & Stop
     this.getEl(app, 'btnParametricGenerateAI')?.addEventListener('click', () => {
@@ -668,62 +534,24 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
     }
   }
 
-  private renderReferenceImages(app: any): void {
-    const strip = this.getEl(app, 'parametricImagesStrip');
-    const clearBtn = this.getEl(app, 'btnParametricClearImage');
-    if (!strip) return;
-
-    strip.textContent = '';
-    if (this.referenceImages.length === 0) {
-      strip.style.display = 'none';
-      if (clearBtn) clearBtn.style.display = 'none';
-      return;
-    }
-
-    strip.style.display = 'flex';
-    if (clearBtn) clearBtn.style.display = 'inline-flex';
-
-    this.referenceImages.forEach((dataUrl, idx) => {
-      const chip = document.createElement('div');
-      chip.className = 'parametric-thumb-chip';
-
-      const img = document.createElement('img');
-      img.src = dataUrl;
-      img.alt = `Reference ${idx + 1}`;
-      chip.appendChild(img);
-
-      const removeBtn = document.createElement('button');
-      removeBtn.type = 'button';
-      removeBtn.className = 'parametric-thumb-remove';
-      removeBtn.title = 'Remove reference image';
-      removeBtn.setAttribute('aria-label', `Remove reference image ${idx + 1}`);
-      removeBtn.textContent = '×';
-      removeBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.referenceImages.splice(idx, 1);
-        this.renderReferenceImages(app);
-      });
-      chip.appendChild(removeBtn);
-
-      strip.appendChild(chip);
-    });
-  }
-
   private async handleAIGenerate(app: any, refineCurrent: boolean): Promise<void> {
     if (this.runner.isGenerating()) return;
 
+    this.promptArea?.stopVoiceRecording();
     const promptInput = this.getEl<HTMLTextAreaElement>(app, 'parametricPromptInput');
     const prompt = promptInput?.value?.trim() || '';
-    const images = [...this.referenceImages];
+    const images = this.getReferenceImages();
     if (!prompt && images.length === 0) {
       app.showToast?.('Enter a description or paste a reference image first.', 'warning');
       return;
     }
 
-    // Save prompt + reference images to IndexedDB history for ArrowUp/ArrowDown paging
-    await this.promptHistoryStore.addEntry(prompt, images);
-    this.promptHistoryCursor = -1;
-    this.promptHistoryDraft = null;
+    // Save prompt + reference images to per-instance history via PromptArea
+    if (this.promptArea) {
+      await this.promptArea.recordHistory(prompt, images);
+    } else {
+      await this.promptHistoryStore.addEntry(prompt, images);
+    }
 
     const headline = refineCurrent
       ? `Refining "${this.activeBlueprint?.name}" blueprint...`

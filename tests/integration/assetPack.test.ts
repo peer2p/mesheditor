@@ -38,7 +38,8 @@ describe('AI Asset Pack Generator Tool', () => {
     expect(html).toContain('id="btnAssetPackExportZip"');
     expect(html).toContain('id="assetPackConcurrencyInput"');
     expect(html).toContain('id="assetPackLiveBanner"');
-    expect(html).toContain('data-lucide="image"');
+    expect(html).toContain('<prompt-area');
+    expect(html).toContain('history-id="asset-pack-theme"');
     expect(html).toContain('data-lucide="file-archive"');
     expect(html).not.toContain('data-lucide="image-plus"');
     expect(html).not.toContain('data-lucide="archive"');

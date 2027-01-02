@@ -1,5 +1,6 @@
 import { AbstractMesh, Material, Mesh, MultiMaterial, PBRMaterial, StandardMaterial, Texture, TransformNode } from '@babylonjs/core';
 import { AbstractEditorTool } from './AbstractEditorTool';
+import { PromptArea } from '../../components/PromptArea';
 import type { SceneMaterialInfo } from '../../types';
 import {
   AI_MATERIAL_QUICK_PROMPTS,
@@ -65,6 +66,7 @@ export class MaterialEditorTool extends AbstractEditorTool {
 `.trim();
 
   private boundDialog: HTMLElement | null = null;
+  private promptArea: PromptArea | null = null;
   private activeTab: MaterialPanelTab = 'active';
   private mode: AIMaterialMode = 'modify';
   private isGenerating = false;
@@ -309,6 +311,14 @@ export class MaterialEditorTool extends AbstractEditorTool {
     // 4. AI Material Assistant controls
     const btnModify = this.getEl<HTMLButtonElement>(app, 'btnAiMaterialModeModify');
     const btnCreate = this.getEl<HTMLButtonElement>(app, 'btnAiMaterialModeCreate');
+    this.promptArea = PromptArea.fromElement(this.getEl(app, 'aiMaterialPromptArea'), {
+      submitMode: 'mod-enter',
+      autoRecordHistory: false,
+      onSubmit: () => {
+        void this.handleGenerate(app);
+      },
+      onToast: (msg, type) => app.showToast?.(msg, type),
+    });
     const promptInput = this.getEl<HTMLTextAreaElement>(app, 'aiMaterialPromptInput');
     const btnGenerate = this.getEl<HTMLButtonElement>(app, 'btnAiMaterialGenerate');
     const btnStop = this.getEl<HTMLButtonElement>(app, 'btnAiMaterialStop');
@@ -344,13 +354,6 @@ export class MaterialEditorTool extends AbstractEditorTool {
 
     this.getEl<HTMLInputElement>(app, 'aiMaterialAssignToSelected')?.addEventListener('change', () => {
       this.syncAIMaterialUI(app);
-    });
-
-    promptInput?.addEventListener('keydown', (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        e.preventDefault();
-        void this.handleGenerate(app);
-      }
     });
 
     if (chipsContainer) {
@@ -969,13 +972,17 @@ export class MaterialEditorTool extends AbstractEditorTool {
   private async handleGenerate(app: any): Promise<void> {
     if (this.isGenerating) return;
 
+    this.promptArea?.stopVoiceRecording();
     const promptInput = this.getEl<HTMLTextAreaElement>(app, 'aiMaterialPromptInput');
     const promptText = (promptInput?.value || '').trim();
-    if (!promptText) {
-      app?.showToast?.('Enter a material description or edit instruction first.', 'warning');
+    const images = this.promptArea ? this.promptArea.getImages() : [];
+    if (!promptText && images.length === 0) {
+      app?.showToast?.('Enter a material description or attach a reference image first.', 'warning');
       promptInput?.focus();
       return;
     }
+
+    void this.promptArea?.recordHistory(promptText, images);
 
     const service = app?.service;
     const targetMeshes = this.getTargetMeshes(app);
@@ -1001,9 +1008,11 @@ export class MaterialEditorTool extends AbstractEditorTool {
     );
 
     const systemPrompt = buildAIMaterialSystemPrompt(effectiveMode, contextSnap, allowProceduralMaps);
+    const effectivePrompt =
+      promptText || 'Create a matching PBR material based on the attached reference image(s).';
     const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: promptText },
+      { role: 'user', content: effectivePrompt },
     ];
 
     const controller = new AbortController();
@@ -1013,7 +1022,10 @@ export class MaterialEditorTool extends AbstractEditorTool {
     this.setFeedback(app, 'Contacting AI model for material recipe...', 'info');
 
     try {
-      const rawReply: string = await aiAgent.sendPlainChat(messages, signal, 'material_ai');
+      const rawReply: string =
+        images.length > 0 && typeof aiAgent.sendVisionChat === 'function'
+          ? await aiAgent.sendVisionChat(systemPrompt, effectivePrompt, images, signal, 'material_ai')
+          : await aiAgent.sendPlainChat(messages, signal, 'material_ai');
       if (signal.aborted) return;
 
       const parsed = parseAIMaterialResponse(rawReply);

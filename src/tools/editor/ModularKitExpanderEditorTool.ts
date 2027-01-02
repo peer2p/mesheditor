@@ -1,4 +1,5 @@
 import { AbstractEditorTool } from './AbstractEditorTool';
+import { PromptArea } from '../../components/PromptArea';
 import { clampConcurrency, sanitizeFileSlug } from '../../assetPack/AssetPackTypes';
 import {
   analyzeHeroAsset,
@@ -71,6 +72,7 @@ export class ModularKitExpanderEditorTool extends AbstractEditorTool {
 
   private appRef: any = null;
   private isBound = false;
+  private notesPromptArea: PromptArea | null = null;
   private activeTab: ModularKitTab = 'hero';
   private settings: ModularKitSettings = createDefaultModularKitSettings();
   private heroDNA: HeroAssetDNA | null = null;
@@ -481,10 +483,17 @@ export class ModularKitExpanderEditorTool extends AbstractEditorTool {
       this.runner.refreshOverlaysOnly(app, this.heroDNA, this.plan, this.settings.showSocketOverlays);
     });
 
-    // Extra notes
-    const notesInput = this.getEl<HTMLTextAreaElement>(app, 'mkitExtraNotesInput');
-    notesInput?.addEventListener('input', () => {
-      this.settings.extraInstructions = notesInput.value;
+    // Extra notes via unified PromptArea
+    this.notesPromptArea = PromptArea.fromElement(this.getEl(app, 'mkitExtraNotesPromptArea'), {
+      submitMode: 'mod-enter',
+      autoRecordHistory: false,
+      onChange: (val) => {
+        this.settings.extraInstructions = val;
+      },
+      onSubmit: () => {
+        void this.handlePlanKit(app);
+      },
+      onToast: (msg, type) => app.showToast?.(msg, type),
     });
 
     // Phase 1 Actions
@@ -780,6 +789,12 @@ export class ModularKitExpanderEditorTool extends AbstractEditorTool {
   }
 
   private async handlePlanKit(app: any): Promise<void> {
+    this.notesPromptArea?.stopVoiceRecording();
+    const notesVal = this.notesPromptArea?.getValue().trim() || '';
+    const notesImages = this.notesPromptArea?.getImages() ?? [];
+    if (notesVal || notesImages.length > 0) {
+      void this.notesPromptArea?.recordHistory(notesVal, notesImages);
+    }
     if (!this.heroDNA) {
       await this.handlePickHero(app);
       if (!this.heroDNA) return;
@@ -959,15 +974,22 @@ export class ModularKitExpanderEditorTool extends AbstractEditorTool {
         card.appendChild(errEl);
       }
 
-      // Prompt textarea
-      const promptTa = document.createElement('textarea');
-      promptTa.className = 'tool-input mkit-slot-prompt';
-      promptTa.rows = 2;
-      promptTa.value = slot.prompt;
-      promptTa.addEventListener('change', () => {
-        slot.prompt = promptTa.value;
+      // Unified PromptArea for module slot prompt
+      const slotPromptArea = new PromptArea({
+        historyId: `modular-kit-slot-${slot.id}`,
+        value: slot.prompt,
+        rows: 2,
+        compact: true,
+        submitMode: 'none',
+        placeholder: 'Describe this modular kit piece...',
+        ariaLabel: `Prompt for ${slot.name}`,
+        onChange: (val) => {
+          slot.prompt = val;
+        },
+        onToast: (msg, type) => app.showToast?.(msg, type),
       });
-      card.appendChild(promptTa);
+      slotPromptArea.textarea.classList.add('mkit-slot-prompt');
+      card.appendChild(slotPromptArea.element);
 
       // Action row
       const actions = document.createElement('div');

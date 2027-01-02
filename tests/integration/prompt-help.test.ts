@@ -47,15 +47,6 @@ describe('AI Prompting & Tools Guide Modal Integration Tests', () => {
       expect(modal.style.display).toBe('none');
     });
 
-    it('opens prompt help modal when clicking the AI control bar button (#btnAIPromptHelp)', () => {
-      const modal = container.querySelector('#promptHelpModal') as HTMLElement;
-      const btnPromptHelp = container.querySelector('#btnAIPromptHelp') as HTMLButtonElement;
-      expect(btnPromptHelp).not.toBeNull();
-
-      btnPromptHelp.click();
-      expect(modal.classList.contains('active')).toBe(true);
-    });
-
     it('opens prompt help modal when clicking the dialog header button (#btnAIPromptHelpHeader)', () => {
       const modal = container.querySelector('#promptHelpModal') as HTMLElement;
       const btnHeader = container.querySelector('#btnAIPromptHelpHeader') as HTMLButtonElement;

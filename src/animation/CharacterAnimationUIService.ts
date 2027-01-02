@@ -1,3 +1,4 @@
+import { PromptArea } from '../components/PromptArea';
 import type { MeshEditorAppHost } from '../services/MeshEditorAppHost';
 import { detectSkeletonRigKind } from './CharacterAnimationLibrary';
 import {
@@ -22,6 +23,7 @@ export class CharacterAnimationUIService {
   private searchQuery = '';
   private selectedClipId: string | null = 'idle_loop';
   private isGeneratingAI = false;
+  private promptArea: PromptArea | null = null;
   private retuneTimer: ReturnType<typeof setTimeout> | null = null;
   private previewInteractionSeq = 0;
 
@@ -215,11 +217,21 @@ export class CharacterAnimationUIService {
 
     // AI Character Motion Generator
     const btnAI = document.getElementById('btnCharAnimAIGenerate') as HTMLButtonElement | null;
+    this.promptArea = PromptArea.fromElement(document.getElementById('charAnimAIPromptArea'), {
+      submitMode: 'mod-enter',
+      autoRecordHistory: false,
+      onSubmit: () => {
+        btnAI?.click();
+      },
+      onToast: (msg, type) => this.app.service.events.onToast?.(msg, type),
+    });
     const aiPrompt = document.getElementById('charAnimAIPrompt') as HTMLTextAreaElement | null;
     btnAI?.addEventListener('click', async () => {
       if (this.isGeneratingAI) return;
+      this.promptArea?.stopVoiceRecording();
       const prompt = (aiPrompt?.value || '').trim();
-      if (!prompt) {
+      const referenceImages = this.promptArea?.getImages() ?? [];
+      if (!prompt && referenceImages.length === 0) {
         this.app.service.events.onToast?.('Describe a character motion first.', 'warning');
         return;
       }
@@ -232,6 +244,7 @@ export class CharacterAnimationUIService {
         return;
       }
 
+      void this.promptArea?.recordHistory(prompt, referenceImages);
       const statusEl = document.getElementById('charAnimAIStatus');
       const originalBtnHtml = btnAI.innerHTML;
       this.isGeneratingAI = true;
@@ -247,9 +260,11 @@ export class CharacterAnimationUIService {
         const rigKind = detectSkeletonRigKind(rigged.skeleton);
         const plan = await generateAICharacterMotionPlan(
           this.app.service,
-          prompt,
+          prompt || 'Generate character pose/motion matching the attached reference image(s).',
           boneNames,
-          rigKind
+          rigKind,
+          undefined,
+          referenceImages
         );
         charSvc().stopPreview(true);
         const group = charSvc().buildAICharacterAnimationGroup(

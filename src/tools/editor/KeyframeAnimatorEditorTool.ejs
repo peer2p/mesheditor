@@ -66,9 +66,17 @@
 
     <!-- AI Prompt-to-Motion -->
     <div class="tool-control-group">
-      <div class="sculpt-section-title"><i class="app-icon" data-lucide="wand-2"></i> AI Prompt-to-Motion</div>
-      <textarea id="kfAIPromptInput" class="tool-input" rows="2" style="width: 100%; resize: vertical; font-size: 12px;" placeholder="e.g. Open lid 95 deg smoothly with overshoot, then float gem up and spin"></textarea>
-      <button type="button" id="btnKfAIGenerate" class="tool-btn" style="width: 100%; justify-content: center; margin-top: 2px;">
+      <label class="sculpt-section-title" for="kfAIPromptInput"><i class="app-icon" data-lucide="wand-2"></i> AI Prompt-to-Motion</label>
+      <prompt-area
+        id="kfAIPromptArea"
+        history-id="keyframe-animator"
+        textarea-id="kfAIPromptInput"
+        rows="2"
+        compact
+        submit-mode="mod-enter"
+        placeholder="e.g. Open lid 95 deg smoothly with overshoot, then float gem up and spin"
+      ></prompt-area>
+      <button type="button" id="btnKfAIGenerate" class="tool-btn tool-btn-secondary" style="width: 100%; justify-content: center; margin-top: 4px;">
         <i class="app-icon" data-lucide="sparkles"></i> Generate with AI
       </button>
       <div id="kfAIStatus" class="tool-sublabel" style="min-height: 14px;"></div>

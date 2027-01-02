@@ -1,6 +1,7 @@
 import { marked } from 'marked';
 import { AI_PROTOCOL_INFO, resolveProtocol } from '../AIAgentService';
 import { CircleToEditCaptureResult, CircleToEditController } from '../ai/CircleToEditController';
+import { PromptArea } from '../components/PromptArea';
 import { AI_CHAT_EMPTY_HTML } from '../template';
 import {
   AI_QUICK_PROMPTS,
@@ -14,13 +15,10 @@ import type { MeshEditorAppHost } from './MeshEditorAppHost';
 import { PromptHistoryStore } from './PromptHistoryStore';
 
 export class AIAgentUIService {
-  public aiPendingImages: string[] = [];
+  public promptArea: PromptArea | null = null;
   public aiAbortController: AbortController | null = null;
   public isAIGenerating: boolean = false;
   public initialChatEmptyHtml: string = '';
-  private speechRecognition: any = null;
-  private isRecordingSpeech: boolean = false;
-  private speechInitialPrompt: string = '';
   private hasInitializedImagePreviewModal: boolean = false;
   private supportsDisplayTransitionCache: boolean | undefined;
   private stepErrorPopoverEl: HTMLElement | null = null;
@@ -31,10 +29,19 @@ export class AIAgentUIService {
   private stepErrorPopoverKeydownHandler: ((e: KeyboardEvent) => void) | null = null;
   private tokenCostPopoverEl: HTMLElement | null = null;
   public syncAIAgentImageGenUI: (() => void) | null = null;
-  public readonly promptHistoryStore = new PromptHistoryStore();
   public readonly circleToEdit: CircleToEditController;
-  private promptHistoryCursor: number = -1;
-  private promptHistoryDraft: { prompt: string; images: string[] } | null = null;
+
+  public get promptHistoryStore(): PromptHistoryStore {
+    return this.promptArea?.historyStore ?? PromptHistoryStore.forId('ai-agent');
+  }
+
+  public get aiPendingImages(): string[] {
+    return this.promptArea ? this.promptArea.getImagesRef() : [];
+  }
+
+  public set aiPendingImages(images: string[]) {
+    this.promptArea?.setImages(images);
+  }
 
   constructor(private readonly app: MeshEditorAppHost) {
     this.circleToEdit = new CircleToEditController(app);
@@ -42,7 +49,8 @@ export class AIAgentUIService {
 
   public dispose(): void {
     this.circleToEdit.dispose();
-    this.stopSpeechRecognition();
+    this.promptArea?.destroy();
+    this.promptArea = null;
     this.hideStepErrorPopover();
     this.stepErrorPopoverEl?.remove();
     this.stepErrorPopoverEl = null;
@@ -252,8 +260,17 @@ export class AIAgentUIService {
   }
 
   public initAIAgentUI(): void {
-    const promptInput = this.app.getElement<HTMLTextAreaElement>('aiPromptInput');
-    const imageFileInput = this.app.getElement<HTMLInputElement>('aiImageFileInput');
+    // Wire unified PromptArea (handles image paste/drop/upload, voice dictation, and per-instance history)
+    this.promptArea = PromptArea.fromElement(this.app.getElement('aiAgentPromptArea'), {
+      submitMode: 'enter',
+      autoRecordHistory: false,
+      onSubmit: () => {
+        void this.runAIAgentPrompt();
+      },
+      onToast: (msg, type) => this.app.showToast(msg, type),
+      onPreviewImage: (url, label) => this.openAIImagePreview(url, label),
+    });
+
     const chatLog = this.app.getElement<HTMLElement>('aiChatLog');
     const createTexturesCheckQuick = this.app.getElement<HTMLInputElement>('aiCreateTexturesCheckQuick');
     const createNormalMapsCheckQuick = this.app.getElement<HTMLInputElement>('aiCreateNormalMapsCheckQuick');
@@ -354,36 +371,10 @@ export class AIAgentUIService {
     // Initialize AI Image Preview Lightbox modal
     this.ensureAIImagePreviewModal();
 
-    // Load persisted prompt history (text + images) from IndexedDB
-    void this.promptHistoryStore.init();
-
-    // Image attachments (Upload File, Capture 3D Viewport, Paste)
-    this.app.getElement('btnAIAttachImage')?.addEventListener('click', () => {
-      imageFileInput?.click();
-    });
-
-    imageFileInput?.addEventListener('change', (e) => {
-      const files = (e.target as HTMLInputElement).files;
-      if (!files || files.length === 0) return;
-      Array.from(files).forEach((file) => {
-        if (!file.type.startsWith('image/')) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === 'string') {
-            this.aiPendingImages.push(reader.result);
-            this.renderAIAttachments();
-          }
-        };
-        reader.readAsDataURL(file);
-      });
-      imageFileInput.value = '';
-    });
-
     this.app.getElement('btnAICaptureView')?.addEventListener('click', () => {
       const dataUrl = this.app.service.aiAgent.captureViewportDataUrl();
       if (dataUrl) {
-        this.aiPendingImages.push(dataUrl);
-        this.renderAIAttachments();
+        this.promptArea?.addImages([dataUrl]);
         this.app.showToast('Captured 3D viewport snapshot for AI Agent.', 'info');
       } else {
         this.app.showToast('Could not capture viewport image.', 'warning');
@@ -395,42 +386,10 @@ export class AIAgentUIService {
       this.circleToEdit.toggle();
     });
 
-    promptInput?.addEventListener('paste', (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (item.type.startsWith('image/')) {
-          const file = item.getAsFile();
-          if (file) {
-            const reader = new FileReader();
-            reader.onload = () => {
-              if (typeof reader.result === 'string') {
-                this.aiPendingImages.push(reader.result);
-                this.renderAIAttachments();
-              }
-            };
-            reader.readAsDataURL(file);
-          }
-        }
-      }
-    });
-
-    // Prompting Guide & Tools Directory buttons
-    this.app.getElement('btnAIPromptHelp')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.app.showPromptHelp('guide');
-    });
-
+    // Prompting Guide header button
     this.app.getElement('btnAIPromptHelpHeader')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.app.showPromptHelp('guide');
-    });
-
-    // Speech-to-Text Voice Recording
-    this.app.getElement('btnAIRecordSpeech')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.toggleSpeechRecognition();
     });
 
     // Clear chat history
@@ -442,65 +401,11 @@ export class AIAgentUIService {
 
     // Generate & Stop buttons
     this.app.getElement('btnAIGenerate')?.addEventListener('click', () => {
-      this.runAIAgentPrompt();
+      void this.runAIAgentPrompt();
     });
 
     this.app.getElement('btnAIStop')?.addEventListener('click', () => {
       this.stopAIGeneration();
-    });
-
-    promptInput?.addEventListener('input', () => {
-      this.promptHistoryCursor = -1;
-      this.promptHistoryDraft = null;
-    });
-
-    promptInput?.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        this.runAIAgentPrompt();
-        return;
-      }
-
-      if (e.key === 'ArrowUp' && promptInput) {
-        const entries = this.promptHistoryStore.getEntries();
-        const canStartPaging = this.promptHistoryCursor === -1 && promptInput.value === '';
-        if (entries.length > 0 && (this.promptHistoryCursor !== -1 || canStartPaging)) {
-          e.preventDefault();
-          if (this.promptHistoryCursor === -1) {
-            this.promptHistoryDraft = {
-              prompt: promptInput.value,
-              images: [...this.aiPendingImages],
-            };
-            this.promptHistoryCursor = entries.length - 1;
-          } else if (this.promptHistoryCursor > 0) {
-            this.promptHistoryCursor -= 1;
-          }
-          const entry = entries[this.promptHistoryCursor];
-          promptInput.value = entry.prompt;
-          this.aiPendingImages = [...entry.images];
-          this.renderAIAttachments();
-        }
-        return;
-      }
-
-      if (e.key === 'ArrowDown' && promptInput && this.promptHistoryCursor !== -1) {
-        e.preventDefault();
-        const entries = this.promptHistoryStore.getEntries();
-        if (this.promptHistoryCursor < entries.length - 1) {
-          this.promptHistoryCursor += 1;
-          const entry = entries[this.promptHistoryCursor];
-          promptInput.value = entry.prompt;
-          this.aiPendingImages = [...entry.images];
-          this.renderAIAttachments();
-        } else {
-          const draft = this.promptHistoryDraft || { prompt: '', images: [] };
-          promptInput.value = draft.prompt;
-          this.aiPendingImages = [...draft.images];
-          this.renderAIAttachments();
-          this.promptHistoryCursor = -1;
-          this.promptHistoryDraft = null;
-        }
-      }
     });
   }
 
@@ -697,52 +602,7 @@ export class AIAgentUIService {
   }
 
   public renderAIAttachments(): void {
-    const bar = this.app.getElement('aiImageAttachmentsBar');
-    if (!bar) return;
-
-    if (this.aiPendingImages.length === 0) {
-      bar.style.display = 'none';
-      bar.innerHTML = '';
-      return;
-    }
-
-    bar.style.display = 'flex';
-    bar.innerHTML = '';
-    this.aiPendingImages.forEach((dataUrl, idx) => {
-      const label = `Reference ${idx + 1}`;
-      const thumb = document.createElement('div');
-      thumb.className = 'ai-attachment-thumb';
-
-      const previewBtn = document.createElement('button');
-      previewBtn.type = 'button';
-      previewBtn.className = 'ai-attachment-preview-btn';
-      previewBtn.title = `Preview ${label}`;
-      previewBtn.setAttribute('aria-label', `Preview ${label}`);
-
-      const img = document.createElement('img');
-      img.src = dataUrl;
-      img.alt = label;
-      previewBtn.appendChild(img);
-      previewBtn.addEventListener('click', () => {
-        this.openAIImagePreview(dataUrl, label);
-      });
-
-      const removeBtn = document.createElement('button');
-      removeBtn.type = 'button';
-      removeBtn.className = 'ai-attachment-remove';
-      removeBtn.title = 'Remove image';
-      removeBtn.setAttribute('aria-label', `Remove ${label}`);
-      removeBtn.innerHTML = '&times;';
-      removeBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.aiPendingImages.splice(idx, 1);
-        this.renderAIAttachments();
-      });
-
-      thumb.appendChild(previewBtn);
-      thumb.appendChild(removeBtn);
-      bar.appendChild(thumb);
-    });
+    this.promptArea?.renderAttachments();
   }
 
   public getQuickPrompts(): AIQuickPrompt[] {
@@ -936,126 +796,18 @@ export class AIAgentUIService {
   }
 
   public toggleSpeechRecognition(): void {
-    if (this.isRecordingSpeech) {
-      this.stopSpeechRecognition();
-      return;
-    }
-    this.startSpeechRecognition();
-  }
-
-  private startSpeechRecognition(): void {
-    const SpeechRecognitionClass =
-      typeof window !== 'undefined'
-        ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-        : null;
-
-    if (!SpeechRecognitionClass) {
-      this.app.showToast('Speech recognition is not supported in this browser.', 'warning');
-      return;
-    }
-
-    const promptInput = this.app.getElement<HTMLTextAreaElement>('aiPromptInput');
-    const btnRecord = this.app.getElement<HTMLButtonElement>('btnAIRecordSpeech');
-
-    try {
-      const recognition = new SpeechRecognitionClass();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang =
-        typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-US';
-
-      this.speechInitialPrompt = promptInput?.value || '';
-
-      recognition.onstart = () => {
-        this.isRecordingSpeech = true;
-        if (btnRecord) {
-          btnRecord.classList.add('btn-recording');
-          btnRecord.title = 'Listening... Speak into your microphone (click to stop)';
-          const label = btnRecord.querySelector('.btn-label');
-          if (label) label.textContent = 'Listening...';
-        }
-        this.app.showToast('Listening... Speak into your microphone.', 'info');
-      };
-
-      recognition.onresult = (event: any) => {
-        let interimTranscript = '';
-        let finalTranscript = '';
-
-        if (event && event.results) {
-          for (let i = 0; i < event.results.length; ++i) {
-            const res = event.results[i];
-            if (res && res[0]) {
-              if (res.isFinal) {
-                finalTranscript += res[0].transcript;
-              } else {
-                interimTranscript += res[0].transcript;
-              }
-            }
-          }
-        }
-
-        const spoken = (finalTranscript + ' ' + interimTranscript).trim();
-        if (promptInput) {
-          const base = this.speechInitialPrompt.trim();
-          promptInput.value = base ? `${base} ${spoken}` : spoken;
-          promptInput.scrollTop = promptInput.scrollHeight;
-        }
-      };
-
-      recognition.onerror = (event: any) => {
-        const errType = event?.error;
-        console.warn('[AI Speech Recognition] Error:', errType);
-        if (errType === 'not-allowed') {
-          this.app.showToast('Microphone access was denied.', 'error');
-        } else if (errType !== 'no-speech' && errType !== 'aborted') {
-          this.app.showToast(`Speech recognition error: ${errType || 'unknown'}`, 'warning');
-        }
-        this.stopSpeechRecognition();
-      };
-
-      recognition.onend = () => {
-        this.cleanupSpeechRecognitionUI();
-      };
-
-      this.speechRecognition = recognition;
-      recognition.start();
-    } catch (err: any) {
-      console.error('[AI Speech Recognition] Failed to start:', err);
-      this.app.showToast('Failed to start speech recognition.', 'error');
-      this.cleanupSpeechRecognitionUI();
-    }
+    this.promptArea?.toggleVoiceRecording();
   }
 
   public stopSpeechRecognition(): void {
-    if (this.speechRecognition) {
-      try {
-        this.speechRecognition.stop();
-      } catch {
-        // ignore
-      }
-    }
-    this.cleanupSpeechRecognitionUI();
-  }
-
-  private cleanupSpeechRecognitionUI(): void {
-    this.isRecordingSpeech = false;
-    this.speechRecognition = null;
-    const btnRecord = this.app.getElement<HTMLButtonElement>('btnAIRecordSpeech');
-    if (btnRecord) {
-      btnRecord.classList.remove('btn-recording');
-      btnRecord.title = 'Voice: Record prompt using Speech-to-Text';
-      const label = btnRecord.querySelector('.btn-label');
-      if (label) label.textContent = 'Voice';
-    }
+    this.promptArea?.stopVoiceRecording();
   }
 
   public async runAIAgentPrompt(promptOverride?: string): Promise<void> {
     if (this.isAIGenerating) {
       return;
     }
-    if (this.isRecordingSpeech) {
-      this.stopSpeechRecognition();
-    }
+    this.promptArea?.stopVoiceRecording();
     const promptInput = this.app.getElement<HTMLTextAreaElement>('aiPromptInput');
     const endpointInput = this.app.getElement<HTMLInputElement>('aiEndpointUrlInput');
     const apiKeyInput = this.app.getElement<HTMLInputElement>('aiApiKeyInput');
@@ -1070,17 +822,19 @@ export class AIAgentUIService {
     const checkZFightingCheckQuick = this.app.getElement<HTMLInputElement>('aiCheckZFightingCheckQuick');
 
     const promptText = (promptOverride !== undefined ? promptOverride : promptInput?.value || '').trim();
-    const images = [...this.aiPendingImages];
+    const images = this.promptArea ? this.promptArea.getImages() : [];
 
     if (!promptText && images.length === 0) {
       this.app.showToast('Please enter a prompt or attach a reference image.', 'warning');
       return;
     }
 
-    // Save prompt + attached images to IndexedDB history and reset paging cursor
-    void this.promptHistoryStore.addEntry(promptText, images);
-    this.promptHistoryCursor = -1;
-    this.promptHistoryDraft = null;
+    // Save prompt + attached images to per-instance history via PromptArea
+    if (this.promptArea) {
+      void this.promptArea.recordHistory(promptText, images);
+    } else {
+      void this.promptHistoryStore.addEntry(promptText, images);
+    }
 
     // Sync any edits in the settings inputs before calling the endpoint
     const protocolSelect = this.app.getElement<HTMLSelectElement>('aiProtocolSelect');
@@ -1099,8 +853,7 @@ export class AIAgentUIService {
     if (promptInput && promptOverride === undefined) {
       promptInput.value = '';
     }
-    this.aiPendingImages = [];
-    this.renderAIAttachments();
+    this.promptArea?.clearImages();
 
     // Remove empty state or welcome banner if present
     chatLog?.querySelector('.ai-chat-empty, .ai-chat-welcome')?.remove();
@@ -1906,8 +1659,7 @@ export class AIAgentUIService {
     autoRun: boolean = false
   ): Promise<void> {
     if (payload.annotatedImageDataUrl) {
-      this.aiPendingImages.push(payload.annotatedImageDataUrl);
-      this.renderAIAttachments();
+      this.promptArea?.addImages([payload.annotatedImageDataUrl]);
     }
 
     const actionModeSelect = this.app.getElement<HTMLSelectElement>('aiActionModeSelect');
@@ -1937,8 +1689,7 @@ export class AIAgentUIService {
   public resetForNewScene(): void {
     this.circleToEdit.deactivate();
     this.app.service.aiAgent.clearChatHistory();
-    this.promptHistoryCursor = -1;
-    this.promptHistoryDraft = null;
+    this.promptArea?.resetHistoryCursor();
     this.refreshTokenUsageUI();
     this.hideStepErrorPopover();
     this.hideTokenCostPopover();

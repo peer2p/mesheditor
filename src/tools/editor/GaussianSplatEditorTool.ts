@@ -10,7 +10,7 @@ export class GaussianSplatEditorTool extends AbstractEditorTool {
   public readonly triggerButtonId = 'btnToggleGaussianSplatTool';
   public readonly menuId = 'menuTools';
   public readonly menuLabel = 'Gaussian Splatting';
-  public readonly category = 'Creation';
+  public readonly category = 'Generators';
   public readonly icon = 'chart-bell-curve';
   public readonly order = 20;
   public readonly isExclusive3DTool = false;

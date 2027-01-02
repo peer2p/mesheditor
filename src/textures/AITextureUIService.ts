@@ -1,8 +1,10 @@
+import { PromptArea } from '../components/PromptArea';
 import type { MeshEditorAppHost } from '../services/MeshEditorAppHost';
 
 export class AITextureUIService {
   private activeAITextureId: string | null = null;
   private activeAITexturePreviewMode: 'albedo' | 'normal' | 'tiled' = 'albedo';
+  private promptArea: PromptArea | null = null;
 
   constructor(private readonly app: MeshEditorAppHost) {}
 
@@ -10,6 +12,15 @@ export class AITextureUIService {
     const dialog = this.app.getElement('dialog-ai-texture');
     if (!dialog || (dialog as any)._aiTextureInitialized) return;
     (dialog as any)._aiTextureInitialized = true;
+
+    this.promptArea = PromptArea.fromElement(this.app.getElement('aiTexturePromptArea'), {
+      submitMode: 'mod-enter',
+      autoRecordHistory: false,
+      onSubmit: () => {
+        btnGenerate?.click();
+      },
+      onToast: (msg, type) => this.app.showToast(msg, type),
+    });
 
     const promptInput = this.app.getElement<HTMLTextAreaElement>('aiTexturePrompt');
     const presetSelect = this.app.getElement<HTMLSelectElement>('aiTexturePresetSelect');
@@ -147,7 +158,10 @@ export class AITextureUIService {
     this.app.getElement('btnPreviewTiled')?.addEventListener('click', () => setPreviewMode('tiled'));
 
     btnGenerate?.addEventListener('click', async () => {
+      this.promptArea?.stopVoiceRecording();
       const prompt = promptInput?.value.trim() || 'Seamless stone texture';
+      const attachedImages = this.promptArea?.getImages() ?? [];
+      void this.promptArea?.recordHistory(prompt, attachedImages);
       const style = (styleSelect?.value || 'auto') as any;
       const size = parseInt(sizeSelect?.value || '512', 10) || 512;
       const seamless = seamlessCheck ? seamlessCheck.checked : true;

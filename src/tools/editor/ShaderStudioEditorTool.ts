@@ -1,5 +1,6 @@
 import { Color3, Mesh, MeshBuilder, PBRMaterial, Scene, Texture } from '@babylonjs/core';
 import { AbstractEditorTool } from './AbstractEditorTool';
+import { PromptArea } from '../../components/PromptArea';
 import {
   DEFAULT_MATERIAL_VERTEX_SHADER,
   normalizeUniformValue,
@@ -61,6 +62,7 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
   `.trim();
 
   private runtime = new ShaderStudioRuntime();
+  private promptArea: PromptArea | null = null;
   private currentMode: ShaderMode = 'material';
   private sessionShaders: ShaderDefinition[] = [];
   private currentShader: ShaderDefinition | null = null;
@@ -547,7 +549,16 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
       }
     });
 
-    // Chat actions
+    // Chat actions & unified PromptArea
+    this.promptArea = PromptArea.fromElement(this.getEl(app, 'shaderStudioPromptArea'), {
+      submitMode: 'mod-enter',
+      autoRecordHistory: false,
+      onSubmit: () => {
+        void this.handleSendChat(app);
+      },
+      onToast: (msg, type) => app.showToast?.(msg, type),
+    });
+
     this.getEl(app, 'btnShaderStudioSendAI')?.addEventListener('click', () => {
       void this.handleSendChat(app);
     });
@@ -561,12 +572,6 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
       if (log) {
         log.innerHTML =
           '<div class="shader-chat-msg assistant">New chat session started. Your next prompt will create a new shader.</div>';
-      }
-    });
-    this.getEl<HTMLTextAreaElement>(app, 'shaderStudioChatInput')?.addEventListener('keydown', (ev) => {
-      if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
-        ev.preventDefault();
-        void this.handleSendChat(app);
       }
     });
 
@@ -1311,9 +1316,11 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
   }
 
   private async handleSendChat(app: any, overridePrompt?: string): Promise<void> {
+    this.promptArea?.stopVoiceRecording();
     const input = this.getEl<HTMLTextAreaElement>(app, 'shaderStudioChatInput');
     const promptText = (overridePrompt ?? input?.value ?? '').trim();
-    if (!promptText) return;
+    const attachedImages = overridePrompt ? [] : (this.promptArea?.getImages() ?? []);
+    if (!promptText && attachedImages.length === 0) return;
 
     const aiAgent = app?.service?.aiAgent;
     if (!aiAgent || typeof aiAgent.sendPlainChat !== 'function') {
@@ -1330,6 +1337,7 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
     }
 
     if (!overridePrompt && isShadertoyCode(promptText) && promptText.split('\n').length > 4) {
+      void this.promptArea?.recordHistory(promptText, attachedImages);
       const wrapped = wrapShadertoyCode(promptText, this.currentMode, 'Shadertoy Paste');
       this.saveChatGeneratedShader(wrapped);
       this.syncCodeEditorsFromCurrent(app);
@@ -1343,16 +1351,22 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
         timestamp: Date.now(),
       });
       if (input) input.value = '';
+      this.promptArea?.clearImages();
       return;
     }
 
-    if (!overridePrompt && input) {
-      input.value = '';
+    if (!overridePrompt) {
+      void this.promptArea?.recordHistory(promptText, attachedImages);
+      if (input) input.value = '';
+      this.promptArea?.clearImages();
     }
+
+    const effectivePrompt =
+      promptText || 'Create a shader matching the attached visual reference image(s).';
 
     const userMsg: ShaderChatMessage = {
       role: 'user',
-      content: promptText,
+      content: effectivePrompt,
       timestamp: Date.now(),
     };
     this.chatHistory.push(userMsg);
@@ -1366,7 +1380,7 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
     try {
       const maxAutoFixRetries = 2;
       let attempt = 0;
-      let pendingPrompt = promptText;
+      let pendingPrompt = effectivePrompt;
 
       while (attempt <= maxAutoFixRetries) {
         const phase =
@@ -1399,7 +1413,16 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
           messages.push({ role: 'user', content: pendingPrompt });
         }
 
-        const rawReply: string = await aiAgent.sendPlainChat(messages, signal, 'shader_studio');
+        const rawReply: string =
+          attempt === 0 && attachedImages.length > 0 && typeof aiAgent.sendVisionChat === 'function'
+            ? await aiAgent.sendVisionChat(
+                systemPrompt,
+                recentHistory.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n'),
+                attachedImages,
+                signal,
+                'shader_studio'
+              )
+            : await aiAgent.sendPlainChat(messages, signal, 'shader_studio');
         const parsed = parseAIShaderResponse(rawReply, this.currentMode);
 
         if (!parsed.shader) {

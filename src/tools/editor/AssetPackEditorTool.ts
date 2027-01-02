@@ -1,4 +1,5 @@
 import { AbstractEditorTool } from './AbstractEditorTool';
+import { PromptArea } from '../../components/PromptArea';
 import {
   ASSET_PACK_THEME_PRESETS,
   AssetPackImageRef,
@@ -69,13 +70,14 @@ export class AssetPackEditorTool extends AbstractEditorTool {
   private activeTab: AssetPackTab = 'brief';
   private settings: AssetPackSettings = createDefaultSettings();
   private globalImages: AssetPackImageRef[] = [];
+  private themePromptArea: PromptArea | null = null;
+  private itemsPromptArea: PromptArea | null = null;
   private plan: AssetPackPlan = {
     packName: 'AI Asset Pack',
     styleBible: createDefaultStyleBible(),
     slots: [],
   };
   private lastLayout: ShelfPackResult | null = null;
-  private pendingSlotImageTargetId: string | null = null;
   private expandedRerollSlotIds = new Set<string>();
   private logEntries: Array<{ time: string; message: string; level: 'info' | 'success' | 'warning' | 'error' }> = [];
   private batchStartMs = 0;
@@ -109,7 +111,6 @@ export class AssetPackEditorTool extends AbstractEditorTool {
     this.ensureBound(app);
     this.refreshProviderBar(app);
     this.syncSettingsToInputs(app);
-    this.renderGlobalImages(app);
     this.syncStyleBibleToInputs(app);
     this.renderSlotList(app);
     this.renderLayoutSummary(app);
@@ -252,87 +253,33 @@ export class AssetPackEditorTool extends AbstractEditorTool {
       this.settings.clearSceneFirst = clearSceneCheck.checked;
     });
 
-    // Global Image Uploads (button + drag-and-drop + paste inside dialog)
-    const globalImgInput = this.getEl<HTMLInputElement>(app, 'assetPackGlobalImgInput');
-    this.getEl(app, 'btnAssetPackAddGlobalImg')?.addEventListener('click', () => {
-      globalImgInput?.click();
+    // Wire unified PromptAreas for Brief (global reference images, voice, per-instance history)
+    this.themePromptArea = PromptArea.fromElement(this.getEl(app, 'assetPackThemePromptArea'), {
+      maxImages: 6,
+      submitMode: 'mod-enter',
+      autoRecordHistory: false,
+      processImageFile: (file) => readAndResizeImageFile(file),
+      onSubmit: () => {
+        void this.handlePlanPack(app);
+      },
+      onImagesChange: (urls) => {
+        this.globalImages = urls.map((dataUrl, i) => ({
+          id: createAssetPackId('gimg'),
+          name: `Reference ${i + 1}`,
+          dataUrl,
+        }));
+      },
+      onToast: (msg, type) => app.showToast?.(msg, type),
     });
-    globalImgInput?.addEventListener('change', async () => {
-      if (globalImgInput.files && globalImgInput.files.length > 0) {
-        await this.addGlobalImageFiles(app, Array.from(globalImgInput.files));
-        globalImgInput.value = '';
-      }
-    });
+    this.themePromptArea?.attachPasteTarget(dialog, () => this.activeTab === 'brief');
 
-    const dropzone = this.getEl(app, 'assetPackGlobalDropzone');
-    if (dropzone) {
-      dropzone.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        dropzone.classList.add('dragover');
-      });
-      dropzone.addEventListener('dragleave', () => {
-        dropzone.classList.remove('dragover');
-      });
-      dropzone.addEventListener('drop', async (e: DragEvent) => {
-        e.preventDefault();
-        dropzone.classList.remove('dragover');
-        const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type.startsWith('image/'));
-        if (files.length > 0) {
-          await this.addGlobalImageFiles(app, files);
-        }
-      });
-    }
-
-    // Global Ctrl+V / Cmd+V image paste support while Asset Pack dialog is open
-    const handlePasteEvent = async (e: ClipboardEvent) => {
-      if (!this.isActive(app)) return;
-      const targetEl = e.target as HTMLElement | null;
-      // Never hijack paste when user is interacting with the AI Mesh Agent dialog
-      if (targetEl?.closest?.('#dialog-ai-agent')) return;
-
-      const items = Array.from(e.clipboardData?.items || []);
-      const imageFiles: File[] = [];
-      for (const item of items) {
-        if (item.type.startsWith('image/')) {
-          const f = item.getAsFile();
-          if (f) imageFiles.push(f);
-        }
-      }
-      if (imageFiles.length === 0 && e.clipboardData?.files?.length) {
-        for (const f of Array.from(e.clipboardData.files)) {
-          if (f.type.startsWith('image/')) imageFiles.push(f);
-        }
-      }
-      if (imageFiles.length === 0) return;
-
-      // If pasted directly inside a specific asset slot card, attach to that slot; otherwise attach to Global Brief images
-      const slotCard = targetEl?.closest?.('.asset-pack-slot-card') as HTMLElement | null;
-      const slotId = slotCard?.dataset?.slotId;
-      e.preventDefault();
-      if (slotId) {
-        await this.addSlotImageFiles(app, slotId, imageFiles);
-        app.showToast?.(`Pasted ${imageFiles.length} reference image(s) into asset slot.`, 'info');
-      } else {
-        await this.addGlobalImageFiles(app, imageFiles);
-        app.showToast?.(`Pasted ${imageFiles.length} global reference image(s) into Asset Pack.`, 'info');
-      }
-    };
-
-    if (typeof app?.addGlobalListener === 'function' && typeof document !== 'undefined') {
-      app.addGlobalListener(document, 'paste', handlePasteEvent as EventListener);
-    } else if (typeof document !== 'undefined') {
-      document.addEventListener('paste', handlePasteEvent as EventListener);
-    }
-
-    // Per-Slot Image Upload Input
-    const slotImgInput = this.getEl<HTMLInputElement>(app, 'assetPackSlotImgInput');
-    slotImgInput?.addEventListener('change', async () => {
-      const targetId = this.pendingSlotImageTargetId;
-      this.pendingSlotImageTargetId = null;
-      if (targetId && slotImgInput.files && slotImgInput.files.length > 0) {
-        await this.addSlotImageFiles(app, targetId, Array.from(slotImgInput.files));
-      }
-      slotImgInput.value = '';
+    this.itemsPromptArea = PromptArea.fromElement(this.getEl(app, 'assetPackItemsPromptArea'), {
+      submitMode: 'mod-enter',
+      autoRecordHistory: false,
+      onSubmit: () => {
+        void this.handlePlanPack(app);
+      },
+      onToast: (msg, type) => app.showToast?.(msg, type),
     });
 
     // Phase 1: Plan Asset Pack
@@ -517,6 +464,9 @@ export class AssetPackEditorTool extends AbstractEditorTool {
   }
 
   private async handlePlanPack(app: any): Promise<void> {
+    this.themePromptArea?.stopVoiceRecording();
+    this.itemsPromptArea?.stopVoiceRecording();
+
     const themeEl = this.getEl<HTMLTextAreaElement>(app, 'assetPackThemeInput');
     const itemsEl = this.getEl<HTMLTextAreaElement>(app, 'assetPackRequestedItemsInput');
     const countEl = this.getEl<HTMLInputElement>(app, 'assetPackCountInput');
@@ -525,6 +475,16 @@ export class AssetPackEditorTool extends AbstractEditorTool {
     const requestedItems = (itemsEl?.value || '').trim();
     const assetCount = clampAssetCount(Number(countEl?.value || this.settings.assetCount));
     this.settings.assetCount = assetCount;
+
+    if (themePrompt || this.globalImages.length > 0) {
+      void this.themePromptArea?.recordHistory(
+        themePrompt,
+        this.globalImages.map((img) => img.dataUrl)
+      );
+    }
+    if (requestedItems) {
+      void this.itemsPromptArea?.recordHistory(requestedItems, []);
+    }
 
     try {
       const newPlan = await this.runner.planAssetPack(app, {
@@ -825,48 +785,6 @@ export class AssetPackEditorTool extends AbstractEditorTool {
     }
   }
 
-  private renderGlobalImages(app: any): void {
-    const strip = this.getEl(app, 'assetPackGlobalImagesStrip');
-    if (!strip) return;
-    strip.innerHTML = '';
-    if (this.globalImages.length === 0) {
-      strip.style.display = 'none';
-      return;
-    }
-    strip.style.display = 'flex';
-    for (const img of this.globalImages) {
-      strip.appendChild(
-        this.createImageThumbChip(img, () => {
-          this.globalImages = this.globalImages.filter((x) => x.id !== img.id);
-          this.renderGlobalImages(app);
-        })
-      );
-    }
-  }
-
-  private createImageThumbChip(img: AssetPackImageRef, onRemove: () => void): HTMLElement {
-    const chip = document.createElement('div');
-    chip.className = 'asset-pack-thumb-chip';
-    chip.title = img.name;
-
-    const thumb = document.createElement('img');
-    thumb.src = img.dataUrl;
-    thumb.alt = img.name;
-    chip.appendChild(thumb);
-
-    const rm = document.createElement('button');
-    rm.type = 'button';
-    rm.className = 'asset-pack-thumb-remove';
-    rm.title = `Remove ${img.name}`;
-    rm.textContent = '×';
-    rm.addEventListener('click', (e) => {
-      e.stopPropagation();
-      onRemove();
-    });
-    chip.appendChild(rm);
-    return chip;
-  }
-
   private renderSlotList(app: any): void {
     const listEl = this.getEl(app, 'assetPackSlotList');
     if (!listEl) return;
@@ -966,19 +884,6 @@ export class AssetPackEditorTool extends AbstractEditorTool {
       const actionBtns = document.createElement('div');
       actionBtns.className = 'asset-pack-slot-actions';
 
-      // Attach Per-Slot Reference Image
-      const btnImg = document.createElement('button');
-      btnImg.type = 'button';
-      btnImg.className = 'tool-action-btn asset-pack-icon-btn';
-      btnImg.title = 'Attach reference image(s) specifically for this asset slot';
-      btnImg.innerHTML = '<i class="app-icon" data-lucide="image"></i>';
-      btnImg.disabled = isBusy;
-      btnImg.addEventListener('click', () => {
-        this.pendingSlotImageTargetId = slot.id;
-        this.getEl<HTMLInputElement>(app, 'assetPackSlotImgInput')?.click();
-      });
-      actionBtns.appendChild(btnImg);
-
       // Focus Camera on Root Node
       const btnFocus = document.createElement('button');
       btnFocus.type = 'button';
@@ -1028,32 +933,33 @@ export class AssetPackEditorTool extends AbstractEditorTool {
       metaRow.appendChild(actionBtns);
       card.appendChild(metaRow);
 
-      // Prompt Editor
-      const promptArea = document.createElement('textarea');
-      promptArea.className = 'tool-input asset-pack-slot-prompt';
-      promptArea.rows = 2;
-      promptArea.value = slot.prompt;
-      promptArea.disabled = isBusy;
-      promptArea.placeholder = 'Describe this asset in detail...';
-      promptArea.addEventListener('change', () => {
-        slot.prompt = promptArea.value.trim();
+      // Unified PromptArea for Slot Prompt + Per-Slot Reference Images, Voice & History
+      const slotPromptArea = new PromptArea({
+        historyId: `asset-pack-slot-${slot.id}`,
+        value: slot.prompt,
+        images: slot.images.map((x) => x.dataUrl),
+        rows: 2,
+        compact: true,
+        disabled: isBusy,
+        maxImages: 4,
+        submitMode: 'none',
+        placeholder: 'Describe this asset in detail... Paste or drop per-slot reference images.',
+        ariaLabel: `Prompt for ${slot.name}`,
+        processImageFile: (file) => readAndResizeImageFile(file),
+        onChange: (val) => {
+          slot.prompt = val.trim();
+        },
+        onImagesChange: (urls) => {
+          slot.images = urls.map((dataUrl, i) => ({
+            id: createAssetPackId('simg'),
+            name: `${slot.name} Ref ${i + 1}`,
+            dataUrl,
+          }));
+        },
+        onToast: (msg, type) => app.showToast?.(msg, type),
       });
-      card.appendChild(promptArea);
-
-      // Per-Slot Reference Images Strip
-      if (slot.images.length > 0) {
-        const slotImgStrip = document.createElement('div');
-        slotImgStrip.className = 'asset-pack-thumb-strip asset-pack-slot-thumbs';
-        for (const img of slot.images) {
-          slotImgStrip.appendChild(
-            this.createImageThumbChip(img, () => {
-              slot.images = slot.images.filter((x) => x.id !== img.id);
-              this.renderSlotList(app);
-            })
-          );
-        }
-        card.appendChild(slotImgStrip);
-      }
+      slotPromptArea.textarea.classList.add('asset-pack-slot-prompt');
+      card.appendChild(slotPromptArea.element);
 
       // Inline Re-Roll Refinement Box (when toggled)
       if (this.expandedRerollSlotIds.has(slot.id)) {
@@ -1206,44 +1112,6 @@ export class AssetPackEditorTool extends AbstractEditorTool {
       logEl.appendChild(row);
     }
     logEl.scrollTop = logEl.scrollHeight;
-  }
-
-  private async addGlobalImageFiles(app: any, files: File[]): Promise<void> {
-    for (const file of files) {
-      if (this.globalImages.length >= 6) {
-        app.showToast?.('Maximum of 6 global reference images reached.', 'warning');
-        break;
-      }
-      const dataUrl = await readAndResizeImageFile(file);
-      if (dataUrl) {
-        this.globalImages.push({
-          id: createAssetPackId('gimg'),
-          name: file.name || 'reference.png',
-          dataUrl,
-        });
-      }
-    }
-    this.renderGlobalImages(app);
-  }
-
-  private async addSlotImageFiles(app: any, slotId: string, files: File[]): Promise<void> {
-    const slot = this.plan.slots.find((s) => s.id === slotId);
-    if (!slot) return;
-    for (const file of files) {
-      if (slot.images.length >= 4) {
-        app.showToast?.('Maximum of 4 reference images per asset slot.', 'warning');
-        break;
-      }
-      const dataUrl = await readAndResizeImageFile(file);
-      if (dataUrl) {
-        slot.images.push({
-          id: createAssetPackId('simg'),
-          name: file.name || 'slot_ref.png',
-          dataUrl,
-        });
-      }
-    }
-    this.renderSlotList(app);
   }
 }
 

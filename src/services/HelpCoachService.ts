@@ -1,3 +1,4 @@
+import { PromptArea } from '../components/PromptArea';
 import type { ToolInterface } from '../tools';
 import type { MeshEditorAppHost } from './MeshEditorAppHost';
 import { HELP_ASSISTANT_TOPICS, HELP_TOUR_STEPS, HelpTopicId } from './helpAssistantContent';
@@ -268,6 +269,7 @@ export class HelpCoachService {
   private includeSceneContext = true;
   private hasInitializedUI = false;
   private coachAppEl: HTMLElement | null = null;
+  private promptArea: PromptArea | null = null;
   private floatingDragCleanup: (() => void) | null = null;
   private resizeHandler: (() => void) | null = null;
   private hasCustomFloatingPos = false;
@@ -698,18 +700,25 @@ Rules for actions:
 
   public async sendQuestion(rawQuestion?: string): Promise<void> {
     this.init();
+    this.promptArea?.stopVoiceRecording();
     const input = this.coachAppEl?.querySelector<HTMLTextAreaElement>('#helpCoachInput');
     const question = (rawQuestion ?? input?.value ?? '').trim();
-    if (!question || this.isGenerating) return;
+    const attachedImages = rawQuestion === undefined ? (this.promptArea?.getImages() ?? []) : [];
+    if ((!question && attachedImages.length === 0) || this.isGenerating) return;
 
-    if (input) {
-      input.value = '';
+    const effectiveQuestion =
+      question || 'Please inspect the attached screenshot and guide me on what to do next in Mesh Editor.';
+
+    if (rawQuestion === undefined) {
+      void this.promptArea?.recordHistory(question, attachedImages);
+      if (input) input.value = '';
+      this.promptArea?.clearImages();
     }
 
     const userMsg: HelpCoachMessage = {
       id: this.nextMessageId(),
       role: 'user',
-      text: question,
+      text: effectiveQuestion,
       timestamp: Date.now(),
     };
     this.messages.push(userMsg);
@@ -719,7 +728,7 @@ Rules for actions:
     const isAIConfigured = Boolean(typeof aiAgent?.isAIConfigured === 'function' && aiAgent.isAIConfigured());
 
     if (!isAIConfigured) {
-      const offlineReply = this.buildOfflineFallbackReply(question);
+      const offlineReply = this.buildOfflineFallbackReply(effectiveQuestion);
       this.messages.push({
         id: this.nextMessageId(),
         role: 'assistant',
@@ -735,10 +744,22 @@ Rules for actions:
     this.abortController = new AbortController();
 
     try {
-      const systemPrompt = this.buildSystemPrompt(question);
+      const systemPrompt = this.buildSystemPrompt(effectiveQuestion);
       const historyMessages = this.buildChatHistoryForLLM(systemPrompt);
-      const rawResponse = await aiAgent.sendPlainChat(historyMessages, this.abortController.signal, 'help_coach');
-      const parsedReply = this.parseStructuredReply(rawResponse, question);
+      const rawResponse =
+        attachedImages.length > 0 && typeof aiAgent.sendVisionChat === 'function'
+          ? await aiAgent.sendVisionChat(
+              systemPrompt,
+              historyMessages
+                .filter((m) => m.role !== 'system')
+                .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
+                .join('\n\n'),
+              attachedImages,
+              this.abortController.signal,
+              'help_coach'
+            )
+          : await aiAgent.sendPlainChat(historyMessages, this.abortController.signal, 'help_coach');
+      const parsedReply = this.parseStructuredReply(rawResponse, effectiveQuestion);
 
       this.messages.push({
         id: this.nextMessageId(),
@@ -1169,16 +1190,16 @@ Rules for actions:
       <div class="help-coach-messages" id="helpCoachMessages" role="log" aria-live="polite" aria-relevant="additions text" aria-label="AI Help Coach conversation"></div>
 
       <div class="help-coach-composer">
-        <textarea
-          id="helpCoachInput"
-          class="tool-input help-coach-input"
+        <prompt-area
+          id="helpCoachPromptArea"
+          history-id="help-coach"
+          textarea-id="helpCoachInput"
           rows="2"
-          placeholder="Ask how to build, edit, texture, rig, animate, or export something in Mesh Editor... (Enter to send, Shift+Enter for newline)"
+          submit-mode="enter"
           aria-label="Ask the AI Help Coach"
-        ></textarea>
-        <div class="help-coach-composer-actions">
-          <span class="help-coach-composer-hint">Understands all 30 tools, workflows &amp; live scene state</span>
-          <div class="help-coach-composer-btns">
+          placeholder="Ask how to build, edit, texture, rig, animate, or export something in Mesh Editor... (Enter to send, Shift+Enter for newline)"
+        >
+          <div data-prompt-slot="actions-right">
             <button type="button" class="tool-btn tool-btn-secondary tool-btn-sm" id="btnHelpCoachStop" style="display: none;" title="Stop AI response">
               <i class="app-icon" data-lucide="square"></i>
               <span>Stop</span>
@@ -1188,6 +1209,9 @@ Rules for actions:
               <span>Ask Coach</span>
             </button>
           </div>
+        </prompt-area>
+        <div class="help-coach-composer-actions">
+          <span class="help-coach-composer-hint">Understands all 30 tools, workflows &amp; live scene state</span>
         </div>
       </div>
     `;
@@ -1198,7 +1222,18 @@ Rules for actions:
   private bindCoachAppEvents(): void {
     if (!this.coachAppEl) return;
 
-    const input = this.coachAppEl.querySelector<HTMLTextAreaElement>('#helpCoachInput');
+    this.promptArea = PromptArea.fromElement(
+      this.coachAppEl.querySelector<HTMLElement>('#helpCoachPromptArea'),
+      {
+        submitMode: 'enter',
+        autoRecordHistory: false,
+        onSubmit: () => {
+          void this.sendQuestion();
+        },
+        onToast: (msg, type) => this.app.showToast(msg, type),
+      }
+    );
+
     const sendBtn = this.coachAppEl.querySelector<HTMLButtonElement>('#btnHelpCoachSend');
     const stopBtn = this.coachAppEl.querySelector<HTMLButtonElement>('#btnHelpCoachStop');
     const clearBtn = this.coachAppEl.querySelector<HTMLButtonElement>('#btnHelpCoachClear');
@@ -1234,13 +1269,6 @@ Rules for actions:
     ctxChk?.addEventListener('change', () => {
       this.includeSceneContext = ctxChk.checked;
       this.renderStatusBar();
-    });
-
-    input?.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        void this.sendQuestion();
-      }
     });
 
     // Event delegation for starter chips, step checkboxes, copy prompt, and interactive action buttons

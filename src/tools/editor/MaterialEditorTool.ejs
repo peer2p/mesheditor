@@ -290,13 +290,15 @@
             </button>
           </div>
 
-          <textarea
-            id="aiMaterialPromptInput"
-            class="tool-input ai-material-prompt"
+          <prompt-area
+            id="aiMaterialPromptArea"
+            history-id="material-ai"
+            textarea-id="aiMaterialPromptInput"
             rows="3"
-            placeholder="Describe a material or edit (e.g. 'weathered brass with patina' or 'make it wetter and darker')..."
+            submit-mode="mod-enter"
             aria-label="AI material prompt"
-          ></textarea>
+            placeholder="Describe a material or edit (e.g. 'weathered brass with patina' or 'make it wetter and darker')... Paste a photo reference, use voice, or browse history."
+          ></prompt-area>
 
           <div class="ai-material-chips" id="aiMaterialQuickChips" aria-label="Quick material presets"></div>
 

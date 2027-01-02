@@ -35,13 +35,16 @@
         </select>
       </div>
       <label class="tool-label" for="aiTexturePrompt" style="margin-top: 4px;">Description</label>
-      <textarea
-        id="aiTexturePrompt"
-        class="tool-input"
+      <prompt-area
+        id="aiTexturePromptArea"
+        history-id="ai-texture"
+        textarea-id="aiTexturePrompt"
         rows="2"
-        style="width: 100%; height: 52px; resize: vertical; min-height: 44px; font-family: inherit; line-height: 1.35; padding: 6px 8px;"
+        compact
+        submit-mode="mod-enter"
         placeholder="Describe texture (e.g. Weathered dungeon cobblestone with mossy cracks)..."
-      >Weathered dark dungeon cobblestone floor with mossy crevices</textarea>
+        value="Weathered dark dungeon cobblestone floor with mossy crevices"
+      ></prompt-area>
     </div>
 
     <!-- 2. Generator Engine & Synthesis Settings -->

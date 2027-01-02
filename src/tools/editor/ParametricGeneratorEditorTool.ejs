@@ -68,28 +68,14 @@
 
       <div class="tool-control-group">
         <label class="tool-label" for="parametricPromptInput">Describe Parametric Generator</label>
-        <textarea
-          id="parametricPromptInput"
-          class="tool-input parametric-textarea"
+        <prompt-area
+          id="parametricPromptArea"
+          history-id="parametric-generator"
+          textarea-id="parametricPromptInput"
           rows="4"
-          placeholder="Describe a reusable 3D generator (e.g. 'A modular wooden bridge with sliders for length, arch height, plank count, and wood color')... Paste images with Cmd+V / Ctrl+V. Press ⬆ and ⬇ to cycle prompt history."
-        ></textarea>
-      </div>
-
-      <div class="tool-control-group">
-        <div class="tool-row tool-row-between">
-          <div class="tool-row">
-            <button type="button" id="btnParametricAttachImage" class="tool-btn tool-btn-secondary tool-btn-sm" title="Attach reference images (or paste with Cmd+V / Ctrl+V)">
-              <i class="app-icon" data-lucide="image"></i><span>Reference Images</span>
-            </button>
-            <button type="button" id="btnParametricClearImage" class="tool-btn tool-btn-secondary tool-btn-sm" style="display: none;" title="Clear all reference images">
-              <i class="app-icon" data-lucide="x"></i><span>Clear</span>
-            </button>
-          </div>
-          <span class="tool-sublabel">Cmd+V / Drop</span>
-          <input type="file" id="parametricImageInput" accept="image/*" multiple style="display: none;" />
-        </div>
-        <div id="parametricImagesStrip" class="parametric-thumb-strip" style="display: none;"></div>
+          submit-mode="enter"
+          placeholder="Describe a reusable 3D generator (e.g. 'A modular wooden bridge with sliders for length, arch height, plank count, and wood color')... Paste or drop images, use voice, or browse history with ⬆ / ⬇."
+        ></prompt-area>
       </div>
 
       <div class="tool-row">

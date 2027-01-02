@@ -141,20 +141,20 @@
         <div class="shader-chat-msg assistant">Describe a shader or paste a Shadertoy snippet. Use the sparkles button below for example prompts.</div>
       </div>
 
-      <div class="shader-studio-chat-composer">
-        <textarea
-          id="shaderStudioChatInput"
-          class="tool-input"
+      <div class="shader-studio-chat-composer ai-quick-select-wrapper" id="shaderQuickSelectWrapper">
+        <prompt-area
+          id="shaderStudioPromptArea"
+          history-id="shader-studio"
+          textarea-id="shaderStudioChatInput"
           rows="3"
+          submit-mode="mod-enter"
+          aria-label="AI Shader Studio prompt"
           placeholder="Describe a shader, ask for math tweaks, or paste Shadertoy code... (Cmd/Ctrl+Enter)"
-          style="width: 100%; resize: vertical; font-size: 12px;"
-        ></textarea>
-
-        <div class="ai-controls-row ai-quick-select-wrapper" id="shaderQuickSelectWrapper" style="margin-top: 6px;">
-          <div class="ai-quick-prompts-anchor">
+        >
+          <div class="ai-quick-prompts-anchor" data-prompt-slot="anchor">
             <div class="ai-quick-select-menu ai-quick-select-menu--up" id="shaderStudioQuickPromptMenu" style="display: none;" role="listbox"></div>
           </div>
-          <div class="ai-controls-left">
+          <div data-prompt-slot="actions-left">
             <button
               type="button"
               id="btnShaderStudioQuickPrompt"
@@ -186,7 +186,7 @@
               <i class="app-icon" data-lucide="trash-2"></i>
             </button>
           </div>
-          <div class="ai-controls-right">
+          <div data-prompt-slot="actions-right">
             <button
               type="button"
               id="btnShaderStudioStopAI"
@@ -207,7 +207,7 @@
               <i class="app-icon" data-lucide="send"></i>
             </button>
           </div>
-        </div>
+        </prompt-area>
       </div>
     </div>
 
