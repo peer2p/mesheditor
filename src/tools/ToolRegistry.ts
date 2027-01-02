@@ -61,6 +61,7 @@ import {
   CreateNodeMaterialTool,
   BabylonMcpTool,
   GenerateAssetPackTool,
+  GenerateModularKitTool,
 } from './builtin';
 
 /**
@@ -205,5 +206,6 @@ export function createDefaultToolRegistry(): ToolRegistry {
     new CreateNodeMaterialTool(),
     new BabylonMcpTool(),
     new GenerateAssetPackTool(),
+    new GenerateModularKitTool(),
   ]);
 }

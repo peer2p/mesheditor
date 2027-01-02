@@ -304,7 +304,7 @@ export const HELP_TOUR_STEPS: HelpTourStep[] = [
     fallbackSelector: '#dockToolBar',
     placement: 'left',
     description:
-      'Creation holds your core 3D modeling tools: AI Mesh Agent, AI Asset Pack, AI Parametric Generator (Prompt-to-Sliders), Create Mesh, Facet & Vertex Editor, Figure Sculpt & Retopo, Constructive Solid Geometry (CSG), and Gaussian Splatting.',
+      'Creation holds your core 3D modeling tools: AI Mesh Agent, AI Asset Pack, AI Modular Kit, AI Parametric Generator (Prompt-to-Sliders), Create Mesh, Facet & Vertex Editor, Figure Sculpt & Retopo, Constructive Solid Geometry (CSG), and Gaussian Splatting.',
     tip: 'Click any icon in the category strip at the top of the dock to browse that category without losing your open panel.',
     prepare: {
       selectDockCategory: 'Creation',
@@ -1089,6 +1089,13 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
             icon: 'boxes',
             descriptionHtml:
               'Need a full set of matching props for a level? Open <strong>Tools → Creation → AI Asset Pack</strong> to plan a shared <strong>Style Bible</strong>, paste global or per-slot inspiration images (<kbd>Cmd/Ctrl+V</kbd>), generate <em>N</em> assets in parallel on a non-overlapping shelf grid, re-roll individual pieces, and export one combined <code>.glb</code> or a <code>.zip</code> of individual origin-centered <code>.glb</code> files.',
+          },
+          {
+            title: 'Expand 1 Hero Asset Into a Snap-Compatible Modular Kit',
+            badge: 'AI Modular Kit',
+            icon: 'grid-2x2',
+            descriptionHtml:
+              'Already have a straight wall, wooden bridge, or sci-fi corridor in your scene? Open <strong>Tools → Creation → AI Modular Kit</strong>, click <strong>Pick Selected</strong> to extract its locked grid pitch, end-cap profile, and shared Hero PBR materials, then batch-generate corners, T-junctions, doorways, windows, stairs, end caps, and ruined variants. Inspect flush seams with <strong>3D Socket Overlays</strong> &amp; 1-click <strong>Live Snap Test</strong>, save state + Agent-ready <code>kit-manifest.json</code> inside scene metadata, or drive it via MCP with <code>mesheditor_generate_modular_kit</code>.',
           },
         ],
       },

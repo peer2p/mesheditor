@@ -251,6 +251,96 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'mesheditor_generate_modular_kit',
+    description:
+      'Expands an existing Hero Asset in the live Mesh Editor scene into a grid-locked, snap-compatible modular kit (corners, T-junctions, doorways, windows, damaged variants, stairs, end caps) with shared Hero PBR materials, standardized Socket_* TransformNodes, 1-click Live Snap Test welding, and an Agent-ready kit-manifest.json persisted in scene metadata. Supports action: "plan" (default — extracts Hero DNA & returns ready-to-execute per-module Script-First prompts), "finalize" (auto-aligns Socket_* nodes flush onto built Kit_* modules, runs Live Snap Test or Kit Grid, and updates scene metadata manifest), and "manifest" (returns the live kit-manifest.json for AI level assembly).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['plan', 'finalize', 'manifest'],
+          description: 'Operation mode: "plan" (default), "finalize", or "manifest".',
+        },
+        heroNodeName: {
+          type: 'string',
+          description: 'Optional Hero Asset root TransformNode or Mesh name (defaults to selected asset or sole scene asset).',
+        },
+        kitName: { type: 'string', description: 'Optional modular kit title (e.g. "Dungeon Stone Wall Kit").' },
+        archetype: {
+          type: 'string',
+          enum: ['wall_dungeon', 'bridge_walkway', 'corridor_tunnel', 'fence_railing', 'floor_platform', 'custom'],
+          description: 'Modular kit archetype (default "wall_dungeon").',
+        },
+        materialMode: {
+          type: 'string',
+          enum: ['shared_with_accents', 'shared_strict', 'style_match'],
+          description: 'Material sharing strategy (default "shared_with_accents").',
+        },
+        snapStep: {
+          type: 'number',
+          description: 'Optional grid rounding increment in meters (0 = exact hero bounds, or 0.25 / 0.5 / 1.0).',
+        },
+        moduleTypes: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: [
+              'corner_outer_90',
+              'corner_inner_90',
+              't_junction',
+              'cross_junction',
+              'doorway_arch',
+              'window_section',
+              'end_cap',
+              'damaged_variant',
+              'stairs_ramp',
+              'straight_variant',
+              'custom',
+            ],
+          },
+          description: 'Module piece types to plan/generate (defaults to archetype recommendations).',
+        },
+        modules: {
+          type: 'array',
+          description: 'Optional structured module specs [{ name, moduleType?, prompt? }] for deterministic planning.',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              moduleType: { type: 'string' },
+              prompt: { type: 'string' },
+            },
+            required: ['name'],
+          },
+        },
+        extraInstructions: {
+          type: 'string',
+          description: 'Optional extra design rules (e.g. archway clearance height or trim details).',
+        },
+        layoutMode: {
+          type: 'string',
+          enum: ['snap_test', 'grid'],
+          description: 'Layout mode for "finalize": "snap_test" (default — Socket-to-Socket assembly) or "grid".',
+        },
+        showSocketOverlays: {
+          type: 'boolean',
+          description: 'Show 3D viewport Socket_* overlays during "finalize" (default true).',
+        },
+        padding: { type: 'number', description: 'Gallery grid spacing in meters (default 1.0).' },
+        maxPolygonsPerModule: { type: 'integer', description: 'Optional per-module triangle ceiling (default 20000).' },
+        useEditorPlanner: {
+          type: 'boolean',
+          description: 'Run Phase-1 LLM planning inside Mesh Editor when an AI provider is configured (default false).',
+        },
+        includeFullScriptGuide: {
+          type: 'boolean',
+          description: 'Include full Script-First Babylon.js worker system guide in the response (default false).',
+        },
+      },
+    },
+  },
+  {
     name: 'mesheditor_create_node_geometry',
     description:
       'Creates or updates a procedural 3D mesh in the live Mesh Editor viewport from a Babylon.js Node Geometry (NGE) JSON graph, Babylon snippet ID, or built-in parametric preset.',
@@ -427,6 +517,20 @@ async function executeMcpTool(name, args = {}) {
       command: 'execute_tool',
       args: {
         toolName: 'modeler_generate_asset_pack',
+        arguments: args || {},
+      },
+    });
+    const out = res?.result?.output ?? res?.result;
+    return {
+      content: [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out, null, 2) }],
+    };
+  }
+
+  if (name === 'mesheditor_generate_modular_kit') {
+    const res = await callBridge('/api/mcp/relay/command', 'POST', {
+      command: 'execute_tool',
+      args: {
+        toolName: 'modeler_generate_modular_kit',
         arguments: args || {},
       },
     });

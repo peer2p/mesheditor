@@ -54,4 +54,5 @@ export * from './CreateNodeGeometryTool';
 export * from './CreateNodeMaterialTool';
 export * from './BabylonMcpTool';
 export * from './GenerateAssetPackTool';
+export * from './GenerateModularKitTool';
 

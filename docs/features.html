@@ -177,6 +177,17 @@
             </p>
           </div>
 
+          <!-- Feature 6c2: AI Modular Kit Expander -->
+          <div class="feature-box">
+            <div class="feature-box-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+            </div>
+            <h4 class="feature-box-title">AI Modular Kit Expander</h4>
+            <p class="feature-box-desc">
+              Start from 1 existing <strong>Hero Asset</strong> (wall, bridge, corridor, fence) to extract locked grid pitch, end-cap cross-sections, and shared Hero PBR materials&mdash;then generate snap-compatible corners, T-junctions, doorways, windows, stairs, end caps, and ruined variants with geometry-aligned <code>Socket_*</code> nodes, <strong>3D Socket Overlays</strong>, 1-click <strong>Live Snap Test</strong>, scene metadata persistence, Agent-ready <code>kit-manifest.json</code>, and MCP tool <code>mesheditor_generate_modular_kit</code>.
+            </p>
+          </div>
+
           <!-- Feature 6d: AI Material Assistant & Material Library -->
           <div class="feature-box">
             <div class="feature-box-icon">
@@ -1013,6 +1024,63 @@
                 <span class="card-tag">Single-Asset Re-Roll</span>
                 <span class="card-tag">Pause / Resume / Cancel</span>
                 <span class="card-tag">GLB Pack &amp; ZIP Bundle</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="ai-modular-kit" style="margin-top: 56px; padding-top: 48px; border-top: 1px solid var(--border-color);">
+          <div class="section-header" style="margin-bottom: 36px;">
+            <span class="section-tag">AI Modular Kit Expander &amp; Socket Snapping</span>
+            <h3 class="section-title" style="font-size: 32px;">Expand One Hero Asset Into a Grid-Locked Modular Kit.</h3>
+            <p class="section-desc">
+              Open <strong>Tools &rarr; Creation &rarr; AI Modular Kit</strong> to analyze an existing Hero mesh or group in your scene and generate matching corners, T-junctions, 4-way crosses, doorways, windows, stairs, end caps, and ruined variants&mdash;complete with shared Hero PBR materials, flush <code>Socket_*</code> connectors, 1-click <strong>Live Snap Test</strong> assembly, scene metadata persistence, and an Agent-ready <code>kit-manifest.json</code>.
+            </p>
+          </div>
+
+          <div class="ai-feature-card-grid">
+            <div class="feature-card">
+              <div class="card-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+              </div>
+              <h4 class="card-title">Hero DNA Analysis &amp; Shared Hero Materials</h4>
+              <p class="card-desc">
+                Automatically measures Hero dimensions, locks the grid pitch (exact, <code>0.25m</code>, <code>0.5m</code>, <code>1.0m</code>), samples vertical end-cap cross-section bands, and ranks Hero materials by surface coverage. Reuse live Hero material instances (with automatic world-UV &amp; vertex-color harmonization) in <strong>Shared Hero Strict</strong> or <strong>Shared + Accents</strong> modes, or opt for <strong>Match Style (New PBR)</strong>.
+              </p>
+              <div class="card-tags">
+                <span class="card-tag">Locked Grid Pitch</span>
+                <span class="card-tag">Shared Live Materials</span>
+                <span class="card-tag">UV Harmonization</span>
+              </div>
+            </div>
+
+            <div class="feature-card">
+              <div class="card-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 15-4-4 6.75-6.77a7.79 7.79 0 0 1 11 11L13 22l-4-4 6.39-6.36a2.14 2.14 0 0 0-3-3L6 15"></path></svg>
+              </div>
+              <h4 class="card-title">Flush Socket_* Nodes, Overlays &amp; Live Snap Test</h4>
+              <p class="card-desc">
+                Every module gets standardized <code>Socket_*</code> <code>TransformNode</code> children aligned flush onto its real mesh end-faces. Inspect open/snapped/warning connectors with toggleable <strong>3D Socket Overlays</strong> and click <strong>Live Snap Test</strong> to weld Hero + modules together Socket-to-Socket with collision checks.
+              </p>
+              <div class="card-tags">
+                <span class="card-tag">Geometry Socket Detection</span>
+                <span class="card-tag">Live Snap Test</span>
+                <span class="card-tag">3D Overlays</span>
+              </div>
+            </div>
+
+            <div class="feature-card">
+              <div class="card-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+              </div>
+              <h4 class="card-title">Agent Manifest, Metadata Save &amp; MCP Automation</h4>
+              <p class="card-desc">
+                Every generation produces a live <code>kit-manifest.json</code> (part semantics, bounds, socket normals/positions, shared materials, and level-assembly rules) saved inside <code>scene.metadata.meshEditor.tools.modularKit</code> so you can resume work seamlessly after reloading, export Combined <code>.glb</code> or Individual <code>.zip</code>, or drive the entire pipeline from MCP via <code>mesheditor_generate_modular_kit</code>.
+              </p>
+              <div class="card-tags">
+                <span class="card-tag">kit-manifest.json</span>
+                <span class="card-tag">Scene Metadata Save</span>
+                <span class="card-tag">MCP Tool</span>
               </div>
             </div>
           </div>

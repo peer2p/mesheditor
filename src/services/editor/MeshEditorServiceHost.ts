@@ -97,6 +97,11 @@ export interface MeshEditorServiceHost {
     restoreState: (state: any) => Promise<void> | void;
     resetState?: () => void;
   };
+  modularKitStateProvider?: {
+    exportState: () => any;
+    restoreState: (state: any) => Promise<void> | void;
+    resetState?: () => void;
+  };
 
   // Model & selection state
   currentModelRoot: TransformNode | null;

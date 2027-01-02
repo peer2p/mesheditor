@@ -71,6 +71,7 @@
           <a href="#llm-capabilities" class="subnav-pill">LLM-Powered Features</a>
           <a href="#ai-copilot" class="subnav-pill">Human + AI Copilot</a>
           <a href="#ai-asset-pack" class="subnav-pill">AI Asset Pack</a>
+          <a href="#ai-modular-kit" class="subnav-pill">AI Modular Kit</a>
           <a href="#ai-parametric-generator" class="subnav-pill">AI Parametric Generator</a>
           <a href="#ai-game-readiness" class="subnav-pill">AI Game-Readiness</a>
           <a href="#ai-help-coach" class="subnav-pill">AI Help Coach</a>
@@ -104,6 +105,10 @@
             <li>
               <strong>Batch-Generate Cohesive Game Asset Packs (AI Asset Pack):</strong>
               Plan a shared Style Bible and generate entire batches of style-consistent PBR 3D assets in parallel using one-shot Script-First generation (with per-asset polygon budgets), arranged automatically on a non-overlapping Row/Shelf-Packing grid and exportable as a combined <code>.glb</code> or a <code>.zip</code> of individual origin-centered <code>.glb</code> files.
+            </li>
+            <li>
+              <strong>Expand 1 Hero Asset Into a Snap-Compatible Modular Kit (AI Modular Kit Expander):</strong>
+              Select an existing Hero mesh or group in the scene (e.g. a straight dungeon wall or wooden bridge) to extract its exact grid pitch, end-cap cross-sections, and dominant-ranked shared PBR materials&mdash;then batch-generate flush-fitting corners, T-junctions, 4-way crosses, doorways, windows, stairs, end caps, and ruined variants complete with geometry-aligned <code>Socket_*</code> <code>TransformNode</code>s, 3D socket overlays, 1-click <strong>Live Snap Test</strong> assembly, scene-metadata persistence, an Agent-ready <code>kit-manifest.json</code>, and MCP tool <code>mesheditor_generate_modular_kit</code>.
             </li>
             <li>
               <strong>Prompt-to-Sliders Procedural Generators (AI Parametric Generator):</strong>
@@ -637,6 +642,69 @@
 
 
     <!-- =========================================================================
+         AI MODULAR KIT EXPANDER (1 HERO ASSET -> SNAP-COMPATIBLE KIT)
+         ========================================================================= -->
+    <section id="ai-modular-kit" class="section" style="background: rgba(16, 21, 30, 0.24); border-top: 1px solid var(--border-color);">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-tag">AI Modular Kit Expander &bull; Tools &rarr; Creation</span>
+          <h2 class="section-title">Turn One Hero Asset Into a Snap-Compatible Modular Kit.</h2>
+          <p class="section-desc">
+            Start with an existing Hero Asset in your 3D scene (such as a straight dungeon wall, wooden bridge segment, sci-fi corridor, or fence section) and expand it into a full set of grid-locked architectural connectors&mdash;sharing the exact same grid pitch, end-cap cross-section profile, live PBR materials, standardized <code>Socket_*</code> <code>TransformNode</code>s, and an Agent-ready <code>kit-manifest.json</code>.
+          </p>
+        </div>
+
+        <div class="ai-feature-card-grid">
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+            </div>
+            <h3 class="card-title">Hero DNA Extraction &amp; Shared PBR Materials</h3>
+            <p class="card-desc">
+              Click <strong>Pick Selected</strong> on any mesh or <code>TransformNode</code> group to measure exact bounds, lock a clean grid pitch (exact, <code>0.25m</code>, <code>0.5m</code>, or <code>1.0m</code>), sample vertical end-cap cross-section bands (base plinth, main body, top crown), and rank Hero materials by surface coverage. Choose <strong>Shared Hero (Strict)</strong>, <strong>Shared + Accents</strong>, or <strong>Match Style</strong>&mdash;with automatic world-space UV density &amp; vertex-color harmonization so generated pieces share your Hero&rsquo;s live textures with zero duplication.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Cross-Section Sampling</span>
+              <span class="card-tag">Shared Hero Materials</span>
+              <span class="card-tag">6 Kit Archetypes</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 15-4-4 6.75-6.77a7.79 7.79 0 0 1 11 11L13 22l-4-4 6.39-6.36a2.14 2.14 0 0 0-3-3L6 15"></path></svg>
+            </div>
+            <h3 class="card-title">Geometry-Aligned Sockets &amp; 1-Click Live Snap Test</h3>
+            <p class="card-desc">
+              Every generated piece (90&deg; outer/inner corners, T-junctions, 4-way crosses, doorways, windows, stairs/ramps, end caps, damaged variants) receives standardized <code>Socket_*</code> <code>TransformNode</code> children snapped flush onto its actual mesh end-faces. Toggle <strong>3D Socket Overlays</strong> (arrows &amp; seam frames) and click <strong>Live Snap Test</strong> to automatically weld Hero + modules Socket-to-Socket with 2D AABB collision checks and inspect every seam before exporting.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Socket_* TransformNodes</span>
+              <span class="card-tag">3D Socket Overlays</span>
+              <span class="card-tag">Live Snap Test</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+            </div>
+            <h3 class="card-title">Agent-Ready Manifest, Scene Persistence &amp; MCP Tool</h3>
+            <p class="card-desc">
+              Every build automatically updates a canonical <code>kit-manifest.json</code> (per-part architectural semantics, exact bounds, socket positions &amp; outward normals, shared materials, and socket-welding assembly rules) and persists the entire kit state inside <code>scene.metadata.meshEditor.tools.modularKit</code> so you can save, reload, and keep expanding later. External agents can also drive the full workflow via <code>mesheditor_generate_modular_kit</code> (<code>plan</code>, <code>finalize</code>, <code>manifest</code>).
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">kit-manifest.json</span>
+              <span class="card-tag">Scene Metadata Save</span>
+              <span class="card-tag">mesheditor_generate_modular_kit</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+
+    <!-- =========================================================================
          AI PARAMETRIC GENERATOR (PROMPT-TO-SLIDERS)
          ========================================================================= -->
     <section id="ai-parametric-generator" class="section" style="background: rgba(16, 21, 30, 0.32); border-top: 1px solid var(--border-color);">
@@ -1095,7 +1163,7 @@
               </li>
               <li>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                <span><strong>Parametric NGE, NME, Asset Packs &amp; Babylon.js Scripting:</strong> Build procedural node geometries (<code>mesheditor_create_node_geometry</code>), node shaders (<code>mesheditor_create_node_material</code>), cohesive multi-asset pack plans with a shared Style Bible &amp; shelf-packed prompts (<code>mesheditor_generate_asset_pack</code>), or run custom scripts (<code>mesheditor_execute_babylon_code</code>).</span>
+                <span><strong>Parametric NGE, NME, Asset Packs, Modular Kits &amp; Babylon.js Scripting:</strong> Build procedural node geometries (<code>mesheditor_create_node_geometry</code>), node shaders (<code>mesheditor_create_node_material</code>), cohesive multi-asset pack plans with a shared Style Bible &amp; shelf-packed prompts (<code>mesheditor_generate_asset_pack</code>), Hero-to-Kit modular expansions with geometry-aligned sockets, Live Snap Test &amp; Agent-ready <code>kit-manifest.json</code> (<code>mesheditor_generate_modular_kit</code>), or run custom scripts (<code>mesheditor_execute_babylon_code</code>).</span>
               </li>
               <li>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>

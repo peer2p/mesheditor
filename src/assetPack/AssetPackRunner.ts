@@ -1,7 +1,13 @@
 import { Mesh, Node, Scene, TransformNode, Vector3 } from '@babylonjs/core';
-import { GLTF2Export } from '@babylonjs/serializers';
 import { AIPolygonBudgetPolicy, getPolygonBudgetPolicy } from '../ai/polygonBudgetPolicy';
-import { createZipArchive, ZipEntryInput } from '../utils/zipBuilder';
+import {
+  executeBabylonScriptAndCollect,
+  exportNodeRootsAsCombinedGlb,
+  exportNodeRootsAsIndividualGlbZip,
+  round3,
+  runParallelWorkerQueue,
+  SerialCommitQueue,
+} from './batchPipeline';
 import {
   Bounds2D,
   computeNonOverlappingPackOrigin,
@@ -74,7 +80,7 @@ export class AssetPackRunner {
   private plannerAbortController: AbortController | null = null;
   private activeSlotAbortControllers = new Map<string, AbortController>();
   private resumeResolvers: Array<() => void> = [];
-  private commitChain: Promise<void> = Promise.resolve();
+  private commitQueue = new SerialCommitQueue();
   private packAnchor: PackAnchor | null = null;
 
   constructor(private readonly callbacks: AssetPackRunnerCallbacks = {}) {}
@@ -255,50 +261,39 @@ export class AssetPackRunner {
       'info'
     );
 
-    const queue = [...targets];
-    const workerCount = Math.min(concurrency, queue.length);
-
-    const runWorker = async (): Promise<void> => {
-      while (true) {
-        if (this.isCancelled) return;
-        if (this.isPaused) {
-          await this.waitWhilePaused();
-          if (this.isCancelled) return;
-        }
-
-        const slot = queue.shift();
-        if (!slot) return;
-
-        this.activeWorkers += 1;
-        this.emitState();
-
-        try {
+    try {
+      await runParallelWorkerQueue({
+        items: targets,
+        concurrency,
+        isCancelled: () => this.isCancelled,
+        isPaused: () => this.isPaused,
+        waitWhilePaused: () => this.waitWhilePaused(),
+        onWorkerStart: () => {
+          this.activeWorkers += 1;
+          this.emitState();
+        },
+        onWorkerEnd: () => {
+          this.activeWorkers = Math.max(0, this.activeWorkers - 1);
+          this.emitState();
+        },
+        processItem: async (slot) => {
           await this.processSingleSlot(app, plan, slot, settings, globalImages);
           if (slot.status === 'done') {
             this.completedCount += 1;
           } else if (slot.status === 'error') {
             this.failedCount += 1;
           }
-        } finally {
-          this.activeWorkers = Math.max(0, this.activeWorkers - 1);
-          this.emitState();
-        }
-      }
-    };
-
-    try {
-      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-    } finally {
-      // Mark any remaining queued/paused slots as cancelled if cancelled
-      if (this.isCancelled) {
-        for (const slot of queue) {
-          if (slot.status === 'queued' || slot.status === 'paused') {
-            slot.status = 'cancelled';
-            this.callbacks.onSlotUpdate?.(slot);
+        },
+        onRemainingWhenCancelled: (remaining) => {
+          for (const slot of remaining) {
+            if (slot.status === 'queued' || slot.status === 'paused') {
+              slot.status = 'cancelled';
+              this.callbacks.onSlotUpdate?.(slot);
+            }
           }
-        }
-      }
-
+        },
+      });
+    } finally {
       this.isRunning = false;
       this.isPaused = false;
       this.activeWorkers = 0;
@@ -637,11 +632,7 @@ export class AssetPackRunner {
   }
 
   private enqueueSceneCommit(task: () => Promise<void>): Promise<void> {
-    const next = this.commitChain.then(task, task);
-    this.commitChain = next.catch(() => {
-      // Keep queue alive for subsequent commits even if one asset fails
-    });
-    return next;
+    return this.commitQueue.enqueue(task);
   }
 
   /**
@@ -674,31 +665,16 @@ export class AssetPackRunner {
       previousRootNode.setEnabled(false);
     }
 
-    const meshesBefore = new Set<any>(scene.meshes);
-    const transformNodesBefore = new Set<any>(scene.transformNodes);
-
-    let toolResultRaw: string;
+    let newMeshes: Mesh[];
+    let newTransformNodes: TransformNode[];
     try {
-      toolResultRaw = await aiAgent.executeToolCall('modeler_execute_babylon_code', {
+      const collected = await executeBabylonScriptAndCollect(app, {
         description: `Asset Pack [${plan.packName}]: ${slot.name}`,
         code: scriptCode,
-        budgetScope: 'new_meshes',
         maxPolygonsOverride: maxPolygons,
       });
-
-      // Check if tool returned an explicit error JSON payload
-      if (typeof toolResultRaw === 'string') {
-        try {
-          const parsed = JSON.parse(toolResultRaw);
-          if (parsed && parsed.error) {
-            throw new Error(String(parsed.error));
-          }
-        } catch (e: any) {
-          if (e instanceof Error && !e.message.toLowerCase().includes('json')) {
-            throw e;
-          }
-        }
-      }
+      newMeshes = collected.newMeshes;
+      newTransformNodes = collected.newTransformNodes;
     } catch (execErr) {
       if (previousRootNode && !previousRootNode.isDisposed()) {
         previousRootNode.setEnabled(true);
@@ -706,55 +682,10 @@ export class AssetPackRunner {
       throw execErr;
     }
 
-    // Collect newly created visible user meshes and transform nodes
-    const newMeshes: Mesh[] = [];
-    for (const m of scene.meshes) {
-      if (
-        !meshesBefore.has(m) &&
-        m instanceof Mesh &&
-        !m.isDisposed() &&
-        m.isEnabled() &&
-        !service.isEditorHelper(m) &&
-        !service.isGizmoMesh(m) &&
-        m.getTotalVertices() > 0
-      ) {
-        newMeshes.push(m);
-      }
-    }
-
-    const newTransformNodes: TransformNode[] = [];
-    for (const tn of scene.transformNodes) {
-      if (
-        !transformNodesBefore.has(tn) &&
-        !tn.isDisposed() &&
-        !service.isEditorHelper(tn)
-      ) {
-        newTransformNodes.push(tn);
-      }
-    }
-
-    if (newMeshes.length === 0) {
-      // Clean up any stray empty transform nodes
-      for (const tn of newTransformNodes) {
-        if (!tn.isDisposed()) tn.dispose(false, false);
-      }
-      if (previousRootNode && !previousRootNode.isDisposed()) {
-        previousRootNode.setEnabled(true);
-      }
-      throw new Error('Generated script executed without creating any visible 3D meshes.');
-    }
-
     // Replacement succeeded — now safely dispose the previous root node if this was a budget retry
     if (previousRootNode && !previousRootNode.isDisposed()) {
       previousRootNode.setEnabled(true);
       this.disposeSlotRootNode(app, slot, false);
-    }
-
-    // Ensure every new mesh is registered in service.importedMeshes
-    for (const m of newMeshes) {
-      if (!service.importedMeshes.includes(m)) {
-        service.importedMeshes.push(m);
-      }
     }
 
     // Check per-asset polygon count and optionally apply Strict Auto-Decimate on final commit
@@ -1194,42 +1125,12 @@ export class AssetPackRunner {
    * positioned on the non-overlapping shelf-packed grid.
    */
   public async exportCombinedPackGlb(app: any, plan: AssetPackPlan, filenameOverride?: string): Promise<number> {
-    const service = app?.service;
-    const scene: Scene | undefined = service?.scene;
-    if (!scene) throw new Error('No active 3D scene available.');
-
-    const allowedNodes = new Set<Node>();
-    let assetCount = 0;
-
+    const roots: TransformNode[] = [];
     for (const slot of plan.slots) {
       const rootNode = this.findSlotRootNode(app, slot);
-      if (!rootNode) continue;
-      assetCount += 1;
-      allowedNodes.add(rootNode);
-      for (const tn of rootNode.getChildTransformNodes(false)) allowedNodes.add(tn);
-      for (const m of rootNode.getChildMeshes(false)) allowedNodes.add(m);
+      if (rootNode) roots.push(rootNode);
     }
-
-    if (assetCount === 0) {
-      throw new Error('No generated assets in the scene to export yet.');
-    }
-
-    const baseName = sanitizeFileSlug(filenameOverride || plan.packName, 'asset_pack');
-    const glb = await GLTF2Export.GLBAsync(scene, baseName, {
-      shouldExportNode: (node) => allowedNodes.has(node),
-    });
-
-    const blob = extractGlbBlob(glb);
-    if (!blob) {
-      throw new Error('GLB export did not produce a binary file.');
-    }
-
-    if (typeof app.triggerDownloadBlob === 'function') {
-      app.triggerDownloadBlob(blob, `${baseName}.glb`);
-    } else {
-      glb.downloadFiles();
-    }
-    return assetCount;
+    return exportNodeRootsAsCombinedGlb(app, roots, filenameOverride || plan.packName, 'asset_pack');
   }
 
   /**
@@ -1241,104 +1142,44 @@ export class AssetPackRunner {
     plan: AssetPackPlan,
     filenameOverride?: string
   ): Promise<number> {
-    const service = app?.service;
-    const scene: Scene | undefined = service?.scene;
-    if (!scene) throw new Error('No active 3D scene available.');
+    const items = plan.slots
+      .map((slot) => {
+        const rootNode = this.findSlotRootNode(app, slot);
+        if (!rootNode) return null;
+        return {
+          label: slot.name,
+          slug: slot.nodeName || slot.name,
+          rootNode,
+          buildManifestEntry: ({ file, savedPosition }: { file: string; savedPosition: Vector3 }) => ({
+            id: slot.id,
+            name: slot.name,
+            nodeName: slot.nodeName,
+            file,
+            category: slot.category,
+            boundsMeters: slot.boundsSize || slot.targetSize,
+            gridPositionMeters: [round3(savedPosition.x), round3(savedPosition.y), round3(savedPosition.z)],
+            triangles: slot.triangles || 0,
+            meshCount: slot.meshCount || 0,
+            prompt: slot.prompt,
+          }),
+        };
+      })
+      .filter((it): it is NonNullable<typeof it> => it !== null);
 
-    const committedSlots: Array<{ slot: AssetPackSlot; rootNode: TransformNode }> = [];
-    for (const slot of plan.slots) {
-      const rootNode = this.findSlotRootNode(app, slot);
-      if (rootNode) {
-        committedSlots.push({ slot, rootNode });
-      }
-    }
-
-    if (committedSlots.length === 0) {
-      throw new Error('No generated assets in the scene to export yet.');
-    }
-
-    const entries: ZipEntryInput[] = [];
-    const manifestAssets: Array<Record<string, any>> = [];
-    const usedSlugs = new Set<string>();
-
-    for (const { slot, rootNode } of committedSlots) {
-      let assetSlug = sanitizeFileSlug(slot.nodeName || slot.name, `asset_${slot.index + 1}`);
-      if (usedSlugs.has(assetSlug)) {
-        let suffix = 2;
-        while (usedSlugs.has(`${assetSlug}_${suffix}`)) suffix += 1;
-        assetSlug = `${assetSlug}_${suffix}`;
-      }
-      usedSlugs.add(assetSlug);
-
-      const slotNodes = new Set<Node>([
-        rootNode,
-        ...rootNode.getChildTransformNodes(false),
-        ...rootNode.getChildMeshes(false),
-      ]);
-
-      // Temporarily move rootNode to origin so each standalone GLB is centered at (0, 0, 0) grounded at Y = 0
-      const savedPos = rootNode.position.clone();
-      try {
-        rootNode.position.set(0, 0, 0);
-        rootNode.computeWorldMatrix(true);
-        for (const m of rootNode.getChildMeshes(false)) {
-          m.computeWorldMatrix(true);
-        }
-
-        const glb = await GLTF2Export.GLBAsync(scene, assetSlug, {
-          shouldExportNode: (node) => slotNodes.has(node),
-        });
-        const blob = extractGlbBlob(glb);
-        if (!blob) {
-          throw new Error(`Failed to serialize GLB for "${slot.name}".`);
-        }
-
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        entries.push({ name: `${assetSlug}.glb`, data: bytes });
-
-        manifestAssets.push({
-          id: slot.id,
-          name: slot.name,
-          nodeName: slot.nodeName,
-          file: `${assetSlug}.glb`,
-          category: slot.category,
-          boundsMeters: slot.boundsSize || slot.targetSize,
-          gridPositionMeters: [round3(savedPos.x), round3(savedPos.y), round3(savedPos.z)],
-          triangles: slot.triangles || 0,
-          meshCount: slot.meshCount || 0,
-          prompt: slot.prompt,
-        });
-      } finally {
-        rootNode.position.copyFrom(savedPos);
-        rootNode.computeWorldMatrix(true);
-      }
-    }
-
-    const manifestJson = JSON.stringify(
-      {
+    return exportNodeRootsAsIndividualGlbZip(app, items, {
+      baseNameInput: filenameOverride || plan.packName,
+      fallbackSlug: 'asset_pack',
+      zipSuffix: '_assets.zip',
+      manifestFilename: 'manifest.json',
+      buildManifest: (assets) => ({
         generator: 'Mesh Editor AI Asset Pack',
         generatedAt: new Date().toISOString(),
         packName: plan.packName,
         styleBible: plan.styleBible,
-        assetCount: manifestAssets.length,
-        assets: manifestAssets,
-      },
-      null,
-      2
-    );
-    entries.push({
-      name: 'manifest.json',
-      data: new TextEncoder().encode(manifestJson),
+        assetCount: assets.length,
+        assets,
+      }),
     });
-
-    const zipBytes = createZipArchive(entries);
-    const zipBlob = new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' });
-    const baseName = sanitizeFileSlug(filenameOverride || plan.packName, 'asset_pack');
-
-    if (typeof app.triggerDownloadBlob === 'function') {
-      app.triggerDownloadBlob(zipBlob, `${baseName}_assets.zip`);
-    }
-    return committedSlots.length;
   }
 
   private measureRootNodeLocalFootprint(
@@ -1408,23 +1249,4 @@ function isUnderAssetPackRoot(node: Node): boolean {
     curr = curr.parent;
   }
   return false;
-}
-
-function extractGlbBlob(glb: any): Blob | null {
-  const fileMap = glb?._glTFData?.files || glb?.files;
-  if (!fileMap) return null;
-  for (const key of Object.keys(fileMap)) {
-    if (key.endsWith('.glb')) {
-      const val = fileMap[key];
-      if (val instanceof Blob) return val;
-      if (val instanceof Uint8Array || val instanceof ArrayBuffer) {
-        return new Blob([val as BlobPart], { type: 'model/gltf-binary' });
-      }
-    }
-  }
-  return null;
-}
-
-function round3(n: number): number {
-  return Math.round(n * 1000) / 1000;
 }

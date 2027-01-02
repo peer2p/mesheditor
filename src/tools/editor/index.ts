@@ -2,6 +2,7 @@ import { ToolInterface } from '../ToolInterface';
 import { AbstractEditorTool } from './AbstractEditorTool';
 import { AIAgentEditorTool } from './AIAgentEditorTool';
 import { AssetPackEditorTool } from './AssetPackEditorTool';
+import { ModularKitExpanderEditorTool } from './ModularKitExpanderEditorTool';
 import { ParametricGeneratorEditorTool } from './ParametricGeneratorEditorTool';
 import { GameReadinessEditorTool } from './GameReadinessEditorTool';
 import { AnimationPlayerEditorTool } from './AnimationPlayerEditorTool';
@@ -36,6 +37,7 @@ export {
   AbstractEditorTool,
   AIAgentEditorTool,
   AssetPackEditorTool,
+  ModularKitExpanderEditorTool,
   ParametricGeneratorEditorTool,
   GameReadinessEditorTool,
   AnimationPlayerEditorTool,
@@ -83,6 +85,7 @@ export function createBuiltinEditorTools(): ToolInterface[] {
     new PathExtrusionEditorTool(),
     new AIAgentEditorTool(),
     new AssetPackEditorTool(),
+    new ModularKitExpanderEditorTool(),
     new ParametricGeneratorEditorTool(),
     new MeshPropertiesEditorTool(),
     new GameReadinessEditorTool(),

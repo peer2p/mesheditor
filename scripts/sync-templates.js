@@ -18,6 +18,7 @@ const TOOLS = [
   { className: 'PathExtrusionEditorTool', file: 'PathExtrusionEditorTool.ejs', id: 'dialog-path-extrusion' },
   { className: 'AIAgentEditorTool', file: 'AIAgentEditorTool.ejs', id: 'dialog-ai-agent' },
   { className: 'AssetPackEditorTool', file: 'AssetPackEditorTool.ejs', id: 'dialog-asset-pack' },
+  { className: 'ModularKitExpanderEditorTool', file: 'ModularKitExpanderEditorTool.ejs', id: 'dialog-modular-kit-expander' },
   { className: 'ParametricGeneratorEditorTool', file: 'ParametricGeneratorEditorTool.ejs', id: 'dialog-parametric-generator' },
   { className: 'MeshPropertiesEditorTool', file: 'MeshPropertiesEditorTool.ejs', id: 'dialog-mesh' },
   { className: 'GameReadinessEditorTool', file: 'GameReadinessEditorTool.ejs', id: 'dialog-game-readiness' },

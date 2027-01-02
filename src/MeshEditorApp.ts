@@ -585,9 +585,10 @@ export class MeshEditorApp {
 
     this.runInitialLoadingSequence(options.autoLoadUrl);
 
-    // Attach AI Shader Studio project persistence hooks before any auto-load runs
+    // Attach AI Shader Studio, Parametric Generator & Modular Kit persistence hooks before any auto-load runs
     (this.getToolByName('shader_studio') as any)?.attachToHost?.(this);
     (this.getToolByName('parametric_generator') as any)?.attachToHost?.(this);
+    (this.getToolByName('modular_kit_expander') as any)?.attachToHost?.(this);
 
     if (options.autoLoadUrl) {
       this.service.loadFromUrl(options.autoLoadUrl);

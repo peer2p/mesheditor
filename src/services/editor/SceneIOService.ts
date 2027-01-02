@@ -714,6 +714,7 @@ export class SceneIOService {
             heightmap: this.host.heightmapController?.exportState(),
             shaderStudio: this.host.shaderStudioStateProvider?.exportState(),
             parametricGenerator: this.host.parametricGeneratorStateProvider?.exportState(),
+            modularKit: this.host.modularKitStateProvider?.exportState(),
           },
         };
 
@@ -1551,6 +1552,11 @@ export class SceneIOService {
       void this.host.parametricGeneratorStateProvider.restoreState(tools.parametricGenerator);
     }
 
+    // Restore AI Modular Kit Expander state (Hero DNA, grid pitch, planned/built modules & Agent manifest)
+    if (tools.modularKit && this.host.modularKitStateProvider) {
+      void this.host.modularKitStateProvider.restoreState(tools.modularKit);
+    }
+
     this.host.events.onSceneModified?.();
   }
 
@@ -1818,6 +1824,7 @@ export class SceneIOService {
     this.host.savedUndoAction = null;
     this.host.setDocumentDirty(false);
     this.host.parametricGeneratorStateProvider?.resetState?.();
+    this.host.modularKitStateProvider?.resetState?.();
 
     // Revoke any created blob URLs and clear memory caches
     for (const url of this.host.objectUrls) {
@@ -1941,6 +1948,7 @@ export class SceneIOService {
     }
     this.host.aiAgent?.clearChatHistory();
     this.host.parametricGeneratorStateProvider?.resetState?.();
+    this.host.modularKitStateProvider?.resetState?.();
 
     // 7. Reset document identity, history state, and export parameters
     this.host.undoStack = [];

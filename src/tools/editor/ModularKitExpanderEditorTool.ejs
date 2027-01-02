@@ -1,0 +1,368 @@
+<div id="dialog-modular-kit-expander" class="floating-dialog" style="top: 84px; right: 365px; width: 420px; display: none">
+  <div class="dialog-header">
+    <span class="dialog-title">
+      <i class="app-icon" data-lucide="grid-2x2"></i>
+      <span>AI Modular Kit</span>
+      <span id="mkitHeaderSpinner" class="mkit-header-spinner" style="display: none;" role="status" aria-live="polite">
+        <i class="app-icon mkit-spin" data-lucide="loader-2"></i>
+        <span id="mkitHeaderSpinnerText">Working...</span>
+      </span>
+    </span>
+    <div class="dialog-actions">
+      <button class="dialog-btn btn-help" title="Help &amp; Tool Guide" aria-label="Help"><i class="app-icon" data-lucide="help-circle"></i></button>
+      <button class="dialog-btn btn-min" title="Minimize" aria-label="Minimize"><i class="app-icon" data-lucide="minus"></i></button>
+      <button class="dialog-btn btn-close" title="Close" aria-label="Close"><i class="app-icon" data-lucide="x"></i></button>
+    </div>
+  </div>
+
+  <!-- Slim progress bar while planning or generating -->
+  <div id="mkitProgressTrack" class="mkit-progress-track" style="display: none;">
+    <div id="mkitProgressFill" class="mkit-progress-fill" style="width: 0%;"></div>
+  </div>
+
+  <!-- Provider Context Bar -->
+  <div class="mkit-top-bar">
+    <div class="ai-endpoint-summary mkit-provider-bar">
+      <span class="ai-endpoint-dot" id="mkitEndpointDot"></span>
+      <span id="mkitEndpointText" class="mkit-endpoint-text">Hero-to-Kit Script-First</span>
+      <span class="mkit-mode-pill" title="Expands 1 Hero Asset into grid-locked snap-compatible modules.">Modular Kit</span>
+      <button type="button" class="ai-link-btn" id="btnMkitOpenSettings" title="Open AI Provider Settings" aria-label="AI Settings">
+        <i class="app-icon" data-lucide="settings"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- Shared Section Tabs -->
+  <div class="tool-tabs" id="mkitTabsBar" role="tablist" aria-label="AI Modular Kit Sections">
+    <button
+      type="button"
+      id="mkitTabHero"
+      class="tool-tab active"
+      role="tab"
+      data-mkit-tab="hero"
+      aria-selected="true"
+      tabindex="0"
+    >
+      <span class="tool-tab-label">1. Hero &amp; Grid</span>
+    </button>
+    <button
+      type="button"
+      id="mkitTabModules"
+      class="tool-tab"
+      role="tab"
+      data-mkit-tab="modules"
+      aria-selected="false"
+      tabindex="-1"
+    >
+      <span class="tool-tab-label">2. Modules</span>
+      <span id="mkitTabCountBadge" class="tool-tab-badge">0</span>
+    </button>
+    <button
+      type="button"
+      id="mkitTabExport"
+      class="tool-tab"
+      role="tab"
+      data-mkit-tab="export"
+      aria-selected="false"
+      tabindex="-1"
+    >
+      <span class="tool-tab-label">3. Snap &amp; Export</span>
+    </button>
+  </div>
+
+  <div class="dialog-body tool-dialog-body mkit-body" id="mkitDialogBody">
+    <!-- =================================================================== -->
+    <!-- TAB 1: HERO ASSET DNA, GRID PITCH & MODULE SELECTION                -->
+    <!-- =================================================================== -->
+    <div id="mkitPaneHero" class="mkit-pane" role="tabpanel" aria-labelledby="mkitTabHero">
+      <!-- Hero Asset Picker Card -->
+      <div class="mkit-card">
+        <div class="tool-row tool-row-between">
+          <span class="tool-label" style="margin: 0;">Source Hero Asset</span>
+          <button type="button" id="btnMkitPickHero" class="tool-btn tool-btn-secondary tool-btn-sm" title="Analyze the currently selected mesh or group in the 3D scene">
+            <i class="app-icon" data-lucide="crosshair"></i>
+            <span>Pick Selected</span>
+          </button>
+        </div>
+
+        <div id="mkitHeroEmpty" class="tool-help-box" style="margin-top: 6px;">
+          Select an existing mesh or group in the scene (e.g. a straight wall or bridge segment) and click <strong>Pick Selected</strong> to extract its grid pitch, end-cap cross-section, and shared materials.
+        </div>
+
+        <div id="mkitHeroSummary" class="mkit-hero-summary" style="display: none;">
+          <div class="mkit-hero-header">
+            <img id="mkitHeroThumb" class="mkit-hero-thumb" alt="Hero preview" style="display: none;" />
+            <div class="mkit-hero-meta">
+              <div id="mkitHeroName" class="mkit-hero-name">Hero Asset</div>
+              <div id="mkitHeroStats" class="tool-sublabel">0 tris · 0 meshes</div>
+              <div id="mkitHeroBoundsText" class="tool-sublabel">Bounds: 0 × 0 × 0 m</div>
+            </div>
+          </div>
+          <div id="mkitHeroSwatches" class="mkit-swatches"></div>
+        </div>
+      </div>
+
+      <!-- Kit Archetype & Material Mode -->
+      <div class="tool-control-group">
+        <label class="tool-label" for="mkitArchetypeSelect">Kit Archetype</label>
+        <div class="tool-row">
+          <select id="mkitArchetypeSelect" class="tool-select mkit-flex-select"></select>
+        </div>
+      </div>
+
+      <div class="tool-control-group">
+        <label class="tool-label" for="mkitMaterialModeSelect">Material Strategy</label>
+        <div class="tool-row">
+          <select id="mkitMaterialModeSelect" class="tool-select mkit-flex-select">
+            <option value="shared_with_accents">Shared Hero + Accents (Recommended)</option>
+            <option value="shared_strict">Shared Hero Materials (Strict)</option>
+            <option value="style_match">Match Style (New PBR Materials)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Grid Pitch & Primary Axis -->
+      <div class="mkit-card">
+        <div class="tool-row tool-row-between" style="margin-bottom: 6px;">
+          <span class="tool-label" style="margin: 0;">Locked Grid Pitch (meters)</span>
+          <select id="mkitSnapStepSelect" class="tool-select mkit-compact-select" title="Round measured hero bounds to clean grid step">
+            <option value="0">Exact</option>
+            <option value="0.25">0.25m</option>
+            <option value="0.5">0.5m</option>
+            <option value="1">1.0m</option>
+          </select>
+        </div>
+        <div class="mkit-grid-3">
+          <div class="mkit-field">
+            <label class="tool-sublabel" for="mkitGridX">Grid X (W)</label>
+            <input id="mkitGridX" type="number" class="tool-number mkit-full-input" min="0.1" max="100" step="0.1" value="4.0" />
+          </div>
+          <div class="mkit-field">
+            <label class="tool-sublabel" for="mkitGridY">Grid Y (H)</label>
+            <input id="mkitGridY" type="number" class="tool-number mkit-full-input" min="0.1" max="100" step="0.1" value="3.0" />
+          </div>
+          <div class="mkit-field">
+            <label class="tool-sublabel" for="mkitGridZ">Grid Z (D)</label>
+            <input id="mkitGridZ" type="number" class="tool-number mkit-full-input" min="0.1" max="100" step="0.1" value="0.6" />
+          </div>
+        </div>
+        <div class="tool-row tool-row-between" style="margin-top: 6px;">
+          <span class="tool-sublabel">Primary Connection Axis</span>
+          <select id="mkitPrimaryAxisSelect" class="tool-select mkit-compact-select">
+            <option value="X">X-Axis (-X / +X)</option>
+            <option value="Z">Z-Axis (-Z / +Z)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Module Types Checklist -->
+      <div class="tool-control-group">
+        <div class="tool-row tool-row-between">
+          <label class="tool-label" style="margin: 0;">Modules to Generate</label>
+          <span id="mkitSelectedCountLabel" class="tool-sublabel">4 selected</span>
+        </div>
+        <div id="mkitModuleTypePills" class="mkit-pill-grid"></div>
+      </div>
+
+      <div class="tool-control-group">
+        <label class="tool-label" for="mkitExtraNotesInput">Extra Kit Notes <span class="tool-sublabel">(Optional)</span></label>
+        <textarea
+          id="mkitExtraNotesInput"
+          class="tool-input mkit-textarea"
+          rows="2"
+          placeholder="e.g. 'Keep archway clearance at least 2.2m tall; add iron sconce brackets on corners'..."
+        ></textarea>
+      </div>
+
+      <!-- Phase 1 Actions -->
+      <div class="tool-row">
+        <button type="button" id="btnMkitPlan" class="tool-btn tool-btn-primary tool-btn-flex">
+          <i id="mkitPlanIconIdle" class="app-icon" data-lucide="sparkles"></i>
+          <i id="mkitPlanIconSpin" class="app-icon mkit-spin" data-lucide="loader-2" style="display: none;"></i>
+          <span id="mkitPlanBtnLabel">Plan Modular Kit</span>
+        </button>
+        <button type="button" id="btnMkitCancelPlan" class="tool-btn tool-btn-secondary mkit-btn-danger" style="display: none;" title="Cancel Planning">
+          <i class="app-icon" data-lucide="square"></i>
+          <span>Stop</span>
+        </button>
+        <button type="button" id="btnMkitQuickManual" class="tool-btn tool-btn-secondary" title="Create default module slots immediately without LLM planning">
+          <i class="app-icon" data-lucide="plus"></i>
+          <span>Quick</span>
+        </button>
+      </div>
+
+      <!-- Planning Live Banner (visible in Tab 1 while AI is planning) -->
+      <div id="mkitPlanLiveBanner" class="mkit-live-banner" style="display: none;" role="status" aria-live="polite">
+        <div class="tool-row tool-row-between">
+          <span class="mkit-live-title">
+            <i class="app-icon mkit-spin" data-lucide="loader-2"></i>
+            <span>AI is planning modular kit pieces &amp; sockets...</span>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 2: PLANNED MODULES & BATCH GENERATION (PHASE 2)                 -->
+    <!-- =================================================================== -->
+    <div id="mkitPaneModules" class="mkit-pane" role="tabpanel" aria-labelledby="mkitTabModules" hidden>
+      <!-- Collapsible Kit Contract Summary -->
+      <details id="mkitContractDetails" class="mkit-details-card">
+        <summary class="mkit-details-summary">
+          <span class="mkit-details-title"><i class="app-icon" data-lucide="layers"></i> Kit Contract: <strong id="mkitKitNamePreview">Not planned yet</strong></span>
+        </summary>
+        <div class="mkit-details-body">
+          <div class="mkit-field" style="margin-bottom: 6px;">
+            <label class="tool-label" for="mkitKitNameInput">Kit Name</label>
+            <input id="mkitKitNameInput" type="text" class="tool-input mkit-full-input" placeholder="e.g. Stone Dungeon Wall Kit" />
+          </div>
+          <div class="mkit-field">
+            <label class="tool-label" for="mkitStyleNotesInput">Shared Style &amp; Seam Notes</label>
+            <textarea id="mkitStyleNotesInput" class="tool-input mkit-textarea" rows="2"></textarea>
+          </div>
+        </div>
+      </details>
+
+      <!-- Module Slot List -->
+      <div id="mkitSlotList" class="mkit-slot-list"></div>
+
+      <div class="tool-row">
+        <button type="button" id="btnMkitAddSlot" class="tool-btn tool-btn-secondary tool-btn-flex">
+          <i class="app-icon" data-lucide="plus"></i>
+          <span>Add Module</span>
+        </button>
+        <button type="button" id="btnMkitBackToHero" class="tool-btn tool-btn-secondary" title="Back to Hero &amp; Grid">
+          <i class="app-icon" data-lucide="arrow-left"></i>
+          <span>Hero</span>
+        </button>
+      </div>
+
+      <!-- Batch Controls -->
+      <div class="mkit-card">
+        <div class="tool-row" style="margin-bottom: 6px;">
+          <button type="button" id="btnMkitGenerate" class="tool-btn tool-btn-primary tool-btn-flex">
+            <i id="mkitGenerateIconIdle" class="app-icon" data-lucide="play"></i>
+            <i id="mkitGenerateIconSpin" class="app-icon mkit-spin" data-lucide="loader-2" style="display: none;"></i>
+            <span id="mkitGenerateBtnLabel">Generate Kit</span>
+          </button>
+          <button type="button" id="btnMkitPause" class="tool-btn tool-btn-secondary tool-btn-flex" style="display: none;">
+            <i class="app-icon" data-lucide="pause"></i>
+            <span>Pause</span>
+          </button>
+          <button type="button" id="btnMkitResume" class="tool-btn tool-btn-primary tool-btn-flex" style="display: none;">
+            <i class="app-icon" data-lucide="play"></i>
+            <span>Resume</span>
+          </button>
+          <button type="button" id="btnMkitCancel" class="tool-btn tool-btn-secondary mkit-btn-danger" style="display: none;">
+            <i class="app-icon" data-lucide="square"></i>
+            <span>Cancel</span>
+          </button>
+        </div>
+
+        <div class="tool-row tool-row-between">
+          <label class="mkit-checkbox-row" title="Automatically scale/center generated modules to exact target grid bounds">
+            <input type="checkbox" id="mkitAutoFitCheck" />
+            <span class="tool-sublabel">Auto-fit to grid</span>
+          </label>
+          <div class="tool-row" style="gap: 5px;">
+            <span class="tool-sublabel">Parallel:</span>
+            <input id="mkitConcurrencyInput" type="number" class="tool-number" min="1" max="8" step="1" value="3" style="width: 50px; padding: 2px 6px;" />
+          </div>
+        </div>
+
+        <div id="mkitLiveBanner" class="mkit-live-banner" style="display: none;" role="status" aria-live="polite">
+          <div class="tool-row tool-row-between">
+            <span class="mkit-live-title">
+              <i class="app-icon mkit-spin" data-lucide="loader-2"></i>
+              <span id="mkitLiveHeadline">Generating modules...</span>
+            </span>
+            <span id="mkitLiveTimer" class="tool-sublabel">0:00</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Activity Log -->
+      <div id="mkitLogBox" class="mkit-log-box" style="display: none;"></div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 3: SNAP TEST, SOCKET OVERLAYS & EXPORT                          -->
+    <!-- =================================================================== -->
+    <div id="mkitPaneExport" class="mkit-pane" role="tabpanel" aria-labelledby="mkitTabExport" hidden>
+      <!-- Viewport Layout & Socket Inspection -->
+      <div class="mkit-card">
+        <span class="tool-label">Viewport Layout &amp; Seam Test</span>
+        <div class="mkit-grid-2" style="margin-top: 4px;">
+          <button type="button" id="btnMkitLayoutGrid" class="tool-btn tool-btn-secondary tool-btn-flex mkit-layout-btn active">
+            <i class="app-icon" data-lucide="layout-grid"></i>
+            <span>Kit Grid</span>
+          </button>
+          <button type="button" id="btnMkitLayoutSnap" class="tool-btn tool-btn-secondary tool-btn-flex mkit-layout-btn">
+            <i class="app-icon" data-lucide="magnet"></i>
+            <span>Live Snap Test</span>
+          </button>
+        </div>
+
+        <div class="tool-row tool-row-between" style="margin-top: 8px;">
+          <label class="mkit-checkbox-row">
+            <input type="checkbox" id="mkitShowOverlaysCheck" checked />
+            <span class="tool-sublabel">Show 3D Socket Overlays</span>
+          </label>
+          <button type="button" id="btnMkitAttachHeroSockets" class="tool-btn tool-btn-secondary tool-btn-sm" title="Auto-detect and align Socket_* TransformNodes flush onto Hero &amp; all kit modules">
+            <span>Detect &amp; Sync Sockets</span>
+          </button>
+        </div>
+
+        <div id="mkitSeamSummary" class="tool-help-box" style="margin-top: 8px;">
+          No modules generated yet. Generate modules in Tab 2 to test socket-to-socket alignment.
+        </div>
+      </div>
+
+      <!-- Agent-Ready Kit Manifest Section -->
+      <div class="mkit-card">
+        <div class="tool-row tool-row-between">
+          <span class="tool-label" style="margin: 0;">Agent Kit Manifest</span>
+          <span id="mkitManifestStatusBadge" class="mkit-status-badge">Not built</span>
+        </div>
+        <div id="mkitManifestMeta" class="tool-sublabel" style="margin-top: 4px;">
+          Auto-generated on every build and saved in scene metadata for AI agents &amp; level assembly.
+        </div>
+        <div class="mkit-grid-2" style="margin-top: 6px;">
+          <button type="button" id="btnMkitDownloadManifest" class="tool-btn tool-btn-secondary tool-btn-sm tool-btn-flex">
+            <i class="app-icon" data-lucide="download"></i>
+            <span>Manifest (.json)</span>
+          </button>
+          <button type="button" id="btnMkitCopyManifest" class="tool-btn tool-btn-secondary tool-btn-sm tool-btn-flex">
+            <i class="app-icon" data-lucide="copy"></i>
+            <span>Copy JSON</span>
+          </button>
+        </div>
+        <details id="mkitManifestPreviewDetails" class="mkit-details-card" style="margin-top: 6px;">
+          <summary class="mkit-details-summary">
+            <span class="mkit-details-title"><i class="app-icon" data-lucide="code"></i> Preview kit-manifest.json</span>
+          </summary>
+          <pre id="mkitManifestPreviewPre" class="mkit-manifest-pre">No manifest generated yet.</pre>
+        </details>
+      </div>
+
+      <!-- Export Section -->
+      <div class="mkit-card">
+        <span class="tool-label">Export Modular Kit</span>
+        <div class="mkit-field" style="margin-top: 4px; margin-bottom: 8px;">
+          <label class="tool-sublabel" for="mkitExportFilename">Export Base Filename</label>
+          <input id="mkitExportFilename" type="text" class="tool-input mkit-full-input" value="modular_kit" placeholder="modular_kit" />
+        </div>
+        <div class="mkit-stack">
+          <button type="button" id="btnMkitExportCombinedGlb" class="tool-btn tool-btn-primary">
+            <i class="app-icon" data-lucide="download"></i>
+            <span>Export Combined Kit (.glb)</span>
+          </button>
+          <button type="button" id="btnMkitExportZip" class="tool-btn tool-btn-secondary">
+            <i class="app-icon" data-lucide="file-archive"></i>
+            <span>Export Individual GLBs + kit-manifest.json (.zip)</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

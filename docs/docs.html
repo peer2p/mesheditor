@@ -789,7 +789,8 @@ editor.service.aiAgent.<span class="code-fn">saveConfig</span>({
 │   ├── ai/                          # CircleToEditController, polygonBudgetPolicy, LLMProviderAdapter
 │   ├── parametric/                  # AI Parametric Generator (blueprints, starters, material helper, runner)
 │   ├── gameReadiness/               # GameReadinessAnalyzer, Auto-Fixer &amp; AI Visual Critique Reviewer
-│   ├── assetPack/                   # AI Asset Pack Style Bible planner &amp; parallel batch runner
+│   ├── assetPack/                   # AI Asset Pack Style Bible planner, shared batchPipeline &amp; runner
+│   ├── modularKit/                  # AI Modular Kit Expander (HeroAssetAnalyzer, sockets, Live Snap, Agent manifest)
 │   ├── materials/                   # AIMaterialAssistant (natural-language PBR creation, edits &amp; weathering)
 │   ├── services/                    # HelpModalService, HelpCoachService, RecentFilesService, PBRMaterialEditorModalService, UI/Layout services
 │   ├── mesheditor.ejs               # Main HTML UI template (includes decentralized tool views)
@@ -800,13 +801,13 @@ editor.service.aiAgent.<span class="code-fn">saveConfig</span>({
 │   └── tools/
 │       ├── ToolInterface.ts         # Unified contract for Editor Tools &amp; AI Tools
 │       ├── AbstractTool.ts          # Base class for AI-callable / procedural tools
-│       ├── ToolRegistry.ts          # Runtime registry &amp; OpenAI schema generator (59 built-in tools)
+│       ├── ToolRegistry.ts          # Runtime registry &amp; OpenAI schema generator (60+ built-in tools)
 │       ├── ToolExecutionContext.ts  # Scene &amp; helper context passed to tool.execute()
-│       ├── editor/                  # 30 self-contained Editor Tools (.ts + .ejs side-by-side)
+│       ├── editor/                  # 31 self-contained Editor Tools (.ts + .ejs side-by-side)
 │       │   ├── AbstractEditorTool.ts
 │       │   ├── index.ts             # createBuiltinEditorTools() registration list
 │       │   └── toolViews.ts         # Auto-compiled EJS views (via npm run sync:templates)
-│       └── builtin/                 # 59 AI-callable &amp; MCP-callable modeling &amp; audit tools
+│       └── builtin/                 # 60+ AI-callable &amp; MCP-callable modeling, kit &amp; audit tools
 ├── skills/                          # Domain-specific AI modeling skills (Markdown -&gt; builtInSkills.ts)
 ├── electron/                        # Electron main.js &amp; context-isolated preload.js
 ├── scripts/                         # local-ai-bridge.js, mesheditor-mcp-server.js, sync-* scripts

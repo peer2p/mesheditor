@@ -221,6 +221,11 @@ export class MeshEditorService {
     restoreState: (state: any) => Promise<void> | void;
     resetState?: () => void;
   };
+  public modularKitStateProvider?: {
+    exportState: () => any;
+    restoreState: (state: any) => Promise<void> | void;
+    resetState?: () => void;
+  };
   public textureAtlasManager: TextureAtlasManager;
   public readonly materialService: MaterialAndTextureService = new MaterialAndTextureService(this);
   public readonly facetEditingService: FacetEditingService = new FacetEditingService(this);
