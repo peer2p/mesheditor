@@ -676,7 +676,6 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
           'Facet & Vertex Editor',
           'Figure Sculpt & Retopo',
           'Constructive Solid Geometry',
-          'Gaussian Splatting',
         ],
         Generators: [
           'Voxel Painter',
@@ -686,6 +685,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
           'MiniCAD Studio',
           '3D Text',
           'Photogrammetry (Multi-View)',
+          'Gaussian Splatting',
         ],
         Characters: ['Rigging & Weight Paint', 'Character Animation'],
         Animation: ['Animation Player', 'Keyframe Animator'],
